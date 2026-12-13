@@ -23,11 +23,8 @@ inline uint64_t key(uint32_t type, uint32_t id) { return (static_cast<uint64_t>(
 // entry_extractor.cpp). Own file handle inside read_entry_bytes -> thread-safe.
 std::vector<uint8_t> decompress(const std::string& dat_path, const MftData& e) {
     std::vector<uint8_t> raw = read_entry_bytes(dat_path, e);
-    std::vector<uint8_t> s = castlemist::cmp::strip_crc32(std::span<const uint8_t>(raw));
-    if (e.compression_flag == 0) return s;
-    if (s.size() < 8) return {};
-    uint32_t u = s[4] | (s[5] << 8) | (s[6] << 16) | (static_cast<uint32_t>(s[7]) << 24);
-    return castlemist::cmp::decompress_method0(std::span<const uint8_t>(s).subspan(8), u);
+    if (e.compression_flag != 0 && raw.size() < 12) return {};
+        return castlemist::cmp::decode_entry(raw, e.compression_flag != 0);
 }
 
 // Parse one decompressed cntc packfile, adding every (contentType,id)->fileId it

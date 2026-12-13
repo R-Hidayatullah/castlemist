@@ -134,16 +134,7 @@ uint32_t resolve_index(Gw2Dat& dat, const Args& a) {
 // Replicates entry_extractor.cpp's decompress_raw_entry() minus the GUI image
 // path: strip the per-chunk CRC32C framing, then (if compressed) run Method0.
 std::vector<uint8_t> decompress_entry(const std::vector<uint8_t>& raw, uint16_t compression_flag) {
-    std::vector<uint8_t> stripped = castlemist::cmp::strip_crc32(std::span<const uint8_t>(raw));
-    if (compression_flag == 0) {
-        return stripped;
-    }
-    if (stripped.size() < 8) throw std::runtime_error("entry too small to contain a Method0 header");
-    uint32_t uncompressed_size = static_cast<uint32_t>(stripped[4]) |
-                                 (static_cast<uint32_t>(stripped[5]) << 8) |
-                                 (static_cast<uint32_t>(stripped[6]) << 16) |
-                                 (static_cast<uint32_t>(stripped[7]) << 24);
-    return castlemist::cmp::decompress_method0(std::span<const uint8_t>(stripped).subspan(8), uncompressed_size);
+    return castlemist::cmp::decode_entry(raw, compression_flag != 0);
 }
 
 // The ATEX-family texture magics gw2atex understands, plus the "C" siblings

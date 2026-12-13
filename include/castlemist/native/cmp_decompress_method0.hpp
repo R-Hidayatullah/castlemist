@@ -38,6 +38,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -326,88 +327,343 @@ private:
 
 } // namespace detail
 
-// Decompresses a CmpDecompress Method-0 bitstream. `comp` is the bitstream
-// that comes right after the 8-byte {flag,uncompressedSize} header (with
-// CRC32 checksums already stripped). `output_size` is normally read from
-// that header. Throws castlemist::cmp::decode_error on malformed input.
-inline std::vector<uint8_t> decompress_method0(std::span<const uint8_t> comp, size_t output_size) {
-    detail::BitReader br(comp);
+// ---- streaming decoder ------------------------------------------------------
+// Pull input / push output, bounded memory: a 64 KB output chunk plus 32 KB of
+// history (the longest back-reference). Gw2-64.exe likewise streams archive
+// reads in 64 KB output chunks (FileArchive.cpp -> CmpDict2.cpp).
 
-    uint32_t method = br.read(4);
-    if (method != 0)
-        throw decode_error("expected Method 0, got Method " + std::to_string(method) +
-                            " (Method 1 = delta, not implemented)");
-    uint32_t min_match_add = br.read(4) + 1;
+namespace detail {
 
-    std::vector<uint8_t> out;
-    out.reserve(output_size);
+inline constexpr size_t HISTORY = 0x8000, CHUNK = 0x10000;
 
-    while (out.size() < output_size) {
-        detail::HuffTable lit_table = detail::HuffTable::build(br);
-        detail::HuffTable dist_table = detail::HuffTable::build(br);
-        uint32_t block_symbols = (br.read(4) + 1u) << 12;
+// Source: size_t(uint8_t *dst, size_t cap); returns 0 at end of input.
+template <class Source> class StreamBits {
+public:
+    explicit StreamBits(Source &src) : src_(src), buf_(CHUNK) {}
+    uint32_t peek32() { fill(); return static_cast<uint32_t>(acc_ >> 32); }
+    void skip(int n) { acc_ <<= n; bits_ -= n; }
+    uint32_t read(int n) {               // 0 <= n <= 32
+        if (n == 0) return 0;
+        uint32_t v = peek32() >> (32 - n);
+        skip(n);
+        return v;
+    }
+private:
+    void fill() {                        // keeps >= 32 bits, left-aligned
+        if (bits_ >= 32) return;
+        if (end_ - pos_ < 4) more();
+        uint32_t w = 0;
+        if (end_ - pos_ >= 4) {
+            const uint8_t *p = buf_.data() + pos_;
+            w = uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+            pos_ += 4;
+        } else if (++padding_ > 4) {
+            throw decode_error("truncated input");
+        }
+        acc_ |= uint64_t(w) << (32 - bits_);
+        bits_ += 32;
+    }
+    void more() {
+        std::memmove(buf_.data(), buf_.data() + pos_, end_ - pos_);
+        end_ -= pos_; pos_ = 0;
+        while (end_ < 4) {
+            size_t got = src_(buf_.data() + end_, buf_.size() - end_);
+            if (!got) break;
+            end_ += got;
+        }
+    }
+    Source &src_;
+    std::vector<uint8_t> buf_;
+    size_t pos_ = 0, end_ = 0;
+    uint64_t acc_ = 0;
+    int bits_ = 0, padding_ = 0;
+};
 
-        for (uint32_t i = 0; i < block_symbols && out.size() < output_size; i++) {
-            uint16_t sym = lit_table.decode(br);
+template <class Bits> uint8_t stream_meta(Bits &br) {
+    uint32_t v = br.peek32();
+    for (const auto &row : META_TABLE)
+        if (v >= row.mask) {
+            uint32_t idx = uint32_t(row.offset) - ((v - row.mask) >> (32 - row.bitlen));
+            if (idx >= 256) break;
+            br.skip(row.bitlen);
+            return META_VALUES[idx];
+        }
+    throw decode_error("meta huffman decode failed");
+}
+
+// Same code assignment as HuffTable::build, decoded by table lookup.
+struct FastTable {
+    static constexpr int ROOT = 11, MAXLEN = 24;
+    uint32_t fast[1 << ROOT];            // (symbol << 8) | length; 0 = longer code
+    uint32_t first[MAXLEN + 1], count[MAXLEN + 1], base[MAXLEN + 1];
+    std::vector<uint16_t> syms;
+    std::vector<uint32_t> head, next;
+    std::vector<uint8_t> lens;
+    uint32_t total = 0; int max_len = 0;
+
+    template <class Bits> void build(Bits &br) {
+        constexpr uint32_t NIL = 0xFFFFFFFFu;
+        total = br.read(16);
+        lens.assign(total, 0);
+        for (long i = long(total) - 1; i >= 0;) {
+            uint8_t rle = stream_meta(br);
+            long rep = (rle >> 5) + 1; uint8_t len = rle & 0x1F;
+            if (len != 0 || total < 2) {
+                if (rep > i + 1) throw decode_error("code length RLE underflow");
+                while (rep--) lens[size_t(i--)] = len;
+            } else i -= rep;
+        }
+        head.assign(32, NIL); next.assign(total, NIL);
+        for (long i = long(total) - 1; i >= 0; --i)
+            if (uint8_t l = lens[size_t(i)]) { next[size_t(i)] = head[l]; head[l] = uint32_t(i); }
+        std::memset(fast, 0, sizeof fast);
+        syms.clear(); max_len = 0;
+        uint32_t code = 0;
+        for (int l = 0; l <= 31; ++l) {
+            uint32_t n = 0, hi = code;
+            for (uint32_t s = head[l]; s != NIL && code < (uint32_t{1} << l); s = next[s], --code, ++n) {
+                if (l > MAXLEN) continue;
+                syms.push_back(uint16_t(s));
+                if (l <= ROOT) {
+                    uint32_t lo = code << (ROOT - l);
+                    for (uint32_t k = 0; k < (1u << (ROOT - l)); ++k)
+                        if (!fast[lo + k]) fast[lo + k] = (s << 8) | uint32_t(l);
+                }
+            }
+            if (l <= MAXLEN) {
+                first[l] = hi; count[l] = n; base[l] = uint32_t(syms.size()) - n;
+                if (n) max_len = l;
+            }
+            code = 2u * code + 1u;       // unsigned wraparound intended
+        }
+    }
+
+    template <class Bits> uint32_t decode(Bits &br) const {
+        if (syms.empty()) {              // collapsed alphabet: last symbol, 0 bits
+            if (!total) throw decode_error("empty alphabet");
+            return total - 1;
+        }
+        uint32_t v = br.peek32();
+        if (uint32_t e = fast[v >> (32 - ROOT)]) { br.skip(e & 0xFF); return e >> 8; }
+        for (int l = ROOT + 1; l <= max_len; ++l) {
+            uint32_t k = first[l] - (v >> (32 - l));   // codes descend
+            if (k < count[l]) { br.skip(l); return syms[base[l] + k]; }
+        }
+        throw decode_error("huffman decode failed (no matching code)");
+    }
+};
+
+} // namespace detail
+
+// sink: bool(const uint8_t *data, size_t size); return false to stop early.
+template <class Source, class Sink>
+void decompress_method0_stream(Source &&src, size_t output_size, Sink &&sink) {
+    detail::StreamBits<std::remove_reference_t<Source>> br(src);
+    if (br.read(4) != 0) throw decode_error("expected Method 0");
+    const uint32_t min_match = br.read(4) + 1;
+
+    std::vector<uint8_t> win(detail::HISTORY + detail::CHUNK + 512);
+    auto lit = std::make_unique<detail::FastTable>(), dst = std::make_unique<detail::FastTable>();
+    uint8_t *const w = win.data();
+    size_t pos = 0, sent = 0, total = 0;     // window positions; total = bytes made
+
+    while (total < output_size) {
+        lit->build(br);
+        dst->build(br);
+        uint32_t n = (br.read(4) + 1u) << 12;
+        for (uint32_t i = 0; i < n && total < output_size; ++i) {
+            uint32_t sym = lit->decode(br);
             if (sym < 0x100) {
-                out.push_back(static_cast<uint8_t>(sym));
+                w[pos++] = uint8_t(sym); ++total;
             } else {
                 uint32_t li = sym - 256;
-                uint8_t extra = detail::LEN_EXTRA[li];
-                uint32_t length = detail::LEN_BASE[li] + (extra ? br.read(extra) : 0) + min_match_add;
-
-                uint16_t dsym = dist_table.decode(br);
-                uint8_t dextra = detail::DIST_EXTRA[dsym];
-                uint32_t dist = detail::DIST_BASE[dsym] + (dextra ? br.read(dextra) : 0);
-
-                if (dist + 1 > out.size())
-                    throw decode_error("back-reference distance out of range (corrupt stream or decoder bug)");
-                size_t start = out.size() - dist - 1;
-                for (uint32_t k = 0; k < length && out.size() < output_size; k++)
-                    out.push_back(out[start + k]);
+                if (li >= 32) throw decode_error("bad length code");
+                size_t len = detail::LEN_BASE[li] + br.read(detail::LEN_EXTRA[li]) + min_match;
+                uint32_t d = dst->decode(br);
+                if (d >= 32) throw decode_error("bad distance code");
+                size_t dist = size_t(detail::DIST_BASE[d]) + br.read(detail::DIST_EXTRA[d]) + 1;
+                if (dist > pos || dist > detail::HISTORY) throw decode_error("back-reference out of range");
+                len = std::min(len, output_size - total);
+                const uint8_t *from = w + pos - dist;
+                if (dist >= len) std::memcpy(w + pos, from, len);
+                else for (size_t k = 0; k < len; ++k) w[pos + k] = from[k];
+                pos += len; total += len;
+            }
+            if (pos - sent >= detail::CHUNK) {
+                if (!sink(static_cast<const uint8_t *>(w + sent), pos - sent)) return;
+                std::memmove(w, w + pos - detail::HISTORY, detail::HISTORY);
+                pos = sent = detail::HISTORY;
             }
         }
     }
+    if (pos > sent) sink(static_cast<const uint8_t *>(w + sent), pos - sent);
+}
 
+// Streams a raw MFT entry: drops the CRC that ends every 64 KB block (and the
+// last one) on the fly, then parses the 8-byte header.
+// read: size_t(uint8_t *dst, size_t cap), may return short counts, 0 at EOF.
+// Stops after about max_output bytes (rounded up to the chunk size).
+template <class Read, class Sink>
+void decompress_entry_stream(Read &&read, Sink &&sink, size_t max_output = SIZE_MAX) {
+    std::vector<uint8_t> block(detail::CHUNK);
+    size_t have = 0, off = 0;
+    auto payload = [&](uint8_t *out, size_t cap) -> size_t {
+        if (off == have) {
+            size_t n = 0;
+            while (n < block.size()) {
+                size_t got = read(block.data() + n, block.size() - n);
+                if (!got) break;
+                n += got;
+            }
+            have = n > 4 ? n - 4 : 0; off = 0;
+        }
+        size_t k = std::min(cap, have - off);
+        std::memcpy(out, block.data() + off, k);
+        off += k;
+        return k;
+    };
+    uint8_t h[8];
+    for (size_t n = 0; n < 8;) {
+        size_t got = payload(h + n, 8 - n);
+        if (!got) throw decode_error("input too small to contain the 8-byte header");
+        n += got;
+    }
+    size_t size = uint32_t(h[4]) | uint32_t(h[5]) << 8 | uint32_t(h[6]) << 16 | uint32_t(h[7]) << 24;
+    decompress_method0_stream(payload, std::min(size, max_output), sink);
+}
+
+// One-shot wrapper, same signature and behaviour as before.
+inline std::vector<uint8_t> decompress_method0(std::span<const uint8_t> comp, size_t output_size) {
+    size_t at = 0;
+    auto src = [&](uint8_t *dst, size_t cap) {
+        size_t n = std::min(cap, comp.size() - at);
+        if (n) std::memcpy(dst, comp.data() + at, n);
+        at += n;
+        return n;
+    };
+    std::vector<uint8_t> out;
+    out.reserve(output_size);
+    decompress_method0_stream(src, output_size, [&](const uint8_t *p, size_t n) {
+        out.insert(out.end(), p, p + n);
+        return true;
+    });
     return out;
 }
 
-// Strips the 4-byte CRC32 checksum Gw2.dat inserts every 0x10000 bytes of a
-// raw on-disk MFT entry (plus one trailing CRC at EOF).
+// Removes the CRC that ends every 0x10000-byte block and the entry. O(n).
 inline std::vector<uint8_t> strip_crc32(std::span<const uint8_t> raw) {
-    constexpr size_t CHUNK_SIZE = 0x10000;
-    constexpr size_t START_INDEX = CHUNK_SIZE - 4;
-    constexpr size_t END_INDEX = CHUNK_SIZE;
-
-    std::vector<uint8_t> data(raw.begin(), raw.end());
-
-    if (raw.size() > CHUNK_SIZE) {
-        size_t position = 0;
-        while (position + CHUNK_SIZE <= data.size()) {
-            data.erase(data.begin() + static_cast<long>(position + START_INDEX),
-                       data.begin() + static_cast<long>(position + END_INDEX));
-            position += CHUNK_SIZE - 4;
-        }
-        if (data.size() > 4) data.resize(data.size() - 4);
-    } else if (raw.size() == CHUNK_SIZE) {
-        data.erase(data.begin() + static_cast<long>(START_INDEX), data.begin() + static_cast<long>(END_INDEX));
-    } else {
-        if (data.size() > 4) data.resize(data.size() - 4);
+    std::vector<uint8_t> data;
+    data.reserve(raw.size());
+    for (size_t at = 0; at < raw.size(); at += 0x10000) {
+        size_t n = std::min<size_t>(0x10000, raw.size() - at);
+        if (n > 4) data.insert(data.end(), raw.begin() + at, raw.begin() + at + n - 4);
     }
-
     return data;
 }
 
-// Full pipeline: raw MFT entry bytes (still containing periodic CRC32
-// checksums and the 8-byte {flag,size} header) -> decompressed bytes.
-inline std::vector<uint8_t> decompress_entry(std::span<const uint8_t> raw) {
-    std::vector<uint8_t> stripped = strip_crc32(raw);
-    if (stripped.size() < 8) throw decode_error("input too small to contain the 8-byte header");
+// ---- fastest path: whole entry already in memory ----------------------------
+// No cleanup pass and no intermediate copies: CRCs are stepped over while bits
+// are read, and output is written straight into the result.
 
-    uint32_t uncompressed_size = static_cast<uint32_t>(stripped[4]) | (static_cast<uint32_t>(stripped[5]) << 8) |
-                                  (static_cast<uint32_t>(stripped[6]) << 16) | (static_cast<uint32_t>(stripped[7]) << 24);
+namespace detail {
 
-    return decompress_method0(std::span<const uint8_t>(stripped).subspan(8), uncompressed_size);
+class EntryBits {                        // raw MFT entry bytes, CRCs included
+public:
+    EntryBits(std::span<const uint8_t> raw, size_t skip_bytes) : raw_(raw) {
+        next_block();
+        p_ += std::min(skip_bytes, size_t(end_ - p_));
+    }
+    uint32_t peek32() {                  // keeps >= 32 bits, left-aligned
+        if (bits_ < 32) {
+            uint32_t w = 0;
+            if (end_ - p_ >= 4 || next_block()) {
+                w = uint32_t(p_[0]) | uint32_t(p_[1]) << 8 | uint32_t(p_[2]) << 16 | uint32_t(p_[3]) << 24;
+                p_ += 4;
+            } else if (++padding_ > 4) {
+                throw decode_error("truncated input");
+            }
+            acc_ |= uint64_t(w) << (32 - bits_);
+            bits_ += 32;
+        }
+        return static_cast<uint32_t>(acc_ >> 32);
+    }
+    void skip(int n) { acc_ <<= n; bits_ -= n; }
+    uint32_t read(int n) {
+        if (n == 0) return 0;
+        uint32_t v = peek32() >> (32 - n);
+        skip(n);
+        return v;
+    }
+private:
+    bool next_block() {
+        if (at_ >= raw_.size()) return false;
+        size_t n = std::min<size_t>(CHUNK, raw_.size() - at_);
+        p_ = raw_.data() + at_;
+        end_ = p_ + (n > 4 ? (n - 4) & ~size_t{3} : 0);
+        at_ += n;
+        return end_ - p_ >= 4;
+    }
+    std::span<const uint8_t> raw_;
+    size_t at_ = 0;
+    const uint8_t *p_ = nullptr, *end_ = nullptr;
+    uint64_t acc_ = 0;
+    int bits_ = 0, padding_ = 0;
+};
+
+} // namespace detail
+
+// Raw MFT entry of a compressed file -> its first min(size, max_output) bytes.
+inline std::vector<uint8_t> decompress_entry(std::span<const uint8_t> raw, size_t max_output = SIZE_MAX) {
+    if (raw.size() < 12) throw decode_error("input too small to contain the 8-byte header");
+    const size_t size = std::min<size_t>(
+        uint32_t(raw[4]) | uint32_t(raw[5]) << 8 | uint32_t(raw[6]) << 16 | uint32_t(raw[7]) << 24, max_output);
+
+    detail::EntryBits br(raw, 8);
+    if (br.read(4) != 0) throw decode_error("expected Method 0");
+    const uint32_t min_match = br.read(4) + 1;
+
+    std::vector<uint8_t> out(size + 8);  // +8: room for word-sized match copies
+    uint8_t *const o = out.data();
+    size_t pos = 0;
+    auto lit = std::make_unique<detail::FastTable>(), dst = std::make_unique<detail::FastTable>();
+
+    while (pos < size) {
+        lit->build(br);
+        dst->build(br);
+        const uint32_t n = (br.read(4) + 1u) << 12;
+        detail::EntryBits b = br;        // local copy stays in registers
+        for (uint32_t i = 0; i < n && pos < size; ++i) {
+            const uint32_t sym = lit->decode(b);
+            if (sym < 0x100) { o[pos++] = uint8_t(sym); continue; }
+            const uint32_t li = sym - 256;
+            if (li >= 32) throw decode_error("bad length code");
+            size_t len = detail::LEN_BASE[li] + b.read(detail::LEN_EXTRA[li]) + min_match;
+            const uint32_t d = dst->decode(b);
+            if (d >= 32) throw decode_error("bad distance code");
+            const size_t dist = size_t(detail::DIST_BASE[d]) + b.read(detail::DIST_EXTRA[d]) + 1;
+            if (dist > pos || dist > detail::HISTORY) throw decode_error("back-reference out of range");
+            len = std::min(len, size - pos);
+            uint8_t *to = o + pos;
+            const uint8_t *from = to - dist;
+            if (dist >= 8)
+                for (size_t k = 0; k < len; k += 8) std::memcpy(to + k, from + k, 8);
+            else
+                for (size_t k = 0; k < len; ++k) to[k] = from[k];
+            pos += len;
+        }
+        br = b;
+    }
+    out.resize(size);
+    return out;
+}
+
+// Any MFT entry -> plaintext. This is what callers should use.
+inline std::vector<uint8_t> decode_entry(std::span<const uint8_t> raw, bool compressed,
+                                         size_t max_output = SIZE_MAX) {
+    if (compressed) return decompress_entry(raw, max_output);
+    std::vector<uint8_t> data = strip_crc32(raw);
+    if (data.size() > max_output) data.resize(max_output);
+    return data;
 }
 
 } // namespace castlemist::cmp

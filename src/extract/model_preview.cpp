@@ -374,11 +374,8 @@ std::vector<uint8_t> load_modl_bytes_by_fileid(Gw2Dat& dat, uint32_t fileId) {
     const MftData& e = dat.mft_data_list[base - 1];
     try {
         std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
-        std::vector<uint8_t> stripped = castlemist::cmp::strip_crc32(std::span<const uint8_t>(raw));
-        if (e.compression_flag == 0) return stripped;
-        if (stripped.size() < 8) return {};
-        uint32_t usz = stripped[4] | (stripped[5] << 8) | (stripped[6] << 16) | ((uint32_t)stripped[7] << 24);
-        return castlemist::cmp::decompress_method0(std::span<const uint8_t>(stripped).subspan(8), usz);
+        if (e.compression_flag != 0 && raw.size() < 12) return {};
+        return castlemist::cmp::decode_entry(raw, e.compression_flag != 0);
     } catch (const std::exception&) {
         return {};
     }

@@ -247,11 +247,7 @@ static std::vector<uint8_t> decompress_modl(const std::string &dat, const char *
         die("index out of range");
     const MftData &e = d.mft_data_list[idx];
     std::vector<uint8_t> raw = read_entry_bytes(d.file_info.file_path, e);
-    std::vector<uint8_t> stripped = castlemist::cmp::strip_crc32(std::span<const uint8_t>(raw));
-    if (e.compression_flag == 0)
-        return stripped;
-    uint32_t usz = stripped[4] | (stripped[5] << 8) | (stripped[6] << 16) | ((uint32_t)stripped[7] << 24);
-    return castlemist::cmp::decompress_method0(std::span<const uint8_t>(stripped).subspan(8), usz);
+    return castlemist::cmp::decode_entry(raw, e.compression_flag != 0);
 }
 
 // decode a texture fileId -> RGBA; returns false if not a decodable ATEX

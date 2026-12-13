@@ -45,16 +45,7 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t com
         // below reads `decompressed` and neither knows nor cares where it came from.
         file_bytes = std::move(raw_bytes);
     } else {
-        std::vector<uint8_t> stripped = castlemist::cmp::strip_crc32(raw_bytes);
-        if (compression_flag != 0) {
-            if (stripped.size() < 8) {
-                throw std::runtime_error("Entry too small to contain a Method0 header.");
-            }
-            uint32_t uncompressed_size = read_u32_le(stripped, 4);
-            file_bytes = castlemist::cmp::decompress_method0(std::span<const uint8_t>(stripped).subspan(8), uncompressed_size);
-        } else {
-            file_bytes = std::move(stripped);
-        }
+        file_bytes = castlemist::cmp::decode_entry(raw_bytes, compression_flag != 0);
     }
 
     result.decompressed = std::move(file_bytes);

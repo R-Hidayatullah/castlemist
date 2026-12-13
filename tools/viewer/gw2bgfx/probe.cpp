@@ -54,10 +54,7 @@ static std::string arg(int argc, char** argv, const char* key, const char* def =
 static std::vector<uint8_t> decomp(Gw2Dat& dat, uint32_t idx) {
     const MftData& e = dat.mft_data_list[idx];
     std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
-    std::vector<uint8_t> s = castlemist::cmp::strip_crc32(std::span<const uint8_t>(raw));
-    if (e.compression_flag == 0) return s;
-    uint32_t u = s[4] | (s[5] << 8) | (s[6] << 16) | ((uint32_t)s[7] << 24);
-    return castlemist::cmp::decompress_method0(std::span<const uint8_t>(s).subspan(8), u);
+    return castlemist::cmp::decode_entry(raw, e.compression_flag != 0);
 }
 
 // Header-only peek at an MFT row's ATEX, for the resolution-pair check below.

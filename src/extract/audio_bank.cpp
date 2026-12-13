@@ -88,12 +88,7 @@ bool build_amsp_audio(const std::vector<uint8_t>& amsp, const std::string& dat_p
         try {
             const MftData& e = dat.mft_data_list[base - 1];
             std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
-            std::vector<uint8_t> stripped = castlemist::cmp::strip_crc32(std::span<const uint8_t>(raw));
-            if (e.compression_flag == 0) bytes = std::move(stripped);
-            else if (stripped.size() >= 8) {
-                uint32_t usz = stripped[4] | (stripped[5] << 8) | (stripped[6] << 16) | ((uint32_t)stripped[7] << 24);
-                bytes = castlemist::cmp::decompress_method0(std::span<const uint8_t>(stripped).subspan(8), usz);
-            }
+            bytes = castlemist::cmp::decode_entry(raw, e.compression_flag != 0);
         } catch (const std::exception&) { continue; }
         if (bytes.empty()) continue;
         for (auto& c : castlemist::audio::extract(bytes.data(), bytes.size())) {

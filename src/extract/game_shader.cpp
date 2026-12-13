@@ -23,11 +23,8 @@ std::vector<uint8_t> decompress_by_index(Gw2Dat& dat, uint32_t idx) {
     if (idx >= dat.mft_data_list.size()) return {};
     const MftData& e = dat.mft_data_list[idx];
     std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
-    std::vector<uint8_t> s = castlemist::cmp::strip_crc32(std::span<const uint8_t>(raw));
-    if (e.compression_flag == 0) return s;
-    if (s.size() < 8) return {};
-    uint32_t u = s[4] | (s[5] << 8) | (s[6] << 16) | ((uint32_t)s[7] << 24);
-    return castlemist::cmp::decompress_method0(std::span<const uint8_t>(s).subspan(8), u);
+    if (e.compression_flag != 0 && raw.size() < 12) return {};
+        return castlemist::cmp::decode_entry(raw, e.compression_flag != 0);
 }
 
 // Parse a bgfx shader blob (v11) -> raw DXBC + uniform table. Byte-for-byte the

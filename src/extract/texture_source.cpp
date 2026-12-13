@@ -30,14 +30,7 @@ static bool read_mft_atex_bytes(Gw2Dat& dat, size_t i0, std::vector<uint8_t>& by
     const MftData& e = dat.mft_data_list[i0];
     try {
         std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
-        std::vector<uint8_t> stripped = castlemist::cmp::strip_crc32(std::span<const uint8_t>(raw));
-        if (e.compression_flag == 0) {
-            bytes = std::move(stripped);
-        } else {
-            if (stripped.size() < 8) return false;
-            uint32_t usz = stripped[4] | (stripped[5] << 8) | (stripped[6] << 16) | ((uint32_t)stripped[7] << 24);
-            bytes = castlemist::cmp::decompress_method0(std::span<const uint8_t>(stripped).subspan(8), usz);
-        }
+        bytes = castlemist::cmp::decode_entry(raw, e.compression_flag != 0);
         if (bytes.size() >= 4 && bytes[0] == 'C') bytes[0] = 'A'; // CTEX -> ATEX alias
         return bytes.size() >= 12;
     } catch (const std::exception&) {

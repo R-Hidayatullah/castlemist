@@ -289,13 +289,7 @@ bool peek_is_bink_fileid(Gw2Dat& dat, uint32_t file_id) {
         std::vector<uint8_t> raw(want);
         f.seekg(static_cast<std::streamoff>(e.offset));
         if (!f.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(want))) return false;
-        std::vector<uint8_t> stripped = castlemist::cmp::strip_crc32(raw);
-        if (e.compression_flag != 0) {
-            if (stripped.size() < 8) return false;
-            head = castlemist::cmp::decompress_method0(std::span<const uint8_t>(stripped).subspan(8), 64);
-        } else {
-            head.assign(stripped.begin(), stripped.begin() + std::min<size_t>(64, stripped.size()));
-        }
+        head = castlemist::cmp::decode_entry(raw, e.compression_flag != 0, 64);
     } catch (const std::exception&) {
         return false;
     }
@@ -350,14 +344,7 @@ uint32_t find_video_subtitles(const std::string& dat_path, const std::vector<uin
         std::vector<uint8_t> dec;
         try {
             std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, dat.mft_data_list[idx]);
-            std::vector<uint8_t> stripped = castlemist::cmp::strip_crc32(raw);
-            if (dat.mft_data_list[idx].compression_flag != 0) {
-                if (stripped.size() < 8) continue;
-                uint32_t usz = read_u32_le(stripped, 4);
-                dec = castlemist::cmp::decompress_method0(std::span<const uint8_t>(stripped).subspan(8), usz);
-            } else {
-                dec = std::move(stripped);
-            }
+            dec = castlemist::cmp::decode_entry(raw, dat.mft_data_list[idx].compression_flag != 0);
         } catch (const std::exception&) {
             continue;
         }
@@ -384,15 +371,7 @@ std::vector<uint8_t> load_video_by_fileid(const std::string& dat_path, uint32_t 
         if (!base || base - 1 >= dat.mft_data_list.size()) return {};
         const MftData& e = dat.mft_data_list[base - 1];
         std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
-        std::vector<uint8_t> stripped = castlemist::cmp::strip_crc32(raw);
-        std::vector<uint8_t> dec;
-        if (e.compression_flag != 0) {
-            if (stripped.size() < 8) return {};
-            dec = castlemist::cmp::decompress_method0(std::span<const uint8_t>(stripped).subspan(8),
-                                             read_u32_le(stripped, 4));
-        } else {
-            dec = std::move(stripped);
-        }
+        std::vector<uint8_t> dec = castlemist::cmp::decode_entry(raw, e.compression_flag != 0);
         if (!castlemist::vid::is_video(dec.data(), dec.size())) return {};
         return dec;
     } catch (const std::exception&) {
