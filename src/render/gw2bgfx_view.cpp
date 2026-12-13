@@ -323,10 +323,10 @@ struct State {
 };
 State g;
 
-std::vector<uint8_t> decomp(Gw2Dat& dat, uint32_t idx) {
+std::vector<uint8_t> decomp(Gw2Dat& dat, uint32_t idx, size_t maxBytes = SIZE_MAX) {
     const MftData& e = dat.mft_data_list[idx];
     std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
-    return castlemist::cmp::decode_entry(raw, e.compression_flag != 0);
+    return castlemist::cmp::decode_entry(raw, e.compression_flag != 0, maxBytes);
 }
 
 bgfx::UniformHandle uniformFor(const BgfxBlobUniform& u) {
@@ -732,7 +732,7 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
     auto peekAtex = [&](size_t row, int& w, int& h, std::string& fmt) -> bool {
         if (row >= dat.mft_data_list.size()) return false;
         try {
-            std::vector<uint8_t> b = decomp(dat, (uint32_t)row);
+            std::vector<uint8_t> b = decomp(dat, (uint32_t)row, 12); // header only
             if (b.size() >= 4 && b[0] == 0x43) b[0] = 0x41;   // CTEX -> ATEX alias
             castlemist::atex::Texture t = castlemist::atex::parse(b.data(), b.size());
             w = t.width; h = t.height; fmt = t.fmt_name;

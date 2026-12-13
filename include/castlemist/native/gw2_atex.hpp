@@ -797,22 +797,19 @@ namespace castlemist::atex
         }
         struct Bc7Bits
         {
-            const uint8_t *d;
-            int pos = 0;
-            int get(int n)
+            uint64_t lo, hi;
+            explicit Bc7Bits(const uint8_t *d) { std::memcpy(&lo, d, 8); std::memcpy(&hi, d + 8, 8); }
+            int get(int n) // 1 <= n <= 8
             {
-                int v = 0;
-                for (int i = 0; i < n; ++i)
-                {
-                    v |= ((d[pos >> 3] >> (pos & 7)) & 1) << i;
-                    ++pos;
-                }
+                int v = int(lo & ((1u << n) - 1));
+                lo = (lo >> n) | (hi << (64 - n));
+                hi >>= n;
                 return v;
             }
         };
         inline void decode_bc7_block(const uint8_t *blk, uint8_t out[16][4])
         {
-            Bc7Bits bs{blk};
+            Bc7Bits bs(blk);
             int mode = 0;
             while (mode < 8 && bs.get(1) == 0)
                 ++mode;
@@ -975,6 +972,75 @@ namespace castlemist::atex
     // ---------------------------------------------------------------------------
     //  Surface -> RGBA
     // ---------------------------------------------------------------------------
+    namespace detail
+    {
+        inline uint32_t rgba32(int r, int g, int b, int a)
+        {
+            return uint32_t(r) | uint32_t(g) << 8 | uint32_t(b) << 16 | uint32_t(a) << 24;
+        }
+
+        inline void bc1_words(const uint8_t *blk, bool dxt1_alpha, uint32_t out[16])
+        {
+            int c0 = blk[0] | (blk[1] << 8), c1 = blk[2] | (blk[3] << 8);
+            uint32_t bits;
+            std::memcpy(&bits, blk + 4, 4);
+            int r0, g0, b0, r1, g1, b1;
+            expand565(c0, r0, g0, b0);
+            expand565(c1, r1, g1, b1);
+            uint32_t pal[4] = {rgba32(r0, g0, b0, 255), rgba32(r1, g1, b1, 255), 0, 0};
+            if (c0 > c1 || !dxt1_alpha)
+            {
+                pal[2] = rgba32((2 * r0 + r1) / 3, (2 * g0 + g1) / 3, (2 * b0 + b1) / 3, 255);
+                pal[3] = rgba32((r0 + 2 * r1) / 3, (g0 + 2 * g1) / 3, (b0 + 2 * b1) / 3, 255);
+            }
+            else
+                pal[2] = rgba32((r0 + r1) / 2, (g0 + g1) / 2, (b0 + b1) / 2, 255);
+            for (int k = 0; k < 16; ++k)
+                out[k] = pal[(bits >> (2 * k)) & 3];
+        }
+
+        // Z of a unit normal for every (x, y) byte pair; built once, on first use.
+        inline const std::vector<uint8_t> &normal_z_table()
+        {
+            static const std::vector<uint8_t> table = []
+            {
+                std::vector<uint8_t> t(65536);
+                for (int x = 0; x < 256; ++x)
+                    for (int y = 0; y < 256; ++y)
+                    {
+                        double fx = x / 127.5 - 1.0, fy = y / 127.5 - 1.0, fz = 1.0 - fx * fx - fy * fy;
+                        t[size_t(x) << 8 | y] = uint8_t(fz > 0 ? (int)((std::sqrt(fz) * 0.5 + 0.5) * 255) : 128);
+                    }
+                return t;
+            }();
+            return table;
+        }
+
+        template <class Block>
+        inline void for_each_block(Image &im, const uint8_t *surf, int stride, Block block)
+        {
+            const int W = im.width, H = im.height, bw = (W + 3) / 4, bh = (H + 3) / 4;
+            uint32_t px[16];
+            for (int by = 0; by < bh; ++by)
+            {
+                const int rows = std::min(4, H - by * 4);
+                uint8_t *line = im.rgba.data() + size_t(by) * 4 * W * 4;
+                for (int bx = 0; bx < bw; ++bx, surf += stride)
+                {
+                    block(surf, px);
+                    const int cols = std::min(4, W - bx * 4);
+                    uint8_t *d = line + size_t(bx) * 16;
+                    if (cols == 4)
+                        for (int j = 0; j < rows; ++j)
+                            std::memcpy(d + size_t(j) * W * 4, px + j * 4, 16);
+                    else
+                        for (int j = 0; j < rows; ++j)
+                            std::memcpy(d + size_t(j) * W * 4, px + j * 4, size_t(cols) * 4);
+                }
+            }
+        }
+    } // namespace detail
+
     inline Image decode_surface(int fmt_enum, const uint8_t *surf, size_t /*surf_n*/, int W, int H)
     {
         using namespace detail;
@@ -982,118 +1048,74 @@ namespace castlemist::atex
         im.width = W;
         im.height = H;
         im.rgba.assign((size_t)W * H * 4, 0);
-        int bw = (W + 3) / 4, bh = (H + 3) / 4;
-        uint8_t px[16][4];
-        uint8_t c[16][4];
-        uint8_t al[16];
-        uint8_t ch0[16], ch1[16];
 
-        for (int by = 0; by < bh; ++by)
-            for (int bx = 0; bx < bw; ++bx)
-            {
-                int bi = by * bw + bx;
-                switch (fmt_enum)
-                {
-                case 22:
-                { // DXT1
-                    bc1_colors(surf, bi * 8, true, px);
-                    place(im, bx, by, px);
-                    break;
-                }
-                case 23:
-                case 24:
-                { // DXT2/3 (BC2)
-                    int o = bi * 16;
-                    bc1_colors(surf, o + 8, false, c);
-                    bc2_alpha(surf, o, al);
-                    for (int k = 0; k < 16; ++k)
-                    {
-                        px[k][0] = c[k][0];
-                        px[k][1] = c[k][1];
-                        px[k][2] = c[k][2];
-                        px[k][3] = al[k];
-                    }
-                    place(im, bx, by, px);
-                    break;
-                }
-                case 25:
-                case 26:
-                { // DXT4/5 (BC3)
-                    int o = bi * 16;
-                    bc1_colors(surf, o + 8, false, c);
-                    bc3_alpha(surf, o, al);
-                    for (int k = 0; k < 16; ++k)
-                    {
-                        px[k][0] = c[k][0];
-                        px[k][1] = c[k][1];
-                        px[k][2] = c[k][2];
-                        px[k][3] = al[k];
-                    }
-                    place(im, bx, by, px);
-                    break;
-                }
-                case 27:
-                { // DXTA -- single 8-byte plane, no BC/color plane at all (ImgAtex_Decode
-                    // state 8's fillpass_selectPlanes skips DXTA: flags&0x210==0). It shares its
-                    // RLE constant-fill pass (state 12/13) with DXT4/5's ALPHA plane -- format
-                    // range 25..28 (DXT4,DXT5,DXTA,DXTL) -- which writes {a,a,0,0,0,0,0,0}, i.e.
-                    // 2 endpoint bytes + 6 zeroed index bytes. It is never touched by the BC1
-                    // constant-color fill (state 14/15), which is gated on flags&0x210 (0 for
-                    // DXTA). So the block layout is bc3_alpha's 2-endpoint-byte + 6-index-byte,
-                    // 8-level interpolated scheme -- NOT bc1_colors' 565/2-bit 4-level palette.
-                    bc3_alpha(surf, bi * 8, al);
-                    for (int k = 0; k < 16; ++k)
-                    {
-                        px[k][0] = px[k][1] = px[k][2] = al[k];
-                        px[k][3] = 255;
-                    }
-                    place(im, bx, by, px);
-                    break;
-                }
-                case 28:
-                { // DXTL
-                    int o = bi * 16;
-                    bc1_colors(surf, o + 8, false, c);
-                    bc3_alpha(surf, o, al);
-                    for (int k = 0; k < 16; ++k)
-                    {
-                        px[k][0] = c[k][0] * al[k] / 255;
-                        px[k][1] = c[k][1] * al[k] / 255;
-                        px[k][2] = c[k][2] * al[k] / 255;
-                        px[k][3] = 255;
-                    }
-                    place(im, bx, by, px);
-                    break;
-                }
-                case 29:
-                case 30:
-                case 31:
-                { // DXTN/3DCX/BC5
-                    int o = bi * 16;
-                    bc3_alpha(surf, o, ch0);
-                    bc3_alpha(surf, o + 8, ch1);
-                    for (int k = 0; k < 16; ++k)
-                    {
-                        double fx = ch0[k] / 127.5 - 1.0, fy = ch1[k] / 127.5 - 1.0, fz = 1.0 - fx * fx - fy * fy;
-                        int z = fz > 0 ? (int)((std::sqrt(fz) * 0.5 + 0.5) * 255) : 128;
-                        px[k][0] = ch0[k];
-                        px[k][1] = ch1[k];
-                        px[k][2] = (uint8_t)z;
-                        px[k][3] = 255;
-                    }
-                    place(im, bx, by, px);
-                    break;
-                }
-                case 32:
-                { // BC7
-                    decode_bc7_block(surf + bi * 16, px);
-                    place(im, bx, by, px);
-                    break;
-                }
-                default:
-                    break;
-                }
-            }
+        switch (fmt_enum)
+        {
+        case 22: // DXT1
+            for_each_block(im, surf, 8, [](const uint8_t *s, uint32_t *px) { bc1_words(s, true, px); });
+            break;
+        case 23:
+        case 24: // DXT2/3 (BC2)
+            for_each_block(im, surf, 16, [](const uint8_t *s, uint32_t *px)
+                           {
+                uint8_t al[16];
+                bc1_words(s + 8, false, px);
+                bc2_alpha(s, 0, al);
+                for (int k = 0; k < 16; ++k)
+                    px[k] = (px[k] & 0x00FFFFFFu) | uint32_t(al[k]) << 24; });
+            break;
+        case 25:
+        case 26: // DXT4/5 (BC3)
+            for_each_block(im, surf, 16, [](const uint8_t *s, uint32_t *px)
+                           {
+                uint8_t al[16];
+                bc1_words(s + 8, false, px);
+                bc3_alpha(s, 0, al);
+                for (int k = 0; k < 16; ++k)
+                    px[k] = (px[k] & 0x00FFFFFFu) | uint32_t(al[k]) << 24; });
+            break;
+        case 27: // DXTA: one BC3-style alpha plane, shown as grey
+            for_each_block(im, surf, 8, [](const uint8_t *s, uint32_t *px)
+                           {
+                uint8_t al[16];
+                bc3_alpha(s, 0, al);
+                for (int k = 0; k < 16; ++k)
+                    px[k] = al[k] * 0x010101u | 0xFF000000u; });
+            break;
+        case 28: // DXTL: colour scaled by alpha
+            for_each_block(im, surf, 16, [](const uint8_t *s, uint32_t *px)
+                           {
+                uint8_t al[16];
+                bc1_words(s + 8, false, px);
+                bc3_alpha(s, 0, al);
+                for (int k = 0; k < 16; ++k)
+                    px[k] = rgba32((px[k] & 255) * al[k] / 255, ((px[k] >> 8) & 255) * al[k] / 255,
+                                   ((px[k] >> 16) & 255) * al[k] / 255, 255); });
+            break;
+        case 29:
+        case 30:
+        case 31: // DXTN/3DCX/BC5
+        {
+            const uint8_t *z = normal_z_table().data();
+            for_each_block(im, surf, 16, [z](const uint8_t *s, uint32_t *px)
+                           {
+                uint8_t x[16], y[16];
+                bc3_alpha(s, 0, x);
+                bc3_alpha(s, 8, y);
+                for (int k = 0; k < 16; ++k)
+                    px[k] = rgba32(x[k], y[k], z[size_t(x[k]) << 8 | y[k]], 255); });
+            break;
+        }
+        case 32: // BC7
+            for_each_block(im, surf, 16, [](const uint8_t *s, uint32_t *px)
+                           {
+                uint8_t c[16][4];
+                decode_bc7_block(s, c);
+                std::memcpy(px, c, 64); });
+            break;
+        default:
+            break;
+        }
         return im;
     }
 

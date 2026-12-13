@@ -40,10 +40,15 @@ static bool read_mft_atex_bytes(Gw2Dat& dat, size_t i0, std::vector<uint8_t>& by
 
 // Peek an entry's ATEX dimensions + format from the header only (no pixel decode).
 static bool peek_mft_atex(Gw2Dat& dat, size_t i0, int& w, int& h, std::string& fmt) {
-    std::vector<uint8_t> bytes;
-    if (!read_mft_atex_bytes(dat, i0, bytes)) return false;
+    // Only the 12-byte ATEX header is needed: inflate just that, not every mip.
+    if (i0 >= dat.mft_data_list.size()) return false;
+    const MftData& e = dat.mft_data_list[i0];
     try {
-        castlemist::atex::Texture t = castlemist::atex::parse(bytes.data(), bytes.size());
+        std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
+        std::vector<uint8_t> head = castlemist::cmp::decode_entry(raw, e.compression_flag != 0, 12);
+        if (head.size() < 12) return false;
+        if (head[0] == 'C') head[0] = 'A'; // CTEX -> ATEX alias
+        castlemist::atex::Texture t = castlemist::atex::parse(head.data(), head.size());
         w = t.width; h = t.height; fmt = t.fmt_name;
         return w > 0 && h > 0;
     } catch (const std::exception&) {
