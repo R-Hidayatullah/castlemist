@@ -1,6 +1,6 @@
 // gw2_atex.hpp -- ArenaNet ATEX/ATEP/... texture decoder, single header (C++20)
 //
-// Reverse-engineered from Gw2-64.exe sub_140B83040 (Arena\Engine\Gr\Img\ImgAtex.cpp).
+// Inflate is in gw2_atex_inflate.hpp (verified against Gw2-64.exe ImgAtex_Decode).
 // Header-only, no external dependencies. Produces RGBA8888 (row-major, top-left).
 //
 //   #include "castlemist/native/gw2_atex.hpp"
@@ -20,6 +20,8 @@
 #include <vector>
 #include <string>
 #include <stdexcept>
+
+#include "gw2_atex_inflate.hpp"
 
 namespace castlemist::atex
 {
@@ -57,310 +59,6 @@ namespace castlemist::atex
             if (!std::memcmp(f, e.c, 4))
                 return e.e;
         return -1;
-    }
-
-    // RLE Huffman table @ byte_141C86390 : 64 (len,val) pairs indexed by top 6 bits.
-    inline void huff_tables(uint8_t len[64], uint8_t val[64])
-    {
-        for (int k = 0; k < 16; ++k)
-        {
-            len[k] = 6;
-            val[k] = uint8_t(16 - k);
-        }
-        for (int k = 16; k < 32; ++k)
-        {
-            len[k] = 2;
-            val[k] = 0x11;
-        }
-        for (int k = 32; k < 64; ++k)
-        {
-            len[k] = 1;
-            val[k] = 0x00;
-        }
-    }
-
-    // ---------------------------------------------------------------------------
-    //  MSB-first bit reader fed by 32-bit little-endian words
-    // ---------------------------------------------------------------------------
-    class BitReader
-    {
-    public:
-        BitReader(const uint8_t *buf, size_t start, size_t end)
-            : buf_(buf), pos_(start), end_(end) {}
-
-        size_t pos() const { return pos_; }
-
-        uint64_t read(int n)
-        {
-            if (n == 0)
-                return 0;
-            need(n);
-            uint64_t v = head_ >> (64 - n);
-            head_ <<= n;
-            bits_ -= n;
-            return v;
-        }
-
-        // one RLE token: {count = symbol+1, filled}
-        void read_run(const uint8_t *hlen, const uint8_t *hval, int &count, int &filled)
-        {
-            need(7);
-            uint32_t k = uint32_t(head_ >> 58); // top 6 bits
-            int clen = hlen[k];
-            int sym = hval[k];
-            head_ <<= clen;
-            bits_ -= clen;
-            filled = (int)read(1);
-            count = sym + 1;
-        }
-
-        // Switch to byte-aligned reads (matches the game's realign branch):
-        //   bits >= 32 -> keep exactly one word (rewind 4); else drop everything.
-        void align_to_word()
-        {
-            if (bits_ >= 32)
-                pos_ -= 4;
-            head_ = 0;
-            bits_ = 0;
-        }
-
-    private:
-        void pull_word()
-        {
-            uint32_t w = 0;
-            for (int i = 0; i < 4; ++i)
-                if (pos_ + i < end_)
-                    w |= uint32_t(buf_[pos_ + i]) << (8 * i);
-            pos_ += 4;
-            head_ |= (uint64_t)w << (32 - bits_);
-            bits_ += 32;
-        }
-        void need(int n)
-        {
-            while (bits_ < n)
-                pull_word();
-        }
-
-        const uint8_t *buf_;
-        size_t pos_, end_;
-        uint64_t head_ = 0;
-        int bits_ = 0;
-    };
-
-    // ---------------------------------------------------------------------------
-    //  encode_bc1_color -- port of sub_140BF7470
-    //  Encodes one RGB888 colour into an 8-byte BC1 colour block.
-    // ---------------------------------------------------------------------------
-    inline std::array<uint8_t, 8> encode_bc1_color(uint32_t rgb, bool is_dxt1)
-    {
-        int v3 = rgb & 0xFF, v4 = (rgb >> 8) & 0xFF, v5 = (rgb >> 16) & 0xFF;
-        int v6 = v4 - (v4 >> 6);
-        int v7 = (v3 - (v3 >> 5)) >> 3;
-        int v8 = v5 >> 5;
-        int v9 = 8 * v7 + ((v3 - (v3 >> 5)) >> 5);
-        int v31 = v6 >> 2;
-        int v32 = (v5 - v8) >> 3;
-        int v10 = v7 + 1, v30 = v7;
-        int v11 = 4 * (v6 >> 2);
-        int v12 = v11 + (v6 >> 6);
-        int den1 = ((v7 + 1) >> 2) - v9 + 8 * v7 + 8;
-        int v13 = den1 ? 12 * (v3 - v9) / den1 : 0;
-        int v14 = (v6 >> 2) + 1;
-        int v15 = v32 + 1;
-        int den2 = (v14 >> 4) - v12 + 4 + v11;
-        int v16 = den2 ? 12 * (v4 - v12) / den2 : 0;
-        int den3 = ((v32 + 1) >> 2) - ((v5 - v8) >> 5) + 8;
-        int v17 = den3 ? 12 * (v5 - (8 * v32 + ((v5 - v8) >> 5))) / den3 : 0;
-        int v18, v19, v20;
-
-        if (v13 < 2)
-        {
-            v10 = v30;
-            v18 = v10;
-        }
-        else if (v13 >= 6)
-        {
-            if (v13 >= 0xA)
-            {
-                v18 = v10;
-            }
-            else
-            {
-                v18 = v10;
-                v10 = v30;
-            }
-        }
-        else
-            v18 = v30;
-
-        if (v16 < 2)
-        {
-            v14 = v31;
-            v19 = v14;
-        }
-        else if (v16 >= 6)
-        {
-            if (v16 >= 0xA)
-            {
-                v19 = v14;
-            }
-            else
-            {
-                v19 = v14;
-                v14 = v31;
-            }
-        }
-        else
-            v19 = v31;
-
-        if (v17 >= 2)
-        {
-            if (v17 < 6)
-                v20 = v32;
-            else if (v17 < 0xA)
-            {
-                v20 = v32 + 1;
-                v15 = v32;
-            }
-            else
-                v20 = v15;
-        }
-        else
-        {
-            v15 = v32;
-            v20 = v15;
-        }
-
-        int v22 = (v18 | (32 * (v19 | (v20 << 6)))) & 0xFFFF;
-        int v23 = (v10 | (32 * (v14 | (v15 << 6)))) & 0xFFFF;
-
-        int v24 = 0, v25 = 0;
-        if (v18 != v10)
-        {
-            v24 = v13;
-            v25 = 1;
-            if (v18 != v30)
-                v24 = 12 - v13;
-        }
-        if (v19 != v14)
-        {
-            if (v19 != v31)
-                v16 = 12 - v16;
-            v24 += v16;
-            ++v25;
-        }
-        if (v20 != v15)
-        {
-            if (v20 != v32)
-                v17 = 12 - v17;
-            v24 += v17;
-            ++v25;
-        }
-        if (v25)
-            v24 = (v24 + (v25 >> 1)) / v25;
-
-        int v26 = (is_dxt1 && ((v24 - 5 >= 0 && v24 - 5 <= 1) || v25 == 0)) ? 1 : 0;
-        if (v25 == 0 && !v26)
-        {
-            if (v23 == 0xFFFF)
-            {
-                v24 = 12;
-                v22 = (v22 - 1) & 0xFFFF;
-            }
-            else
-            {
-                v24 = 0;
-                v23 = (v23 + 1) & 0xFFFF;
-            }
-        }
-        if (v26 != (v22 <= v23 ? 1 : 0))
-        {
-            int t = v22;
-            v22 = v23;
-            v23 = t;
-            v24 = 12 - v24;
-        }
-
-        int v21 = 0;
-        if (!v26)
-        {
-            if (v24 >= 2)
-            {
-                if (v24 < 6)
-                    v21 = 2;
-                else
-                {
-                    v21 = 1;
-                    if (v24 < 0xA)
-                        v21 = 3;
-                }
-            }
-        }
-        else
-            v21 = 2;
-
-        uint32_t idx = (uint32_t)(v21 | (4 * v21) | (16 * (v21 | (4 * v21))));
-        idx = (idx | (idx << 8)) & 0xFFFF;
-        idx = (idx | (idx << 16));
-        std::array<uint8_t, 8> out{};
-        out[0] = v22 & 0xFF;
-        out[1] = (v22 >> 8) & 0xFF;
-        out[2] = v23 & 0xFF;
-        out[3] = (v23 >> 8) & 0xFF;
-        out[4] = idx & 0xFF;
-        out[5] = (idx >> 8) & 0xFF;
-        out[6] = (idx >> 16) & 0xFF;
-        out[7] = (idx >> 24) & 0xFF;
-        return out;
-    }
-
-    // ---------------------------------------------------------------------------
-    //  Terrain-atlas border mirroring (port of sub_140B82AF0), 256x256 DXT3/DXT4
-    // ---------------------------------------------------------------------------
-    inline uint32_t ror4(uint32_t v, int n) { return (v >> n) | (v << (32 - n)); }
-    inline uint32_t bswap32(uint32_t x)
-    {
-        return ((x >> 24) & 0xFF) | ((x >> 8) & 0xFF00) |
-               ((x << 8) & 0xFF0000) | ((x << 24) & 0xFF000000);
-    }
-
-    inline void terrain_mirror(uint8_t *surf, int nbBlocks)
-    {
-        const uint32_t BORDERS = 0xC0000003u;
-        for (int i = 0; i < nbBlocks; ++i)
-        {
-            uint32_t v5 = (1u << (i >> 6)) & BORDERS;
-            uint32_t v6 = (1u << (i & 31)) & BORDERS; // note: matches (1<<i)&mask semantics
-            if (!(v6 || v5))
-                continue;
-            int v7 = v6 ? ((i & 0x3F) ^ 3) : (i & 0x3F);
-            int v8 = v5 ? ((i >> 6) ^ 3) : (i >> 6);
-            int src = 16 * (v7 + (v8 << 6));
-            uint32_t a, b, c, d;
-            std::memcpy(&a, surf + src + 0, 4);
-            std::memcpy(&b, surf + src + 4, 4);
-            std::memcpy(&c, surf + src + 8, 4);
-            std::memcpy(&d, surf + src + 12, 4);
-            if (v6)
-            {
-                b = a;
-                a = (16 * (a & 0xF000F0 | ((a & 0xFFFF000F) << 8))) |
-                    ((a & 0xF000F00 | (a >> 8) & 0xF000F0) >> 4);
-                d = ((d & 0x30303030 | (d >> 4) & 0xC0C0C0C) >> 2) |
-                    (4 * (d & 0xC0C0C0C | (16 * (d & 0xFF030303))));
-            }
-            if (v5)
-            {
-                uint32_t t = ror4(b, 16);
-                b = ror4(a, 16);
-                a = t;
-                d = bswap32(d);
-            }
-            std::memcpy(surf + 16 * i + 0, &a, 4);
-            std::memcpy(surf + 16 * i + 4, &b, 4);
-            std::memcpy(surf + 16 * i + 8, &c, 4);
-            std::memcpy(surf + 16 * i + 12, &d, 4);
-        }
     }
 
     // ---------------------------------------------------------------------------
@@ -401,149 +99,6 @@ namespace castlemist::atex
         int width = 0, height = 0;
         std::vector<uint8_t> rgba; // width*height*4, RGBA, top-left origin
     };
-
-    // ---------------------------------------------------------------------------
-    //  RLE constant fill
-    // ---------------------------------------------------------------------------
-    inline bool bt(const std::vector<uint32_t> &bm, int i) { return (bm[i >> 5] >> (i & 31)) & 1; }
-    inline void bs(std::vector<uint32_t> &bm, int i) { bm[i >> 5] |= (1u << (i & 31)); }
-
-    inline void rle_fill(BitReader &br, const uint8_t *hlen, const uint8_t *hval,
-                         std::vector<uint8_t> &surf, int nbBlocks, int bpb, int within_off,
-                         const uint8_t *val, int n, std::vector<uint32_t> &read_bm,
-                         std::vector<uint32_t> *mark0, std::vector<uint32_t> *mark1,
-                         bool two_value)
-    {
-        std::vector<uint8_t> zero(n, 0);
-        int i = 0;
-        while (i < nbBlocks)
-        {
-            int count, filled;
-            br.read_run(hlen, hval, count, filled);
-            const uint8_t *cur = val;
-            if (filled && two_value)
-                cur = br.read(1) ? val : zero.data();
-            while (count > 0 && i < nbBlocks)
-            {
-                if (!bt(read_bm, i))
-                {
-                    if (filled)
-                    {
-                        std::memcpy(surf.data() + i * bpb + within_off, cur, n);
-                        if (mark0)
-                            bs(*mark0, i);
-                        if (mark1)
-                            bs(*mark1, i);
-                    }
-                    --count;
-                }
-                ++i;
-            }
-            while (i < nbBlocks && bt(read_bm, i))
-                ++i;
-        }
-    }
-
-    // ---------------------------------------------------------------------------
-    //  Per-mip inflate
-    // ---------------------------------------------------------------------------
-    inline void inflate_mip(const uint8_t *buf, size_t payload_start, size_t payload_end,
-                            uint32_t flags, int fmt_enum, int block_w, int block_h,
-                            std::vector<uint8_t> &surf, int &bpb_out)
-    {
-        uint32_t ff = FORMAT_FLAGS[fmt_enum];
-        int a2 = (ff & 0x280) ? 2 : 0;
-        int dxtl = (fmt_enum == 28) ? 2 : 0;
-        int a210 = (ff & 0x210) ? 2 : 0;
-        int units = a2 + a210 + dxtl;
-        int bpb = 4 * units;
-        int nbBlocks = block_w * block_h;
-        surf.assign((size_t)nbBlocks * bpb, 0);
-        bpb_out = bpb;
-
-        bool has_A = (ff & 0x280) || fmt_enum == 28;
-        bool has_BC = (ff & 0x210) != 0;
-        // BC7 (fmt_enum 32) shares FORMAT_FLAGS 0xB1 with DXT2-5 for physical
-        // block layout (2 planes, 16-byte block), but unlike them its plane B
-        // is opaque raw BC7 bitstream (mode/partition/endpoints/indices), not
-        // a BC1-style 565 color block. It must never take part in the BC1
-        // constant-color / constant-fill reconstruction passes below.
-        bool isBC7 = (fmt_enum == 32);
-        int offA = 0, offB = 4 * (dxtl + a2), offC = 4 * (dxtl + a2 + 1);
-
-        std::vector<uint32_t> bmA((nbBlocks + 31) >> 5, 0), bmB((nbBlocks + 31) >> 5, 0);
-        bool is256 = (block_w == 64 && block_h == 64);
-        bool do_terrain = (flags & 0x10) && is256 && (fmt_enum == 23 || fmt_enum == 24);
-
-        const uint32_t BORDERS = 0xC0000003u;
-        if (do_terrain)
-            for (int i = 0; i < nbBlocks; ++i)
-                if (((1u << (i & 0x3F)) & BORDERS) || ((1u << (i >> 6)) & BORDERS))
-                {
-                    bs(bmA, i);
-                    bs(bmB, i);
-                }
-
-        uint8_t hlen[64], hval[64];
-        huff_tables(hlen, hval);
-        BitReader br(buf, payload_start, payload_end);
-
-        // ---- constant-fill (bit-stream) passes
-        if ((flags & 0x01) && (ff & 0x210) && !(ff & 0x280) && fmt_enum != 28 && !isBC7)
-        {
-            uint8_t val[8];
-            std::memset(val, 0xFF, 8);
-            rle_fill(br, hlen, hval, surf, nbBlocks, bpb, offB, val, 8, bmB, &bmA, &bmB, false);
-        }
-        if ((flags & 0x02) && (fmt_enum == 23 || fmt_enum == 24))
-        {
-            int nib = (int)br.read(4);
-            uint8_t b = (uint8_t)((nib | (nib << 4)) & 0xFF);
-            uint8_t val[8];
-            std::memset(val, b, 8);
-            rle_fill(br, hlen, hval, surf, nbBlocks, bpb, offA, val, 8, bmB, &bmA, nullptr, true);
-        }
-        if ((flags & 0x04) && (fmt_enum >= 25 && fmt_enum <= 28))
-        {
-            uint8_t a = (uint8_t)br.read(8);
-            uint8_t val[8] = {a, a, 0, 0, 0, 0, 0, 0};
-            rle_fill(br, hlen, hval, surf, nbBlocks, bpb, offA, val, 8, bmB, &bmA, nullptr, true);
-        }
-        if ((flags & 0x08) && has_BC && !isBC7)
-        {
-            uint32_t rgb = (uint32_t)br.read(24);
-            auto val = encode_bc1_color(rgb, fmt_enum == 22);
-            rle_fill(br, hlen, hval, surf, nbBlocks, bpb, offB, val.data(), 8, bmB, &bmB, nullptr, false);
-        }
-
-        // ---- byte-aligned plane reads
-        br.align_to_word();
-        size_t pos = br.pos();
-        auto copy = [&](int dst, int nn)
-        {
-            size_t avail = 0;
-            if (pos < payload_end)
-                avail = std::min((size_t)nn, payload_end - pos);
-            if (avail)
-                std::memcpy(surf.data() + dst, buf + pos, avail);
-            pos += nn;
-        };
-        if (has_A)
-            for (int i = 0; i < nbBlocks; ++i)
-                if (!bt(bmA, i))
-                    copy(i * bpb + offA, 8);
-        if (has_BC)
-        {
-            for (int i = 0; i < nbBlocks; ++i)
-                if (!bt(bmB, i))
-                    copy(i * bpb + offB, 4);
-            for (int i = 0; i < nbBlocks; ++i)
-                if (!bt(bmB, i))
-                    copy(i * bpb + offC, 4);
-        }
-        if (do_terrain)
-            terrain_mirror(surf.data(), nbBlocks);
-    }
 
     // ---------------------------------------------------------------------------
     //  Parse
@@ -598,33 +153,23 @@ namespace castlemist::atex
             t.container_flags = v22;
         }
 
-        size_t pos = 12;
-        int w = t.width, h = t.height, level = 0;
-        bool block = FORMAT_FLAGS[fe] & 1;
-        while (pos + 8 <= n && w >= 1 && h >= 1)
+        // Inflate exactly as the game does (see gw2_atex_inflate.hpp). Section sizes are
+        // ignored, sub-4-pixel mips are not produced, and a header-only buffer is allowed.
+        gw2atex::Texture g = gw2atex::inflate(data, n, nullptr, nullptr, 32, true);
+        int level = 0;
+        for (auto &lv : g.levels)
         {
-            uint32_t dataSize, flags;
-            std::memcpy(&dataSize, data + pos, 4);
-            std::memcpy(&flags, data + pos + 4, 4);
-            if (dataSize < 8)
-                break;
-            size_t pstart = pos + 8, pend = std::min(pos + dataSize, n);
-            int bw = block ? (w + 3) >> 2 : w;
-            int bh = block ? (h + 3) >> 2 : h;
             Mip mip{};
-            mip.level = level;
-            mip.width = w;
-            mip.height = h;
-            mip.block_w = bw;
-            mip.block_h = bh;
-            mip.flags = flags;
-            mip.raw = (flags == 0);
-            inflate_mip(data, pstart, pend, flags, fe, bw, bh, mip.surface, mip.bytes_per_block);
+            mip.level = level++;
+            mip.width = int(lv.width);
+            mip.height = int(lv.height);
+            mip.block_w = (mip.width + 3) >> 2;
+            mip.block_h = (mip.height + 3) >> 2;
+            mip.flags = lv.flags;
+            mip.raw = (lv.flags == 0);
+            mip.bytes_per_block = int(lv.data.size() / (size_t(mip.block_w) * mip.block_h));
+            mip.surface = std::move(lv.data);
             t.mips.push_back(std::move(mip));
-            pos += dataSize;
-            ++level;
-            w = w > 1 ? w >> 1 : 1;
-            h = h > 1 ? h >> 1 : 1;
         }
         return t;
     }
