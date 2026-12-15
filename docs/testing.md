@@ -65,6 +65,14 @@ absent, so the suite stays green on a machine without a game install.
 Both defaults are found by climbing from `build/<preset>/bin/` to the
 repository root, so a normal `ctest --preset debug` picks them up with no setup.
 
+The struct template generator's tests against a real executable are opt-in and
+have no default:
+
+| Variable | What it enables |
+|----------|-----------------|
+| `GW2_TEST_EXE` | `template_generator.client_exe`: generate from the installed `Gw2-64.exe` and load the result |
+| `GW2_TEST_ORACLE_EXE`, `GW2_TEST_ORACLE_TEMPLATE` | `template_generator.ghidra_oracle`: an exe and the `gen_gw2_json_ghidra.py` output made from it must match |
+
 The curated entry ids they assert against are in
 `docs/research/curated-test-ids.txt`. They are
 **baseIds** (MFT index + 1), not fileIds — mixing the two up is the most common

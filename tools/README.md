@@ -65,6 +65,7 @@ script says otherwise.
 | ---------- | ------ | ------------ |
 | `structs/` | `dump_gw2_structs.py` | pulls the packfile chunk struct definitions out of the client via IDA |
 | `structs/` | `gen_gw2_json.py`     | turns that dump into `dumps/packfile/gw2_packfile.json` |
+| `structs/` | `gen_gw2_json_ghidra.py` | a port of it to Ghidra with PyGhidra, which also writes `variant` fields |
 | `shaders/` | `extract_exe_shaders.py` | carves the ~2275 bgfx shader blobs embedded in `Gw2-64.exe` |
 | `shaders/` | `parse_bgfx_shaders.py`  | decodes those blobs into DXBC plus their uniform tables |
 | `strs/`    | `gw2_capture_textkeys.py` | captures per-stringId RC4 keys from a running client |
@@ -75,7 +76,8 @@ script says otherwise.
 IDA against the client binary. Everything downstream of it -- named packfile
 fields in the info panel, model extraction, the indexer's chunk variants --
 depends on its output, which is why `dumps/packfile/gw2_packfile.json` is worth
-regenerating after a game patch.
+regenerating after a game patch. `gw2dat_cli gen-template` writes a file of the
+same schema with no IDA or Ghidra at all; see [`../docs/struct-template.md`](../docs/struct-template.md).
 
 See [`shaders/SHADER_PIPELINE.md`](shaders/SHADER_PIPELINE.md) for how the
 shader dump fits together.

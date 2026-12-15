@@ -7,7 +7,7 @@ corresponding job.
 
 | file | goes in | produced by | without it |
 | ---- | ------- | ----------- | ---------- |
-| `gw2_packfile.json` | `dumps/packfile/` | `tools/structs/gen_gw2_json.py` in IDA | models show hex, not geometry |
+| `gw2_packfile.json` | `dumps/packfile/` | `gw2dat_cli gen-template` (or the Ghidra / IDA scripts in `tools/structs/`) | models show hex, not geometry |
 | `gw2_index.db` | `dumps/index/` | `tools/gw2index` | no type/container columns or filters |
 | `textkeys.csv`, `strs_textbase.csv` | `dumps/strs/` | `tools/strs/*.py` | packed strings stay locked |
 | `bink2w64.dll` | `dumps/binaries/` | extracted from the dat | cinematics do not play |
@@ -50,15 +50,33 @@ Field kinds:
 |-------|-------|
 | Fixed-size primitives | `byte byte3 byte4 byte16 word word3 dword dword2 dword4 qword float float2 float3 float4 double fileref token32 token64` |
 | Pointer-width data | `filename wchar_ptr char_ptr` |
-| Composite | `struct` (+`type`), `array` (+`element`,`count`), `array_ptr` (+`element`), `ptr_array_ptr` (+`element`), `ptr` (+`target`) |
+| Composite | `struct` (+`type`), `array` (+`element`,`count`), `array_ptr` (+`element`), `ptr_array_ptr` (+`element`), `ptr` (+`target`), `variant` (+`alternatives`) |
 
 `array_ptr` is `{u32 count, ptr rel}` where `rel` is relative to **itself**
 (field + 4), not to the chunk.
 
+`variant` (reflection field id 0x1C) is `{u32 index, ptr rel}`, laid out like
+`array_ptr`: `rel` points at one instance of the struct named
+`alternatives[index]`, or is 0 for none. `alternatives` is an array of type
+names.
+
 ### How to regenerate it
 
-You need IDA Pro with a Guild Wars 2 x64 IDB (ASLR disabled makes the addresses
-stable).
+The quickest way needs no disassembler: `gw2dat_cli` reads the reflection table
+straight out of the game executable, in about a second.
+
+```
+mkdir -p dumps/packfile
+build/debug/bin/gw2dat_cli.exe gen-template --exe "<game folder>/Gw2-64.exe" --out dumps/packfile/gw2_packfile.json
+```
+
+[struct-template.md](struct-template.md) has the step-by-step version, and the
+Ghidra route (`tools/structs/gen_gw2_json_ghidra.py`, free), a port of the IDA
+script below that also writes `variant` fields. The IDA script itself is
+unchanged and writes them as `dword`.
+
+With IDA Pro and a Guild Wars 2 x64 IDB (ASLR disabled makes the addresses
+stable):
 
 ```
 IDA  ->  File  ->  Script file...  ->  tools/structs/gen_gw2_json.py

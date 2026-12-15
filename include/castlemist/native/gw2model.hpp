@@ -1801,7 +1801,7 @@ private:
     int fieldSize(const json& f) const {
         std::string k = f.value("kind", std::string("dword"));
         if (k == "ptr" || k == "char_ptr" || k == "wchar_ptr" || k == "filename") return ptr_;
-        if (k == "array_ptr" || k == "ptr_array_ptr") return 4 + ptr_;
+        if (k == "array_ptr" || k == "ptr_array_ptr" || k == "variant") return 4 + ptr_;
         if (k == "struct") return typeSize(f.value("type", std::string()));
         if (k == "array") {
             int cnt = f.value("count", 0);
