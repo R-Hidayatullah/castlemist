@@ -328,6 +328,44 @@ ParsedNodePtr BinaryParser::gwField(const nlohmann::json& f) {
         node->size = m_cursor - node->offset;
         return node;
     }
+    if (kind == "variant") {
+        // {u32 index; ptr}: the pointer aims at an instance of alternatives[index]. It is
+        // self-relative to its own slot and signed, as in core/packfile.h, so a 32-bit
+        // pointer can point backwards. The field is always 4 + pointer bytes wide, and
+        // following the pointer does not move the cursor past it.
+        const size_t width = 4 + (size_t)m_ptrBytes;
+        if (!inBounds(m_cursor, width)) {
+            node->valueString = "(truncated)";
+            m_cursor += width;
+            node->size = width;
+            return node;
+        }
+        const uint32_t index = (uint32_t)readUIntAt(m_cursor, 4);
+        const size_t ptrPos = m_cursor + 4;
+        const uint64_t stored = readUIntAt(ptrPos, m_ptrBytes);
+        const int64_t rel = m_ptrBytes == 8 ? (int64_t)stored : (int64_t)(int32_t)(uint32_t)stored;
+        m_cursor = ptrPos + (size_t)m_ptrBytes;
+        node->size = width;
+        node->valueString = "index=" + std::to_string(index);
+        const auto alts = f.find("alternatives");
+        if (rel == 0) {
+            node->valueString += " (null)";
+        } else if (alts == f.end() || !alts->is_array() || index >= alts->size() ||
+                   !(*alts)[index].is_string()) {
+            node->valueString += " (no such alternative)";
+        } else {
+            // |rel| without overflow, even for INT64_MIN.
+            const uint64_t distance = rel < 0 ? 0 - (uint64_t)rel : (uint64_t)rel;
+            const bool fits = rel < 0 ? distance <= ptrPos : distance < m_buffer->size() - ptrPos;
+            const size_t target = rel < 0 ? ptrPos - (size_t)distance : ptrPos + (size_t)distance;
+            if (fits && inBounds(target, 1)) {
+                size_t save = m_cursor; m_cursor = target;
+                node->children.push_back(gwStruct((*alts)[index].get<std::string>(), name + "*"));
+                m_cursor = save;
+            } else node->valueString += " (ptr OOB)";
+        }
+        return node;
+    }
     if (kind == "array_ptr" || kind == "ptr_array_ptr") {
         uint32_t count = (uint32_t)readUIntAt(m_cursor, 4);
         size_t ptrPos = m_cursor + 4;
