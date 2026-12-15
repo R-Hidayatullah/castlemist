@@ -56,7 +56,19 @@ castlemist_add_test(format
     SOURCES test_format_dds.cpp
             test_format_chat_link.cpp
             test_format_strs.cpp
+            test_format_template_generator.cpp
     DEPS    castlemist::format)
+
+# gen-template through gw2dat_cli itself: a missing --out and an invalid exe both fail
+# with a JSON error and leave an existing template alone. (tools/ is added after tests/;
+# the generator expression is resolved once both are.)
+if (CASTLEMIST_BUILD_TOOLS)
+    add_test(NAME cli_gen_template
+             COMMAND "${CMAKE_COMMAND}" -DCLI=$<TARGET_FILE:gw2dat_cli>
+                     -DDIR=${CMAKE_BINARY_DIR}/tests/cli_gen_template
+                     -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/gen_template.cmake")
+    set_tests_properties(cli_gen_template PROPERTIES TIMEOUT 60)
+endif()
 
 castlemist_add_test(db
     SOURCES test_db_index.cpp

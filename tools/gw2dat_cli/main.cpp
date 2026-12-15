@@ -13,6 +13,7 @@
 //   parse    (--dat <path> (--index N | --file-id N) | --data <bin>) --template <json>
 //                                            [--max-depth D] [--max-nodes N] [--out <json>]
 //   sniff    --dat <path> (--index N | --file-id N)
+//   gen-template --exe <Gw2-64.exe> --out <gw2_packfile.json>
 //
 // On success exit code is 0 and the JSON has "ok": true; on failure exit code
 // is 1 and the JSON is {"ok": false, "error": "..."}.
@@ -41,6 +42,7 @@
 #include "castlemist/native/BinaryParser.h"
 #include "castlemist/native/gw2model.hpp"
 #include "castlemist/native/granny_anim.hpp"
+#include "castlemist/format/template_generator.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
@@ -524,6 +526,27 @@ void cmd_parse(const Args& a) {
     } else {
         emit(j);
     }
+}
+
+// Build the packfile struct template straight from the client executable's own
+// reflection tables (castlemist::format::generate_struct_template_file); no IDA or
+// Ghidra needed. The file is replaced only once the new one is complete.
+void cmd_gen_template(const Args& a) {
+    std::string exe = need(a, "exe");
+    std::string out = need(a, "out");
+    if (exe == "true") fail("--exe needs a path to Gw2-64.exe");
+    if (out == "true") fail("--out needs a path to the template JSON");
+    auto r = castlemist::format::generate_struct_template_file(exe, out);
+    if (!r.ok) fail(r.error);
+    json j;
+    j["ok"] = true;
+    j["out"] = out;
+    j["chunkCount"] = r.chunk_count;
+    j["typeCount"] = r.type_count;
+    j["peTimestamp"] = r.pe_timestamp;
+    j["exeSize"] = r.exe_size;
+    j["warnings"] = r.warnings;
+    emit(j);
 }
 
 // Scan a range of MFT entries (MFT loaded once), decompress each, and report
@@ -1538,7 +1561,7 @@ void cmd_encode_texture(const Args& a) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        fail("usage: gw2dat_cli <info|list|lookup|resolve|extract|texture|parse|sniff|"
+        fail("usage: gw2dat_cli <info|list|lookup|resolve|extract|texture|parse|gen-template|sniff|"
              "compress|decompress|encode-texture|scananim> [--flags]");
     }
     std::string cmd = argv[1];
@@ -1550,6 +1573,7 @@ int main(int argc, char** argv) {
         else if (cmd == "extract") cmd_extract(a);
         else if (cmd == "texture") cmd_texture(a);
         else if (cmd == "parse") cmd_parse(a);
+        else if (cmd == "gen-template") cmd_gen_template(a);
         else if (cmd == "sniff") cmd_sniff(a);
         else if (cmd == "resolve") cmd_resolve(a);
         else if (cmd == "model") cmd_model(a);
