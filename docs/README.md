@@ -8,6 +8,7 @@
 | [building.md](building.md) | first build, or when a build fails in a way the compiler will not explain |
 | [testing.md](testing.md) | writing a test, or working out why one skipped instead of running |
 | [generating-data.md](generating-data.md) | the index, struct template, string keys and Bink runtime that unlock features |
+| [struct-template.md](struct-template.md) | making `gw2_packfile.json` step by step: `gw2dat_cli gen-template`, Ghidra or IDA |
 
 ## The formats
 
