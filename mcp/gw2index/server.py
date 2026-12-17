@@ -43,6 +43,15 @@ def _entry(c: sqlite3.Connection, base_id: int) -> dict[str, Any]:
     e["file_ids"] = [r["file_id"] for r in c.execute("SELECT file_id FROM file_ids WHERE base_id=? ORDER BY file_id", (base_id,))]
     e["chunks"] = [dict(r) for r in c.execute(
         "SELECT seq,fourcc,version,struct_variant,chunk_size FROM chunks WHERE base_id=? ORDER BY seq", (base_id,))]
+    if e["type"] == "texture" and c.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='texture_metadata'"
+    ).fetchone():
+        texture = c.execute("SELECT * FROM texture_metadata WHERE base_id=?", (base_id,)).fetchone()
+        if texture:
+            e["texture"] = dict(texture)
+            e["texture"]["mips"] = [dict(mip) for mip in c.execute(
+                "SELECT level,width,height,flags,surface_bytes FROM texture_mips "
+                "WHERE base_id=? ORDER BY level", (base_id,))]
     return e
 
 
@@ -72,7 +81,7 @@ def idx_lookup(file_id: Optional[int] = None, base_id: Optional[int] = None,
                db: Optional[str] = None) -> dict[str, Any]:
     """Full indexed record for one entry -- by fileId or baseId. Returns the MFT
     header, verified compression truth, sizes (on-disk / stripped / decompressed),
-    type/container, all fileIds sharing the baseId, and its chunk list."""
+    type/container, all fileIds sharing the baseId, its chunk list, and available texture metadata and mip levels."""
     with _conn(db) as c:
         if file_id is not None:
             row = c.execute("SELECT base_id FROM file_ids WHERE file_id=?", (file_id,)).fetchone()

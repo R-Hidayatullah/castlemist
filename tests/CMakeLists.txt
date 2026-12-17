@@ -68,6 +68,14 @@ if (CASTLEMIST_BUILD_TOOLS)
                      -DDIR=${CMAKE_BINARY_DIR}/tests/cli_gen_template
                      -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/gen_template.cmake")
     set_tests_properties(cli_gen_template PROPERTIES TIMEOUT 60)
+
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if (Python3_Interpreter_FOUND)
+        add_test(NAME cli_texture_index
+                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/texture_index.py"
+                         $<TARGET_FILE:gw2index>)
+        set_tests_properties(cli_texture_index PROPERTIES TIMEOUT 60)
+    endif()
 endif()
 
 castlemist_add_test(db

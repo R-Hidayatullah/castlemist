@@ -101,6 +101,9 @@ void finish_open_index(HWND hwnd, bool silent) {
     ShowWindow(g_app->hwnd_filter_content, SW_SHOW);
 
     g_app->index_loaded = true;
+    if (g_app->has_loaded_entry)
+        castlemist::info::show_entry_info(g_app->hwnd_info, g_app->data_gw2,
+                                          g_app->current_mft_index, g_app->current_entry);
     InvalidateRect(g_app->hwnd_list, nullptr, TRUE);
 
     wchar_t st[128];

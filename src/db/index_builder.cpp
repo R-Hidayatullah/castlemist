@@ -11,6 +11,7 @@
 #include "sqlite3.h"
 
 #include "castlemist/native/gw2dat.h"
+#include "castlemist/native/gw2_atex_inflate.hpp"
 #include "castlemist/native/cmp_decompress_method0.hpp"
 
 #include <nlohmann/json.hpp>
@@ -35,6 +36,16 @@ namespace {
 
 struct ChunkInfo { std::string fourcc; int version; std::string variant; uint32_t size; };
 
+struct MipInfo { uint32_t width, height, flags; size_t bytes; };
+
+struct TextureInfo {
+    std::string fourcc, error;
+    int format = -1;
+    uint32_t width = 0, height = 0;
+    size_t bytes = 0;
+    std::vector<MipInfo> mips;
+};
+
 struct EntryResult {
     uint32_t base_id = 0;
     uint64_t offset = 0;
@@ -48,6 +59,7 @@ struct EntryResult {
     std::string magic, type, container, error, fingerprint;
     std::vector<uint32_t> file_ids;
     std::vector<ChunkInfo> chunks;
+    TextureInfo texture;
 };
 
 std::string fourcc_str(const uint8_t* b) {
@@ -126,6 +138,37 @@ void parse_chunks(const std::vector<uint8_t>& d, const json& tpl, EntryResult& r
     }
 }
 
+// Decode once on the worker. Only scalar metadata reaches the SQLite queue.
+// Keep valid levels and the failure reason if a later mip is truncated.
+void inspect_texture(const std::vector<uint8_t>& data, TextureInfo& info) {
+    if (data.size() >= 8) info.fourcc = fourcc_str(data.data() + 4);
+    if (data.size() >= 12) {
+        info.width = data[8] | (data[9] << 8);
+        info.height = data[10] | (data[11] << 8);
+        if (!info.width || !info.height) {
+            info.error = "ATEX: zero dimension";
+            return;
+        }
+        // Bound worker allocations even if a damaged header advertises a huge surface.
+        if (uint64_t(info.width) * info.height > 8192ull * 8192) {
+            info.error = "ATEX: exceeds indexing limit of 64 Mi pixels";
+            return;
+        }
+    }
+    try {
+        const auto texture = gw2atex::inflate(data.data(), data.size(), nullptr, nullptr, 32, true);
+        info.format = texture.format;
+        for (const auto& level : texture.levels) {
+            info.mips.push_back({level.width, level.height, level.flags, level.data.size()});
+            info.bytes += level.data.size();
+        }
+        if (!texture.complete) info.error = texture.error;
+        else if (texture.levels.empty()) info.error = "ATEX: no decodable mip levels";
+    } catch (const std::exception& ex) {
+        info.error = ex.what();
+    }
+}
+
 std::string fingerprint_of(const MftData& e) {
     char fp[96];
     std::snprintf(fp, sizeof fp, "%llu|%u|%u|%u",
@@ -167,6 +210,7 @@ void process_entry(const std::string& dat_path, const MftData& e, uint32_t base_
     r.size_final = (uint32_t)final_bytes.size();
 
     classify(final_bytes, r);
+    if (r.type == "texture") inspect_texture(final_bytes, r.texture);
     if (r.type == "packfile") parse_chunks(final_bytes, tpl, r);
 }
 
@@ -193,6 +237,14 @@ bool init_schema(sqlite3* db, std::string& err) {
         "CREATE TABLE IF NOT EXISTS file_ids(file_id INTEGER PRIMARY KEY, base_id INTEGER);"
         "CREATE TABLE IF NOT EXISTS chunks(base_id INTEGER, seq INTEGER, fourcc TEXT, version INTEGER,"
         " struct_variant TEXT, chunk_size INTEGER);"
+        "CREATE TABLE IF NOT EXISTS texture_metadata("
+        " base_id INTEGER PRIMARY KEY, fourcc TEXT, format_id INTEGER, width INTEGER, height INTEGER,"
+        " mip_count INTEGER, surface_bytes INTEGER, complete INTEGER, error TEXT);"
+        "CREATE TABLE IF NOT EXISTS texture_mips("
+        " base_id INTEGER, level INTEGER, width INTEGER, height INTEGER, flags INTEGER,"
+        " surface_bytes INTEGER, PRIMARY KEY(base_id,level)) WITHOUT ROWID;"
+        "CREATE INDEX IF NOT EXISTS ix_texture_fourcc ON texture_metadata(fourcc);"
+        "CREATE INDEX IF NOT EXISTS ix_texture_flags ON texture_mips(flags);"
         "CREATE INDEX IF NOT EXISTS ix_fileids_base ON file_ids(base_id);"
         "CREATE INDEX IF NOT EXISTS ix_chunks_base ON chunks(base_id);"
         "CREATE INDEX IF NOT EXISTS ix_chunks_fourcc ON chunks(fourcc);"
@@ -279,7 +331,9 @@ bool build_index(const BuildOptions& opt,
     std::unordered_map<uint32_t, std::string> existing;
     if (!opt.full) {
         sqlite3_stmt* st = nullptr;
-        if (sqlite3_prepare_v2(db, "SELECT base_id, fingerprint FROM entries", -1, &st, nullptr) == SQLITE_OK) {
+        if (sqlite3_prepare_v2(db, "SELECT e.base_id, e.fingerprint FROM entries e "
+                "WHERE e.type != 'texture' OR EXISTS "
+                "(SELECT 1 FROM texture_metadata t WHERE t.base_id=e.base_id)", -1, &st, nullptr) == SQLITE_OK) {
             while (sqlite3_step(st) == SQLITE_ROW) {
                 const unsigned char* fp = sqlite3_column_text(st, 1);
                 existing[(uint32_t)sqlite3_column_int64(st, 0)] = fp ? reinterpret_cast<const char*>(fp) : "";
@@ -323,6 +377,7 @@ bool build_index(const BuildOptions& opt,
     size_t written = 0;
     std::thread writer([&]() {
         sqlite3_stmt *insE = nullptr, *insF = nullptr, *insC = nullptr, *delF = nullptr, *delC = nullptr;
+        sqlite3_stmt *insT = nullptr, *insM = nullptr, *delT = nullptr, *delM = nullptr;
         auto prep = [&](const char* sql, sqlite3_stmt** out) {
             if (sqlite3_prepare_v2(db, sql, -1, out, nullptr) != SQLITE_OK) {
                 if (writer_err.empty())
@@ -338,11 +393,21 @@ bool build_index(const BuildOptions& opt,
             prep("INSERT OR REPLACE INTO file_ids(file_id,base_id) VALUES(?,?)", &insF) &&
             prep("INSERT INTO chunks(base_id,seq,fourcc,version,struct_variant,chunk_size) VALUES(?,?,?,?,?,?)", &insC) &&
             prep("DELETE FROM file_ids WHERE base_id=?", &delF) &&
-            prep("DELETE FROM chunks WHERE base_id=?", &delC);
+            prep("DELETE FROM chunks WHERE base_id=?", &delC) &&
+            prep("DELETE FROM texture_mips WHERE base_id=?", &delM) &&
+            prep("DELETE FROM texture_metadata WHERE base_id=?", &delT) &&
+            prep("INSERT INTO texture_metadata(base_id,fourcc,format_id,width,height,mip_count,"
+                 "surface_bytes,complete,error) VALUES(?,?,?,?,?,?,?,?,?)", &insT) &&
+            prep("INSERT INTO texture_mips(base_id,level,width,height,flags,surface_bytes)"
+                 " VALUES(?,?,?,?,?,?)", &insM);
 
-        if (ok) {
-            std::string ignored;
-            exec(db, "BEGIN", ignored);
+        auto step = [&](sqlite3_stmt* stmt) {
+            if (ok && sqlite3_step(stmt) != SQLITE_DONE) {
+                writer_err = sqlite3_errmsg(db);
+                ok = false;
+            }
+        };
+        if (ok && exec(db, "BEGIN", writer_err)) {
             EntryResult r;
             while (queue.pop(r)) {
                 sqlite3_reset(insE);
@@ -361,13 +426,13 @@ bool build_index(const BuildOptions& opt,
                 sqlite3_bind_text(insE, 13, r.type.c_str(), -1, SQLITE_TRANSIENT);
                 sqlite3_bind_text(insE, 14, r.container.c_str(), -1, SQLITE_TRANSIENT);
                 sqlite3_bind_text(insE, 15, r.error.c_str(), -1, SQLITE_TRANSIENT);
-                sqlite3_step(insE);
+                step(insE);
                 // refresh child rows for this entry
-                sqlite3_reset(delF); sqlite3_bind_int64(delF, 1, r.base_id); sqlite3_step(delF);
-                sqlite3_reset(delC); sqlite3_bind_int64(delC, 1, r.base_id); sqlite3_step(delC);
+                sqlite3_reset(delF); sqlite3_bind_int64(delF, 1, r.base_id); step(delF);
+                sqlite3_reset(delC); sqlite3_bind_int64(delC, 1, r.base_id); step(delC);
                 for (uint32_t fid : r.file_ids) {
                     sqlite3_reset(insF); sqlite3_bind_int64(insF, 1, fid);
-                    sqlite3_bind_int64(insF, 2, r.base_id); sqlite3_step(insF);
+                    sqlite3_bind_int64(insF, 2, r.base_id); step(insF);
                 }
                 for (size_t s = 0; s < r.chunks.size(); ++s) {
                     const auto& c = r.chunks[s];
@@ -377,13 +442,45 @@ bool build_index(const BuildOptions& opt,
                     sqlite3_bind_int(insC, 4, c.version);
                     sqlite3_bind_text(insC, 5, c.variant.c_str(), -1, SQLITE_TRANSIENT);
                     sqlite3_bind_int64(insC, 6, c.size);
-                    sqlite3_step(insC);
+                    step(insC);
                 }
+                // Clear stale levels even when a patched entry changes type.
+                for (auto* del : {delM, delT}) {
+                    sqlite3_reset(del);
+                    sqlite3_bind_int64(del, 1, r.base_id);
+                    step(del);
+                }
+                if (r.type == "texture") {
+                    const auto& t = r.texture;
+                    sqlite3_reset(insT);
+                    sqlite3_bind_int64(insT, 1, r.base_id);
+                    sqlite3_bind_text(insT, 2, t.fourcc.c_str(), -1, SQLITE_TRANSIENT);
+                    if (t.format < 0) sqlite3_bind_null(insT, 3);
+                    else sqlite3_bind_int(insT, 3, t.format);
+                    sqlite3_bind_int(insT, 4, t.width);
+                    sqlite3_bind_int(insT, 5, t.height);
+                    sqlite3_bind_int64(insT, 6, t.mips.size());
+                    sqlite3_bind_int64(insT, 7, t.bytes);
+                    sqlite3_bind_int(insT, 8, t.error.empty());
+                    sqlite3_bind_text(insT, 9, t.error.c_str(), -1, SQLITE_TRANSIENT);
+                    step(insT);
+                    for (size_t level = 0; level < t.mips.size(); ++level) {
+                        const auto& m = t.mips[level];
+                        sqlite3_reset(insM);
+                        sqlite3_bind_int64(insM, 1, r.base_id);
+                        sqlite3_bind_int64(insM, 2, level);
+                        sqlite3_bind_int(insM, 3, m.width);
+                        sqlite3_bind_int(insM, 4, m.height);
+                        sqlite3_bind_int64(insM, 5, m.flags);
+                        sqlite3_bind_int64(insM, 6, m.bytes);
+                        step(insM);
+                    }
+                }
+                if (!ok) break;
                 // Commit periodically so a cancel or a crash leaves a usable database
                 // that the next run resumes from, rather than one giant lost transaction.
                 if (++written % 20000 == 0) {
-                    exec(db, "COMMIT", ignored);
-                    exec(db, "BEGIN", ignored);
+                    if (!exec(db, "COMMIT", writer_err) || !exec(db, "BEGIN", writer_err)) break;
                 }
                 if ((written % 500) == 0) {
                     BuildProgress p;
@@ -392,13 +489,19 @@ bool build_index(const BuildOptions& opt,
                     report(p);
                 }
             }
-            exec(db, "COMMIT", ignored);
+            if (writer_err.empty()) exec(db, "COMMIT", writer_err);
+            if (!writer_err.empty()) {
+                sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+                while (queue.pop(r)) {}
+            }
         } else {
             // Drain so the workers are not left blocking on a full queue.
             EntryResult r;
             while (queue.pop(r)) { }
         }
         sqlite3_finalize(insE); sqlite3_finalize(insF); sqlite3_finalize(insC);
+        sqlite3_finalize(insT); sqlite3_finalize(insM);
+        sqlite3_finalize(delT); sqlite3_finalize(delM);
         sqlite3_finalize(delF); sqlite3_finalize(delC);
     });
 

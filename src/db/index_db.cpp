@@ -175,6 +175,38 @@ std::vector<uint32_t> query_base_ids(const std::string& type, const std::string&
     return query_base_ids(type, container, ContentFilter{}, id_value, id_by_fileid, id_active, limit);
 }
 
+TextureMetadata lookup_texture(uint32_t base_id) {
+    TextureMetadata t;
+    if (!g_db) return t;
+    sqlite3_stmt* st = nullptr;
+    const char* sql =
+        "SELECT t.fourcc,coalesce(t.format_id,-1),t.width,t.height,t.mip_count,"
+        "t.surface_bytes,t.complete,t.error,m.level,m.width,m.height,m.flags,m.surface_bytes "
+        "FROM texture_metadata t LEFT JOIN texture_mips m ON m.base_id=t.base_id "
+        "WHERE t.base_id=? ORDER BY m.level";
+    if (sqlite3_prepare_v2(g_db, sql, -1, &st, nullptr) != SQLITE_OK) return t;
+    sqlite3_bind_int64(st, 1, base_id);
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        if (!t.found) {
+            t.found = true;
+            t.fourcc = col_text(st, 0);
+            t.format_id = sqlite3_column_int(st, 1);
+            t.width = sqlite3_column_int(st, 2);
+            t.height = sqlite3_column_int(st, 3);
+            t.mip_count = sqlite3_column_int(st, 4);
+            t.surface_bytes = sqlite3_column_int64(st, 5);
+            t.complete = sqlite3_column_int(st, 6) != 0;
+            t.error = col_text(st, 7);
+        }
+        if (sqlite3_column_type(st, 8) != SQLITE_NULL)
+            t.mips.push_back({sqlite3_column_int(st, 8), sqlite3_column_int(st, 9),
+                              sqlite3_column_int(st, 10), static_cast<uint32_t>(sqlite3_column_int64(st, 11)),
+                              sqlite3_column_int64(st, 12)});
+    }
+    sqlite3_finalize(st);
+    return t;
+}
+
 EntryInfo lookup(uint32_t base_id) {
     EntryInfo e;
     if (!g_db) return e;

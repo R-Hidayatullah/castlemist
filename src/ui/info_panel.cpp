@@ -16,17 +16,47 @@ struct State {
 
 State* get_state(HWND panel) { return reinterpret_cast<State*>(GetWindowLongPtrW(panel, GWLP_USERDATA)); }
 
-void set_panel_text(HWND panel, const std::wstring& entry_info) {
+void set_panel_text(HWND panel, const std::wstring& entry_info, const std::wstring& texture = {}) {
     State* state = get_state(panel);
     if (state == nullptr) {
         return;
     }
-    std::wstring combined = state->dat_info;
+    std::wstring combined = texture + state->dat_info;
     if (!entry_info.empty()) {
         combined += L"\r\n";
         combined += entry_info;
     }
     SetWindowTextW(panel, combined.c_str());
+}
+
+std::wstring texture_summary(uint32_t base_id, const std::string& magic) {
+    const auto t = castlemist::db::lookup_texture(base_id);
+    if (!t.found)
+        return L"=== Texture metadata ===\r\nRun File > Build Index DB to add mip levels.\r\n\r\n";
+
+    std::wstring text = L"=== Texture metadata ===\r\n";
+    text.append(magic.begin(), magic.end());
+    text += L"  /  ";
+    text.append(t.fourcc.begin(), t.fourcc.end());
+    if (t.format_id >= 0) text += L"  (format ID " + std::to_wstring(t.format_id) + L")";
+    text += L"\r\n" + std::to_wstring(t.width) + L" x " + std::to_wstring(t.height)
+          + L"  |  " + std::to_wstring(t.mip_count) + (t.mip_count == 1 ? L" mip level" : L" mip levels");
+    text += L"\r\nSurface: " + std::to_wstring(t.surface_bytes) + L" bytes\r\n";
+    text += t.complete ? L"Decode: complete\r\n" : L"Decode: incomplete\r\n";
+    if (!t.error.empty()) {
+        text.append(t.error.begin(), t.error.end());
+        text += L"\r\n";
+    }
+    if (!t.mips.empty()) {
+        text += L"\r\nMip   Dimensions  Flags     Bytes\r\n";
+        for (const auto& mip : t.mips) {
+            wchar_t row[96];
+            swprintf(row, 96, L"%3d  %5dx%-5d 0x%03X %9lld\r\n", mip.level, mip.width,
+                     mip.height, static_cast<unsigned>(mip.flags), mip.surface_bytes);
+            text += row;
+        }
+    }
+    return text + L"\r\n";
 }
 
 const wchar_t* dxgi_format_name(uint32_t format) {
@@ -293,9 +323,11 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
     // index is open: the DECOMPRESSED size and verified compression state are known
     // without decompressing anything, and they also cover entries whose preview
     // failed to build (where entry.decompressed is empty).
+    std::wstring texture;
     if (castlemist::db::is_open()) {
         castlemist::db::EntryInfo ie = castlemist::db::lookup(mft_index + 1);
         if (ie.found) {
+            if (ie.type == "texture") texture = texture_summary(mft_index + 1, ie.magic);
             wchar_t ib[512];
             std::wstring ty(ie.type.begin(), ie.type.end());
             std::wstring co(ie.container.begin(), ie.container.end());
@@ -341,7 +373,11 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
         }
     }
 
-    set_panel_text(panel, text);
+    if (texture.empty() && entry.kind == PreviewKind::Image && entry.decompressed.size() >= 4 &&
+        (entry.decompressed[0] == 'A' || entry.decompressed[0] == 'C') && entry.decompressed[1] == 'T') {
+        texture = L"=== Texture metadata ===\r\nOpen the matching index DB to see mip levels.\r\n\r\n";
+    }
+    set_panel_text(panel, text, texture);
 }
 
 } // namespace castlemist::info

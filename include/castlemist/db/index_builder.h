@@ -7,7 +7,9 @@
 ///
 /// A cold run walks every MFT entry, decompresses each far enough to learn its real
 /// type, and records sizes, verified compression truth, sniffed type/container and
-/// the packfile chunk list. On a retail archive that is ~800k entries and takes a
+/// the packfile chunk list. Texture entries include decoded surface and mip metadata.
+/// A normal incremental run backfills texture records missing from older databases.
+/// On a retail archive that is ~800k entries and takes a
 /// while, so the build is multithreaded, resumable, and cancellable.
 
 #pragma once

@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace gw2atex {
@@ -24,6 +25,7 @@ struct Texture {
     uint32_t width = 0, height = 0;
     bool complete = false;     // game reached its "done" state
     std::vector<Level> levels;
+    std::string error; // Reason a partial decode stopped.
 };
 
 inline std::array<uint8_t, 8> constant_color_block(uint32_t rgb, bool is_dxt1)
@@ -412,8 +414,9 @@ inline Texture inflate(const uint8_t* data, size_t size, size_t* consumed = null
             w >>= 1; h >>= 1;
             if (s.high == size || !w || !h || t.levels.size() >= max_levels) break;
         }
-    } catch (const std::runtime_error&) {
+    } catch (const std::runtime_error& e) {
         if (!keep_partial) throw;
+        t.error = e.what();
         if (required) *required = s.high;
         if (consumed) *consumed = s.pos;
         return t;                                    // complete == false

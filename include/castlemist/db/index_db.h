@@ -73,6 +73,23 @@ struct EntryInfo {
 };
 EntryInfo lookup(uint32_t base_id);
 
+struct TextureMip {
+    int level, width, height;
+    uint32_t flags;
+    long long surface_bytes;
+};
+
+struct TextureMetadata {
+    bool found = false, complete = false;
+    std::string fourcc, error;
+    int format_id = -1, width = 0, height = 0, mip_count = 0;
+    long long surface_bytes = 0;
+    std::vector<TextureMip> mips;
+};
+
+// Older indexes have no texture tables and return found == false.
+TextureMetadata lookup_texture(uint32_t base_id);
+
 } // namespace castlemist::db
 
 #endif // INDEX_DB_H
