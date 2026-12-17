@@ -36,7 +36,7 @@ float g_zoom = 1.0f;
 float g_pan_x = 0.0f;
 float g_pan_y = 0.0f;
 int g_rotation_quarters = 0; // 0-3, stored separately from the radians below for exact odd/even checks
-bool g_alpha_aware = true;    // true: checkerboard composite; false: raw RGB (ignore alpha)
+ImageView g_image_view = ImageView::Composite;
 
 struct ViewParams {
     float zoom;
@@ -58,7 +58,7 @@ cbuffer ViewParams : register(b0) {
     float panX;
     float panY;
     float rotation;
-    float alphaMode;   // 1 = alpha-aware (checkerboard); 0 = raw RGB (ignore alpha)
+    float alphaMode;   // ImageView: 0 RGB, 1 composite, 2 opaque alpha mask
     float3 _pad;
 };
 
@@ -83,15 +83,12 @@ float4 PSMain(VSOut input) : SV_TARGET {
     float2 rotated = float2(centered.x * c - centered.y * s, centered.x * s + centered.y * c);
     float2 uv = 0.5 + rotated / max(zoom, 0.0001) + float2(panX, panY);
     float4 texel = tex0.Sample(samp0, uv);
-    // Raw-RGB mode (alpha toggle off): show the colour channels as-is, ignoring
-    // alpha. Useful for inspecting the RGB data of masks/data textures.
     if (alphaMode < 0.5)
         return float4(texel.rgb, 1.0);
-    // Alpha-aware mode (default): composite over a checkerboard using the alpha
-    // channel. Many ArenaNet textures (e.g. mostly-transparent ATEP decals) store
-    // a don't-care colour under fully-transparent texels -- often flat red.
-    // Sampling RGB opaquely would show that red; honoring alpha shows the texture
-    // as it is actually used. Fully-opaque texels (alpha==1) are unaffected.
+    // Show the stored opacity directly. Keep the output opaque even at alpha zero.
+    if (alphaMode > 1.5)
+        return float4(texel.aaa, 1.0);
+    // Composite mode preserves the original checkerboard preview.
     float2 cb = floor(input.pos.xy / 8.0);
     float chk = (fmod(cb.x + cb.y, 2.0) < 1.0) ? 0.62 : 0.40;
     float3 rgb = lerp(float3(chk, chk, chk), texel.rgb, texel.a);
@@ -223,7 +220,7 @@ void upload_view_cbuffer() {
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if (SUCCEEDED(g_context->Map(g_view_cbuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
         ViewParams params{g_zoom, g_pan_x, g_pan_y, static_cast<float>(g_rotation_quarters) * (kPi * 0.5f),
-                          g_alpha_aware ? 1.0f : 0.0f, {0.0f, 0.0f, 0.0f}};
+                          g_video_texture ? 0.0f : static_cast<float>(g_image_view), {0.0f, 0.0f, 0.0f}};
         std::memcpy(mapped.pData, &params, sizeof(params));
         g_context->Unmap(g_view_cbuffer.Get(), 0);
     }
@@ -416,12 +413,12 @@ void set_rotation(int quarter_turns) {
     g_rotation_quarters = normalized;
 }
 
-void set_alpha_aware(bool on) {
-    g_alpha_aware = on;
+void set_image_view(ImageView view) {
+    g_image_view = view;
 }
 
-bool alpha_aware() {
-    return g_alpha_aware;
+ImageView image_view() {
+    return g_image_view;
 }
 
 void render() {

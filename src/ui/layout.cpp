@@ -279,7 +279,8 @@ void layout_children(int client_w, int client_h) {
                 place_button(g_app->hwnd_zoom_out, 1);
                 place_button(g_app->hwnd_rotate, 2);
                 place_button(g_app->hwnd_fit, 3);
-                place_button(g_app->hwnd_alpha, 4);
+                MoveWindow(g_app->hwnd_alpha, pane_x + kGap + (kButtonW + kGap) * 4,
+                           content_y + 3, 124, 120, TRUE);
             }
             MoveWindow(g_app->hwnd_preview, pane_x, surface_y, pane_w, surface_h, TRUE);
             layout_video_subtitle();

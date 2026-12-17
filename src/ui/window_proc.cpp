@@ -560,12 +560,14 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                              reinterpret_cast<HMENU>(ID_ROTATE), g_hinstance, nullptr);
         g_app->hwnd_fit = CreateWindowExW(0, L"BUTTON", L"Fit", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, hwnd,
                                            reinterpret_cast<HMENU>(ID_FIT), g_hinstance, nullptr);
-        // Alpha on/off: push-like checkbox. Checked (default) = composite over a
-        // checkerboard honoring alpha; unchecked = show raw RGB, ignoring alpha.
-        g_app->hwnd_alpha =
-            CreateWindowExW(0, L"BUTTON", L"Alpha", WS_CHILD | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 0, 0, hwnd,
-                             reinterpret_cast<HMENU>(ID_ALPHA_TOGGLE), g_hinstance, nullptr);
-        SendMessageW(g_app->hwnd_alpha, BM_SETCHECK, castlemist::gfx::alpha_aware() ? BST_CHECKED : BST_UNCHECKED, 0);
+        // Keep item order in sync with ImageView.
+        g_app->hwnd_alpha = CreateWindowExW(
+            0, L"COMBOBOX", L"", WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST,
+            0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(ID_ALPHA_TOGGLE), g_hinstance, nullptr);
+        for (const auto* label : {L"RGB", L"Composite", L"Alpha mask"})
+            SendMessageW(g_app->hwnd_alpha, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+        SendMessageW(g_app->hwnd_alpha, CB_SETCURSEL,
+                     static_cast<WPARAM>(castlemist::gfx::image_view()), 0);
 
         // Model preview surface (its own D3D device/swapchain) + mode buttons.
         g_app->hwnd_model = CreateWindowExW(WS_EX_CLIENTEDGE, kModelClassName, L"",
@@ -1212,8 +1214,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             fit_view();
             return 0;
         case ID_ALPHA_TOGGLE:
-            castlemist::gfx::set_alpha_aware(SendMessageW(g_app->hwnd_alpha, BM_GETCHECK, 0, 0) == BST_CHECKED);
-            castlemist::gfx::render();
+            if (HIWORD(wparam) == CBN_SELCHANGE) {
+                const auto selection = SendMessageW(g_app->hwnd_alpha, CB_GETCURSEL, 0, 0);
+                if (selection != CB_ERR) {
+                    castlemist::gfx::set_image_view(static_cast<castlemist::gfx::ImageView>(selection));
+                    castlemist::gfx::render();
+                }
+            }
             return 0;
         case ID_SUBMESH_COMBO:
             if (HIWORD(wparam) == CBN_SELCHANGE) refresh_lod_controls();

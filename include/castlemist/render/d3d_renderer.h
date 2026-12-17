@@ -47,12 +47,10 @@ void reset_view();
 /// non-square image still fits its pane correctly when rotated on its side.
 void set_rotation(int quarter_turns);
 
-/// Preview alpha handling. When true (default), transparent texels are composited
-/// over a checkerboard so a texture's don't-care colour under alpha==0 (often flat
-/// red on ArenaNet decals) is not shown. When false, RGB is drawn as-is, ignoring
-/// the alpha channel (useful for inspecting mask/data textures).
-void set_alpha_aware(bool on);
-bool alpha_aware();
+/// Still-image display modes. Video always uses opaque RGB.
+enum class ImageView { RGB, Composite, Alpha };
+void set_image_view(ImageView view);
+ImageView image_view();
 
 void render();
 

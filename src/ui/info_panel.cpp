@@ -117,6 +117,21 @@ void append_image_info(std::wstring& text, const ExtractedEntry& entry) {
                                                             : L"uncompressed RGBA8888",
              bytes);
     text += buf;
+    if (entry.preview_dxgi_format == 28 && entry.preview_pixels.size() >= 4 &&
+        static_cast<uint64_t>(entry.preview_pitch) == uint64_t(entry.preview_width) * 4 &&
+        uint64_t(entry.preview_pitch) * entry.preview_height == entry.preview_pixels.size()) {
+        unsigned lo = 255, hi = 0;
+        size_t transparent = 0;
+        for (size_t i = 3; i < entry.preview_pixels.size(); i += 4) {
+            const unsigned a = entry.preview_pixels[i];
+            if (a < lo) lo = a;
+            if (a > hi) hi = a;
+            if (a == 0) ++transparent;
+        }
+        swprintf(buf, 512, L"Alpha range: %u to %u / 255\r\nFully transparent: %zu of %zu pixels\r\n",
+                 lo, hi, transparent, entry.preview_pixels.size() / 4);
+        text += buf;
+    }
 }
 
 void append_model_info(std::wstring& text, const ExtractedEntry& entry) {

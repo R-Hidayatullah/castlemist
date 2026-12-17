@@ -216,8 +216,6 @@ std::wstring start_video(const ExtractedEntry& e) {
     }
     const castlemist::vid::Info& vi = castlemist::vid::info();
     castlemist::gfx::begin_video(vi.width, vi.height);
-    // Video frames are opaque; the checkerboard alpha composite is for textures.
-    castlemist::gfx::set_alpha_aware(false);
     populate_video_tracks();
     layout_video_subtitle();
     present_video_frame();
@@ -303,7 +301,6 @@ std::wstring start_cinp_video(int index) {
     }
     const castlemist::vid::Info& vi = castlemist::vid::info();
     castlemist::gfx::begin_video(vi.width, vi.height);
-    castlemist::gfx::set_alpha_aware(false);
     populate_video_tracks();
     layout_video_subtitle();
     present_video_frame();
