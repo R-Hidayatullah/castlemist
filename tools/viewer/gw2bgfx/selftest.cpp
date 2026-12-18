@@ -5,20 +5,15 @@
 /// content, not against the ports' own output. Run it before trusting a change
 /// to gr_fvf.h / gr_token.h / amat_effect.cpp / bgfx_draw.cpp.
 ///
-/// Build standalone:
-/// @code
-/// g++ -std=c++20 -Iexternal/bgfx/include -Iexternal/bx/include \
-///     -Iexternal/bx/include/compat/mingw \
-///     tools/viewer/gw2bgfx/selftest.cpp tools/viewer/gw2bgfx/amat_effect.cpp \
-///     tools/viewer/gw2bgfx/bgfx_draw.cpp external/bgfx/src/vertexlayout.cpp \
-///     -Lbuild/relwithdebinfo/lib -lbgfx -lbimg -lbx -o build/gw2bgfx_selftest.exe
-/// @endcode
+/// Build the gw2bgfx_selftest CMake target.
 
 #include <cstdio>
 #include <cstdlib>
 
 #include "amat_effect.h"
+#include "amat_load.h"
 #include "bgfx_draw.h"
+#include "castlemist/format/dds.h"
 #include "gr_fvf.h"
 #include "gr_token.h"
 
@@ -58,11 +53,80 @@ static void testToken() {
     CHECK(tokenDecode32(0x54731015) == "glofade", "got '%s'", tokenDecode32(0x54731015).c_str());
     CHECK(tokenDecode32(0x894BBFD5) == "addnscl", "got '%s'", tokenDecode32(0x894BBFD5).c_str());
 
-    // The encoder is the exact inverse, which is what makes name -> id lookups
-    // safe to do at runtime instead of from a hand-kept table.
+    // Canonical spellings round-trip through the numeric token.
     const uint32_t kRoundTrip[] = {0x8D43A284, 0xC04DF0F8, 805394902u, 0xBEF8FD7F, 0x894BBFD5};
     for (uint32_t t : kRoundTrip)
         CHECK(tokenEncode32(tokenDecode32(t)) == t, "round trip failed for 0x%08X", t);
+
+    const uint32_t layer = 0x30453DAC;
+    CHECK(tokenEncode32("layera") == layer && tokenEncode32("layer") == layer,
+          "trailing a must share the canonical token");
+    std::vector<BgfxBlobUniform> uniforms{{"layera", 2, 1, 432, 1},
+                                          {"ss0", 0x20, 1, 0, 1},
+                                          {"layerb", 2, 1, 416, 1}};
+    pairConstantTokens(uniforms, {layer, tokenEncode32("layerb")});
+    CHECK(uniforms[0].constantToken == layer && uniforms[0].regIndex == 432 &&
+          uniforms[1].constantToken == 0 && uniforms[2].constantToken == tokenEncode32("layerb"),
+          "AMAT constant tokens must skip samplers");
+    pairConstantTokens(uniforms, {tokenEncode32("other"), tokenEncode32("layerb")});
+    CHECK(uniforms[0].constantToken == tokenEncode32("other"), "explicit metadata takes priority");
+    pairConstantTokens(uniforms, {tokenEncode32("other")});
+    CHECK(uniforms[0].constantToken == layer, "incomplete metadata must fall back to numeric names");
+}
+
+static void testDds() {
+    using namespace castlemist::dds;
+    std::vector<uint8_t> bytes(128 + 24 + 4);
+    auto put = [&](size_t offset, uint32_t value) {
+        for (size_t i = 0; i < 4; ++i) bytes[offset + i] = uint8_t(value >> (i * 8));
+    };
+    put(0, 0x20534444);
+    put(4, 124);
+    put(8, 0x8);
+    put(12, 2);
+    put(16, 2);
+    put(20, 12); // two BGRA pixels and four bytes of row padding
+    put(28, 2);
+    put(76, 32);
+    put(80, 0x41);
+    put(88, 32);
+    put(92, 0x00ff0000);
+    put(96, 0x0000ff00);
+    put(100, 0x000000ff);
+    put(104, 0xff000000);
+    put(128, 0x3fff0000); // red with explicit alpha
+    put(132, 0x800000ff); // blue with explicit alpha
+    put(140, 0xff00ff00); // green on the next row
+    put(152, 0x120000ff); // blue in mip 1
+
+    auto texture = parse_texture_2d(bytes);
+    CHECK(has_signature(bytes) && texture && texture->mips.size() == 2, "two valid DDS mips");
+    if (texture && texture->mips.size() == 2) {
+        CHECK((rgba8_mip(bytes, *texture, 0) ==
+               std::vector<uint8_t>{255, 0, 0, 63, 0, 0, 255, 128, 0, 255, 0, 255, 0, 0, 0, 0}),
+              "BGRA swizzle, row padding and alpha");
+        CHECK((rgba8_mip(bytes, *texture, 1) == std::vector<uint8_t>{0, 0, 255, 18}),
+              "lower mip must start after the padded top-level rows");
+    }
+    put(80, 0x40); // Leave the mask and X bytes set. The alpha flag controls opacity.
+    texture = parse_texture_2d(bytes);
+    CHECK(texture && texture->force_opaque && rgba8_mip(bytes, *texture, 1)[3] == 255,
+          "unused X bytes must sample as opaque");
+    CHECK(!parse_texture_2d(std::span(bytes).first(bytes.size() - 1)), "reject truncated lower mip");
+    put(20, 4);
+    CHECK(!parse_texture_2d(bytes), "reject a pitch smaller than a row");
+
+    put(8, 0x80000); // BC dwPitchOrLinearSize describes the top level's size.
+    put(12, 4);
+    put(16, 4);
+    put(20, 8);
+    put(80, 0x4);
+    put(84, 0x31545844); // DXT1
+    bytes.resize(128 + 16);
+    texture = parse_texture_2d(bytes);
+    CHECK(texture && texture->block_compressed && texture->mips.size() == 2 &&
+          texture->mips[0].row_pitch == 8 && texture->mips[1].offset == 136 &&
+          texture->mips[1].row_pitch == 8, "BC1 mips use block rows even below 4x4");
 }
 
 // ---------------------------------------------------------------------------
@@ -268,6 +332,7 @@ static void testEffectSelection() {
 
 int main() {
     testToken();
+    testDds();
     testFvf();
     testVsVariant();
     testDrawState();

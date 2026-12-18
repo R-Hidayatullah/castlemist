@@ -4,12 +4,8 @@
 /// `Token_Decode32` @ 0x140E46CF0, `Arena\Services\Token\Token.cpp:30`.
 /// Alphabet at 0x1420B5738.
 ///
-/// This is the single most load-bearing fact about GW2's material binding, and
-/// it is easy to lose a week to: every id that looks like a name hash --
-/// MODL material-constant names, engine-global shader params -- is a
-/// **reversible base-23 encoding of the name itself**. Hashing uniform names
-/// with Murmur/crc/fnv to match them never works, because there is no hash
-/// involved.
+/// MODL material-constant names and engine-global shader params are packed
+/// base-23 tokens. The decoder returns a canonical spelling.
 ///
 /// (The bgfx *uniform registry* is a different matter and genuinely does hash:
 /// `bx::HashMurmur2A` seed 0 over the uniform name, per `BgfxShaderD3D11_Create`.
@@ -55,9 +51,7 @@ inline std::string tokenDecode32(uint32_t token) {
 
 /// @brief Inverse of ::tokenDecode32, for looking a name up as an id.
 ///
-/// The encoding is reversible by construction, so this is exact rather than a
-/// search. Useful for asking "which token is `grblcol`" without keeping a
-/// hand-written table in sync.
+/// Trailing 'a' digits contribute zero, so "layer" and "layera" share a token.
 ///
 /// @return The token32, or 0 if @p name contains a character outside the
 ///         alphabet or is longer than 7 characters.

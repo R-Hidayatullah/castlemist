@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include "gr_token.h"
+
 #include "amat_effect.h"
 
 #include "castlemist/native/gw2model.hpp"
@@ -99,6 +101,7 @@ struct BgfxBlobUniform {
     uint8_t num = 0;       ///< Array length.
     uint16_t regIndex = 0; ///< A BYTE offset into the shader's constant buffer.
     uint16_t regCount = 0;
+    uint32_t constantToken = 0;
 
     /// @brief `UniformType`: 0 Sampler, 1 End, 2 Vec4, 3 Mat3, 4 Mat4.
     uint8_t type() const { return (uint8_t)(rawType & ~0x30u); }
@@ -166,6 +169,23 @@ inline std::vector<BgfxBlobUniform> parseBgfxBlobUniforms(const std::vector<uint
         out.push_back(std::move(u));
     }
     return out;
+}
+
+/// Pair AMAT tokens with the blob's non-sampler uniforms in shader order.
+/// When metadata is incomplete, use only names representable as Token32.
+inline void pairConstantTokens(std::vector<BgfxBlobUniform>& uniforms,
+                               const std::vector<uint32_t>& constants) {
+    size_t count = 0;
+    for (const auto& uniform : uniforms)
+        if (!uniform.isSampler()) ++count;
+
+    size_t index = 0;
+    for (auto& uniform : uniforms) {
+        if (uniform.isSampler()) continue;
+        const uint32_t token = count == constants.size() ? constants[index] : 0;
+        uniform.constantToken = token ? token : tokenEncode32(uniform.name);
+        ++index;
+    }
 }
 
 } // namespace gw2bgfx

@@ -34,6 +34,7 @@
 
 #include "castlemist/native/cmp_decompress_method0.hpp"
 #include "castlemist/native/gw2_atex.hpp"
+#include "castlemist/format/dds.h"
 #include "castlemist/native/gw2dat.h"
 #include "castlemist/native/gw2model.hpp"
 
@@ -184,12 +185,8 @@ int main(int argc, char** argv) {
                 strideBad, geosets.size());
 
     // ---------------------------------------------------------------------
-    // Textures: what resolution actually reaches the GPU
+    // Textures: inspect the source mip chain and any full-resolution sibling.
     // ---------------------------------------------------------------------
-    // The renderer uploads atex mip 0 and nothing else, so mip 0's size IS the
-    // sampled resolution. A texture whose stored mip 0 is far below its declared
-    // header size, or that fails to parse and falls back to the 1x1 stand-in, is
-    // the difference between a crisp surface and a smeared one.
     std::printf("== textures ==\n");
     std::printf("%-10s %-6s %-10s %11s %5s %s\n",
                 "fileId", "fourCC", "format", "header", "mips", "mip0 (what is sampled)");
@@ -206,6 +203,20 @@ int main(int argc, char** argv) {
                 }
                 try {
                     std::vector<uint8_t> tb2 = decomp(dat, tb - 1);
+                    if (castlemist::dds::has_signature(tb2)) {
+                        const auto texture = castlemist::dds::parse_texture_2d(tb2);
+                        if (!texture) throw std::runtime_error("invalid or unsupported 2D DDS layout");
+                        for (size_t level = 0; level < texture->mips.size() && !texture->block_compressed; ++level)
+                            castlemist::dds::rgba8_mip(tb2, *texture, level);
+                        std::printf("%-10u DDS    DXGI %-4u %5ux%-5u %5zu %s, %s, %s\n",
+                                    tex.fileId, texture->info.dxgi_format,
+                                    texture->info.width, texture->info.height, texture->mips.size(),
+                                    texture->block_compressed ? "BC blocks" : "decoded RGBA8",
+                                    texture->srgb ? "sRGB" : "linear",
+                                    texture->force_opaque ? "opaque X" : "format alpha");
+                        continue;
+                    }
+                    if (tb2.size() >= 4 && tb2[0] == 'C') tb2[0] = 'A';
                     castlemist::atex::Texture t = castlemist::atex::parse(tb2.data(), tb2.size());
                     char cc[5] = {t.fourcc[0], t.fourcc[1], t.fourcc[2], t.fourcc[3], 0};
                     char hdr[16], m0[64];
@@ -276,7 +287,7 @@ int main(int argc, char** argv) {
         int tech = amatSelectTechnique(pkg, maxQuality, &quality);
         static const char* kQualityName[] = {"invalid", "low", "medium", "high", "ultra"};
         std::printf("    AMAT baseId %u: %zu shaders, %zu techniques, %zu sampler states\n",
-                    fnBase - 1, pkg.shaders.size(), pkg.techniques.size(), pkg.samplerStates.size());
+                    fnBase, pkg.shaders.size(), pkg.techniques.size(), pkg.samplerStates.size());
         std::printf("    technique %d (%s) of %zu\n", tech,
                     (quality >= 0 && quality <= 4) ? kQualityName[quality] : "?",
                     pkg.techniques.size());
@@ -372,12 +383,30 @@ int main(int argc, char** argv) {
             for (const char* which : {"vs", "ps"}) {
                 const AmatShaderBinary& b = (which[0] == 'v') ? vsBlob : psBlob;
                 auto us = parseBgfxBlobUniforms(b.data);
+                pairConstantTokens(us, b.constants);
                 std::printf("               %s uniforms (%zu):", which, us.size());
                 for (const auto& u : us)
                     std::printf(" %s:%s%s@%u", u.name.c_str(),
                                 u.type() < 5 ? kTypeName[u.type()] : "?",
                                 u.num > 1 ? "[]" : "", u.regIndex);
                 std::printf("\n");
+                for (const auto& u : us) {
+                    if (u.isSampler()) continue;
+                    const mdl::MatConstant* match = nullptr;
+                    size_t matches = 0;
+                    for (const auto& constant : mat.constants) {
+                        if (!u.constantToken || u.constantToken != constant.name) continue;
+                        match = &constant;
+                        ++matches;
+                    }
+                    if (matches == 1)
+                        std::printf("               %s %s@%u token 0x%08X = (%g,%g,%g,%g)\n",
+                                    which, u.name.c_str(), u.regIndex, u.constantToken,
+                                    match->value[0], match->value[1], match->value[2], match->value[3]);
+                    else if (matches > 1)
+                        std::printf("               %s %s@%u token 0x%08X is ambiguous\n",
+                                    which, u.name.c_str(), u.regIndex, u.constantToken);
+                }
             }
 
             // Which texture goes to which register, and which are engine globals.

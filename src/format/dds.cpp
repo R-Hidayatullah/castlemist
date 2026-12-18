@@ -1,5 +1,6 @@
 #include "castlemist/format/dds.h"
 
+#include <algorithm>
 #include <cstring>
 #include <dxgiformat.h>
 
@@ -110,7 +111,7 @@ std::optional<uint32_t> dxgi_from_classic_four_cc(uint32_t four_cc) {
     return std::nullopt;
 }
 
-uint32_t blocks_across(uint32_t extent) { return (extent + 3) / 4; }
+uint32_t blocks_across(uint32_t extent) { return (extent - 1) / 4 + 1; }
 
 // An uncompressed (non-block) pixel layout the parser can hand straight to the
 // GPU: its DXGI format + bytes per pixel (for the row pitch).
@@ -231,6 +232,107 @@ std::optional<DdsInfo> parse_dds(const uint8_t* data, size_t size) {
         return info;
     }
     return std::nullopt;
+}
+
+bool has_signature(std::span<const uint8_t> bytes) {
+    return bytes.size() >= 4 && std::memcmp(bytes.data(), "DDS ", 4) == 0;
+}
+
+std::optional<DdsTexture2D> parse_texture_2d(std::span<const uint8_t> bytes) {
+    auto info = parse_dds(bytes.data(), bytes.size());
+    if (!info || info->width > 16384 || info->height > 16384) return std::nullopt;
+
+    DdsHeader header;
+    std::memcpy(&header, bytes.data() + 4, sizeof(header));
+    if (header.size != sizeof(header) || header.pixel_format.size != sizeof(DdsPixelFormat)
+        || (header.caps2 & 0x0020fe00) || header.depth > 1) return std::nullopt;
+
+    const bool dx10 = header.pixel_format.four_cc == FOURCC_DX10;
+    if (dx10) {
+        DdsHeaderDxt10 extra;
+        std::memcpy(&extra, bytes.data() + 4 + sizeof(header), sizeof(extra));
+        if (extra.resource_dimension != D3D10_RESOURCE_DIMENSION_TEXTURE2D
+            || extra.array_size != 1 || (extra.misc_flag & 0x4)) return std::nullopt;
+    }
+
+    DdsTexture2D texture{*info, {}};
+    const auto bc = bc_format_from_dxgi(info->dxgi_format);
+    texture.block_compressed = bc.has_value();
+    switch (info->dxgi_format) {
+    case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+    case DXGI_FORMAT_BC1_UNORM_SRGB:
+    case DXGI_FORMAT_BC2_UNORM_SRGB:
+    case DXGI_FORMAT_BC3_UNORM_SRGB:
+    case DXGI_FORMAT_BC7_UNORM_SRGB:
+        texture.srgb = true;
+        break;
+    default:
+        break;
+    }
+    if (!bc) {
+        switch (info->dxgi_format) {
+        case DXGI_FORMAT_B8G8R8A8_UNORM:
+        case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+        case DXGI_FORMAT_B8G8R8X8_UNORM:
+        case DXGI_FORMAT_R8G8B8A8_UNORM:
+        case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+            break;
+        default:
+            return std::nullopt;
+        }
+        texture.force_opaque = info->dxgi_format == DXGI_FORMAT_B8G8R8X8_UNORM;
+        if (!dx10) {
+            const auto& pf = header.pixel_format;
+            const bool bgra = pf.r_bit_mask == 0x00ff0000 && pf.b_bit_mask == 0x000000ff;
+            const bool rgba = pf.r_bit_mask == 0x000000ff && pf.b_bit_mask == 0x00ff0000;
+            if (!(pf.flags & DDPF_RGB) || pf.rgb_bit_count != 32 || pf.g_bit_mask != 0x0000ff00
+                || (!bgra && !rgba)) return std::nullopt;
+            texture.force_opaque = !(pf.flags & DDPF_ALPHAPIXELS);
+            if (!texture.force_opaque && pf.a_bit_mask != 0xff000000) return std::nullopt;
+        }
+    }
+
+    uint32_t width = info->width, height = info->height;
+    size_t offset = info->data_offset;
+    const uint32_t count = std::max(1u, header.mip_map_count);
+    for (uint32_t level = 0; level < count; ++level) {
+        size_t pitch = bc ? blocks_across(width) * bc->block_bytes : width * 4;
+        const size_t rows = bc ? blocks_across(height) : height;
+        // DDS supplies an explicit pitch for the top uncompressed level.
+        // Lower levels of the supported 32-bit layouts are DWORD-aligned.
+        if (!bc && level == 0 && (header.flags & 0x8)) {
+            if (header.pitch_or_linear_size < pitch || header.pitch_or_linear_size % 4 != 0)
+                return std::nullopt;
+            pitch = header.pitch_or_linear_size;
+        }
+        if (pitch > (bytes.size() - offset) / rows) return std::nullopt;
+        texture.mips.push_back({width, height, offset, pitch});
+        offset += pitch * rows;
+        if (width == 1 && height == 1 && level + 1 < count) return std::nullopt;
+        width = std::max(1u, width / 2);
+        height = std::max(1u, height / 2);
+    }
+    texture.info.sys_mem_pitch = static_cast<uint32_t>(texture.mips.front().row_pitch);
+    return texture;
+}
+
+std::vector<uint8_t> rgba8_mip(std::span<const uint8_t> bytes, const DdsTexture2D& texture, size_t level) {
+    const auto& mip = texture.mips.at(level);
+    const bool rgba = texture.info.dxgi_format == DXGI_FORMAT_R8G8B8A8_UNORM
+                   || texture.info.dxgi_format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    std::vector<uint8_t> result(size_t(mip.width) * mip.height * 4);
+    for (size_t y = 0; y < mip.height; ++y) {
+        const uint8_t* src = bytes.data() + mip.offset + y * mip.row_pitch;
+        uint8_t* dst = result.data() + y * mip.width * 4;
+        for (size_t x = 0; x < mip.width; ++x, src += 4, dst += 4) {
+            dst[0] = src[rgba ? 0 : 2];
+            dst[1] = src[1];
+            dst[2] = src[rgba ? 2 : 0];
+            dst[3] = texture.force_opaque ? 255 : src[3];
+        }
+    }
+    return result;
 }
 
 } // namespace castlemist::dds

@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <vector>
 
 namespace castlemist::dds {
 
@@ -21,9 +23,32 @@ struct DdsInfo {
 };
 
 /// Parses a standalone "DDS " file buffer (a real DDS stored directly in the
-/// archive) into a DdsInfo, so its native BCn blocks can be uploaded straight
-/// to the GPU. Returns std::nullopt if the buffer isn't a recognized BC1-BC7 DDS.
+/// archive) into a DdsInfo for recognized BC and uncompressed pixel formats.
+/// This header parser leaves payload validation to the caller.
 std::optional<DdsInfo> parse_dds(const uint8_t* data, size_t size);
+
+struct DdsMip {
+    uint32_t width;
+    uint32_t height;
+    size_t offset;
+    size_t row_pitch;
+};
+
+struct DdsTexture2D {
+    DdsInfo info;
+    std::vector<DdsMip> mips;
+    bool block_compressed = false;
+    bool force_opaque = false;
+    bool srgb = false;
+};
+
+bool has_signature(std::span<const uint8_t> bytes);
+
+/// Validate the stored mip chain of a single 2D BC or 32-bit RGB(A) texture.
+std::optional<DdsTexture2D> parse_texture_2d(std::span<const uint8_t> bytes);
+
+/// Copy a validated 32-bit mip to tightly packed RGBA8.
+std::vector<uint8_t> rgba8_mip(std::span<const uint8_t> bytes, const DdsTexture2D& texture, size_t level);
 
 } // namespace castlemist::dds
 

@@ -58,7 +58,9 @@ const std::string& last_status() { return kUnavailable; }
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -66,6 +68,7 @@ const std::string& last_status() { return kUnavailable; }
 #include <bgfx/platform.h>
 #include <bx/math.h>
 
+#include "castlemist/format/dds.h"
 #include "castlemist/format/struct_template.h"
 #include "castlemist/native/cmp_decompress_method0.hpp"
 #include "castlemist/native/granny_pose.hpp"
@@ -86,6 +89,8 @@ namespace {
 struct Vec4 {
     float v[4];
 };
+
+constexpr uint32_t kAssetSamplerFlags = BGFX_SAMPLER_MIN_ANISOTROPIC | BGFX_SAMPLER_MAG_ANISOTROPIC;
 
 /// Reset flags for the surface. Deliberately NOT `BGFX_RESET_VSYNC`.
 ///
@@ -179,7 +184,9 @@ struct Draw {
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
     std::vector<BgfxBlobUniform> vsU, psU;
     std::vector<std::pair<uint8_t, bgfx::TextureHandle>> textures;
-    std::map<std::string, Vec4> matConsts;
+    std::map<uint32_t, std::optional<Vec4>> matConsts;
+    size_t meshIndex = 0;
+    uint32_t materialIndex = 0;
     /// The state the client would compose for a single-sided surface -- the
     /// effect's cull bits included.
     uint64_t state = 0;
@@ -234,6 +241,7 @@ struct State {
     HWND hwnd = nullptr;
     int width = 16, height = 16;
     bool sizeDirty = false;
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> trace{nullptr, &std::fclose};
 
     std::vector<Draw> draws;
     /// Owned textures, by fileId, so a model swap can free them. The 1x1
@@ -241,6 +249,9 @@ struct State {
     std::map<uint32_t, bgfx::TextureHandle> texByFileId;
     bgfx::TextureHandle texWhite = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle texCube = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle texFarDepth = BGFX_INVALID_HANDLE;
+    bool usesFarDepth = false;
+    float encodedFarDepth = 0;
     /// bgfx dedupes uniforms by name internally, but the host still needs a
     /// handle per name to call setUniform. Kept for the device's lifetime.
     std::map<std::string, bgfx::UniformHandle> uniforms;
@@ -323,6 +334,19 @@ struct State {
 };
 State g;
 
+void openTrace() {
+    const wchar_t* path = _wgetenv(L"CASTLEMIST_BGFX_TRACE");
+    if (path && *path) g.trace.reset(_wfopen(path, L"a"));
+}
+
+void trace(const char* format, ...) {
+    if (!g.trace) return;
+    va_list args;
+    va_start(args, format);
+    std::vfprintf(g.trace.get(), format, args);
+    va_end(args);
+}
+
 std::vector<uint8_t> decomp(Gw2Dat& dat, uint32_t idx, size_t maxBytes = SIZE_MAX) {
     const MftData& e = dat.mft_data_list[idx];
     std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
@@ -344,6 +368,8 @@ bgfx::UniformHandle uniformFor(const BgfxBlobUniform& u) {
 }
 
 void destroyDraws() {
+    g.trace.reset();
+    g.usesFarDepth = false;
     for (Draw& d : g.draws) {
         if (bgfx::isValid(d.vb)) bgfx::destroy(d.vb);
         if (bgfx::isValid(d.ib)) bgfx::destroy(d.ib);
@@ -393,6 +419,37 @@ std::vector<uint8_t> boxHalve(const std::vector<uint8_t>& src, int w, int h) {
         }
     }
     return dst;
+}
+
+// bgfx allocates a complete mip chain. Preserve stored levels and extend the tail.
+template <typename ReadMip>
+bgfx::TextureHandle uploadRgba(int width, int height, bool mipped, uint64_t flags, ReadMip readMip) {
+    const auto handle = bgfx::createTexture2D((uint16_t)width, (uint16_t)height, mipped, 1,
+                                               bgfx::TextureFormat::RGBA8, flags);
+    if (!bgfx::isValid(handle)) return handle;
+    try {
+        int prevWidth = width, prevHeight = height;
+        std::vector<uint8_t> previous;
+        for (uint8_t level = 0;; ++level) {
+            auto pixels = readMip(level, width, height);
+            if (pixels.empty()) {
+                if (previous.empty()) throw std::runtime_error("missing top texture mip");
+                pixels = boxHalve(previous, prevWidth, prevHeight);
+            }
+            bgfx::updateTexture2D(handle, 0, level, 0, 0, (uint16_t)width, (uint16_t)height,
+                                  bgfx::copy(pixels.data(), (uint32_t)pixels.size()));
+            if (!mipped || (width == 1 && height == 1)) break;
+            previous = std::move(pixels);
+            prevWidth = width;
+            prevHeight = height;
+            width = std::max(1, width / 2);
+            height = std::max(1, height / 2);
+        }
+    } catch (...) {
+        bgfx::destroy(handle);
+        throw;
+    }
+    return handle;
 }
 
 /// Model -> render space. GW2 authors Z-up; the view is Y-up. Doing the change
@@ -496,8 +553,11 @@ void shutdown() {
     g.uniforms.clear();
     if (bgfx::isValid(g.texWhite)) bgfx::destroy(g.texWhite);
     if (bgfx::isValid(g.texCube)) bgfx::destroy(g.texCube);
+    if (bgfx::isValid(g.texFarDepth)) bgfx::destroy(g.texFarDepth);
     g.texWhite = BGFX_INVALID_HANDLE;
     g.texCube = BGFX_INVALID_HANDLE;
+    g.texFarDepth = BGFX_INVALID_HANDLE;
+    g.encodedFarDepth = 0;
     bgfx::shutdown();
     g.inited = false;
     g.hwnd = nullptr;
@@ -607,6 +667,8 @@ const std::string& last_status() { return g.status; }
 bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
     if (!g.inited) { error = "bgfx surface not initialised"; return false; }
     destroyDraws();
+    openTrace();
+    trace("model MFT row %u\n", mft_index);
 
     auto tplPtr = castlemist::tpl::get_or_auto_load();
     if (!tplPtr) {
@@ -768,42 +830,49 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
             try {
                 const size_t row = fullResRow(base - 1);
                 std::vector<uint8_t> bytes = decomp(dat, (uint32_t)row);
-                if (bytes.size() >= 4 && bytes[0] == 0x43) bytes[0] = 0x41;
-                castlemist::atex::Texture t = castlemist::atex::parse(bytes.data(), bytes.size());
-                castlemist::atex::Image im = castlemist::atex::decode(t, 0);
-                if (im.width > 0 && im.height > 0) {
-                    // WITH a mip chain, and anisotropic. A lone level 0 leaves
-                    // bgfx nothing to minify into: distant surfaces crawl, and a
-                    // grazing-angle surface -- most of a creature's body -- covers
-                    // a long footprint with one level and smears.
-                    h = bgfx::createTexture2D((uint16_t)im.width, (uint16_t)im.height, true, 1,
-                                              bgfx::TextureFormat::RGBA8,
-                                              BGFX_SAMPLER_MIN_ANISOTROPIC | BGFX_SAMPLER_MAG_ANISOTROPIC);
-                    if (bgfx::isValid(h)) {
-                        std::vector<uint8_t> prev = im.rgba;
-                        int pw = im.width, ph = im.height;
-                        bgfx::updateTexture2D(h, 0, 0, 0, 0, (uint16_t)pw, (uint16_t)ph,
-                                              bgfx::copy(prev.data(), (uint32_t)prev.size()));
-                        for (uint8_t lvl = 1; pw > 1 || ph > 1; ++lvl) {
-                            const int nw = pw > 1 ? pw >> 1 : 1, nh = ph > 1 ? ph >> 1 : 1;
-                            std::vector<uint8_t> cur;
-                            // Prefer the file's own mip -- that is what the client
-                            // samples -- and only synthesise past where it stops.
-                            if (lvl < t.mips.size()) {
-                                castlemist::atex::Image mi = castlemist::atex::decode(t, lvl);
-                                if (mi.width == nw && mi.height == nh) cur = std::move(mi.rgba);
-                            }
-                            if (cur.empty()) cur = boxHalve(prev, pw, ph);
-                            bgfx::updateTexture2D(h, 0, lvl, 0, 0, (uint16_t)nw, (uint16_t)nh,
-                                                  bgfx::copy(cur.data(), (uint32_t)cur.size()));
-                            prev = std::move(cur);
-                            pw = nw; ph = nh;
-                        }
+                if (dds::has_signature(bytes)) {
+                    const auto texture = dds::parse_texture_2d(bytes);
+                    if (!texture) throw std::runtime_error("invalid or unsupported 2D DDS layout");
+                    const uint64_t flags = kAssetSamplerFlags | (texture->srgb ? BGFX_TEXTURE_SRGB : 0);
+                    if (texture->block_compressed) {
+                        h = bgfx::createTexture(bgfx::copy(bytes.data(), (uint32_t)bytes.size()), flags);
+                    } else {
+                        h = uploadRgba(texture->info.width, texture->info.height, texture->mips.size() > 1,
+                                       flags, [&](size_t level, int, int) {
+                            return level < texture->mips.size() ? dds::rgba8_mip(bytes, *texture, level)
+                                                                : std::vector<uint8_t>{};
+                        });
                     }
+                    trace("  texture file %u row %zu DDS %ux%u stored mips %zu DXGI %u %s%s\n",
+                          fileId, row, texture->info.width, texture->info.height, texture->mips.size(),
+                          texture->info.dxgi_format, texture->srgb ? "sRGB" : "linear",
+                          texture->force_opaque ? " opaque X" : "");
+                    if (!bgfx::isValid(h)) trace("  texture file %u DDS GPU upload failed\n", fileId);
+                } else {
+                    if (bytes.size() >= 4 && bytes[0] == 'C') bytes[0] = 'A';
+                    const auto t = castlemist::atex::parse(bytes.data(), bytes.size());
+                    auto im = castlemist::atex::decode(t, 0);
+                    if (im.width > 0 && im.height > 0) {
+                        h = uploadRgba(im.width, im.height, true, kAssetSamplerFlags,
+                                       [&](size_t level, int width, int height) {
+                            if (level == 0) return std::move(im.rgba);
+                            if (level >= t.mips.size()) return std::vector<uint8_t>{};
+                            auto mip = castlemist::atex::decode(t, level);
+                            return mip.width == width && mip.height == height
+                                       ? std::move(mip.rgba) : std::vector<uint8_t>{};
+                        });
+                    }
+                    trace("  texture file %u row %zu ATEX %s %dx%d stored mips %zu linear RGBA8\n",
+                          fileId, row, t.fmt_name.c_str(), im.width, im.height, t.mips.size());
                 }
-            } catch (const std::exception&) { /* fall through to the stand-in */ }
+            } catch (const std::exception& ex) {
+                trace("  texture file %u failed: %s\n", fileId, ex.what());
+            }
         }
-        if (!bgfx::isValid(h)) h = g.texWhite;
+        if (!bgfx::isValid(h)) {
+            trace("  texture file %u uses white stand-in\n", fileId);
+            h = g.texWhite;
+        }
         g.texByFileId[fileId] = h;
         return h;
     };
@@ -816,16 +885,21 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
     std::map<uint32_t, AmatPackage> amatByMaterial;
     int skipped = 0;
 
-    for (const mdl::GeosetRaw& gs : geosets) {
-        if (gs.vertexBytes.empty() || gs.indices.empty()) { ++skipped; continue; }
+    for (size_t mesh = 0; mesh < geosets.size(); ++mesh) {
+        const auto& gs = geosets[mesh];
+        auto skip = [&](const char* reason) {
+            ++skipped;
+            trace(" mesh %zu material %u skipped: %s\n", mesh, gs.materialIndex, reason);
+        };
+        if (gs.vertexBytes.empty() || gs.indices.empty()) { skip("empty geometry"); continue; }
 
         bgfx::VertexLayout layout = grFvfBuildVertexLayout(gs.fvf);
-        if (!grFvfStrideMatches(gs.fvf, layout)) { ++skipped; continue; }
+        if (!grFvfStrideMatches(gs.fvf, layout)) { skip("vertex stride mismatch"); continue; }
 
         const mdl::Material* mat = nullptr;
         for (const auto& m : model.materials)
             if (m.index == gs.materialIndex) { mat = &m; break; }
-        if (!mat) { ++skipped; continue; }
+        if (!mat) { skip("material missing"); continue; }
 
         auto ai = amatByMaterial.find(gs.materialIndex);
         if (ai == amatByMaterial.end()) {
@@ -842,7 +916,7 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
             ai = amatByMaterial.emplace(gs.materialIndex, std::move(pkg)).first;
         }
         const AmatPackage& pkg = ai->second;
-        if (!pkg.ok()) { ++skipped; continue; }
+        if (!pkg.ok()) { skip(pkg.error.c_str()); continue; }
 
         const int tech = amatSelectTechnique(pkg, maxQuality);
 
@@ -899,38 +973,82 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
         // Pass 0 is the one that paints; later passes need a depth prepass we
         // do not run.
         AmatSelection sel = amatSelectEffect(pkg, tech, 0, effectToken, variant);
-        if (!sel.ok) { ++skipped; continue; }
+        trace(" mesh %zu material %u technique %d requested token 0x%llX pass 0 variant %u\n",
+              mesh, gs.materialIndex, tech, (unsigned long long)effectToken, variant);
+        if (!sel.ok) { skip("no usable effect"); continue; }
+        trace("  selected token 0x%llX VS %u PS %u pass flags 0x%X effect state 0x%016llX\n",
+              (unsigned long long)sel.effect->token, sel.vertexShaderIndex, sel.pixelShaderIndex,
+              sel.effect->shaderPassFlags, (unsigned long long)sel.effect->renderState);
 
         const AmatShaderBinary& vsBin = pkg.shaders[sel.vertexShaderIndex].dx11Shader;
         const AmatShaderBinary& psBin = pkg.shaders[sel.pixelShaderIndex].dx11Shader;
 
         bgfx::ShaderHandle vsh = bgfx::createShader(bgfx::copy(vsBin.data.data(), (uint32_t)vsBin.data.size()));
         bgfx::ShaderHandle fsh = bgfx::createShader(bgfx::copy(psBin.data.data(), (uint32_t)psBin.data.size()));
-        if (!bgfx::isValid(vsh) || !bgfx::isValid(fsh)) { ++skipped; continue; }
+        if (!bgfx::isValid(vsh) || !bgfx::isValid(fsh)) {
+            if (bgfx::isValid(vsh)) bgfx::destroy(vsh);
+            if (bgfx::isValid(fsh)) bgfx::destroy(fsh);
+            skip("shader creation failed");
+            continue;
+        }
 
         Draw d;
+        d.meshIndex = mesh;
+        d.materialIndex = gs.materialIndex;
         d.program = bgfx::createProgram(vsh, fsh, true);
-        if (!bgfx::isValid(d.program)) { ++skipped; continue; }
+        if (!bgfx::isValid(d.program)) { skip("program creation failed"); continue; }
 
         d.vsU = parseBgfxBlobUniforms(vsBin.data);
         d.psU = parseBgfxBlobUniforms(psBin.data);
+        pairConstantTokens(d.vsU, vsBin.constants);
+        pairConstantTokens(d.psU, psBin.constants);
         for (const auto& u : d.vsU) uniformFor(u);
         for (const auto& u : d.psU) uniformFor(u);
 
+        const auto hasUniform = [&](const char* name) {
+            return std::any_of(d.psU.begin(), d.psU.end(),
+                               [name](const auto& u) { return !u.isSampler() && u.name == name; });
+        };
+        const bool screenSpace = hasUniform("ScreenDims") && hasUniform("TexelOffset");
         for (const auto& s : psBin.samplers) {
+            if (s.textureIndex == 0xffffffffu) continue;
             bgfx::TextureHandle h;
-            if (s.textureIndex < mat->textures.size()) h = loadTexture(mat->textures[s.textureIndex].fileId);
-            else if (s.textureSlot == 13)              h = g.texCube;
-            else                                       h = g.texWhite;
+            const uint32_t amatFlags = s.stateIndex < pkg.samplerStates.size()
+                                           ? pkg.samplerStates[s.stateIndex] : 0;
+            if (s.textureIndex < mat->textures.size()) {
+                const uint32_t fileId = mat->textures[s.textureIndex].fileId;
+                h = loadTexture(fileId);
+                trace("  PS slot %u material index %u file %u%s sampler 0x%X AMAT 0x%X\n",
+                      s.textureSlot, s.textureIndex, fileId, h.idx == g.texWhite.idx ? " (white stand-in)" : "",
+                      h.idx == g.texWhite.idx ? 0 : kAssetSamplerFlags, amatFlags);
+            } else if (screenSpace && s.textureIndex == 35 && s.textureSlot == 12) {
+                // This screen input feeds the depth fade. With no scene depth
+                // pass, supply the depth of the preview's empty background.
+                if (!bgfx::isValid(g.texFarDepth)) {
+                    g.texFarDepth = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::R32F,
+                                                         BGFX_SAMPLER_POINT);
+                }
+                h = bgfx::isValid(g.texFarDepth) ? g.texFarDepth : g.texWhite;
+                g.usesFarDepth |= h.idx == g.texFarDepth.idx;
+                trace("  PS slot 12 global 35 %s 1x1 linear mip 0 sampler 0x%X AMAT 0x%X\n",
+                      h.idx == g.texFarDepth.idx ? "far depth R32F" : "white 2D",
+                      h.idx == g.texFarDepth.idx ? BGFX_SAMPLER_POINT : 0, amatFlags);
+            } else {
+                h = s.textureSlot == 13 ? g.texCube : g.texWhite;
+                trace("  PS slot %u global %u %s 1x1 linear mip 0 sampler 0x0 AMAT 0x%X\n",
+                      s.textureSlot, s.textureIndex, s.textureSlot == 13 ? "gray cube" : "white 2D", amatFlags);
+            }
             d.textures.emplace_back((uint8_t)s.textureSlot, h);
         }
 
-        // MODL material constants bind by NAME: the token32 decodes straight to
-        // the uniform's name (base-23, not a hash).
         for (const auto& cst : mat->constants) {
-            std::string name = tokenDecode32(cst.name);
-            if (!name.empty())
-                d.matConsts[name] = Vec4{{cst.value[0], cst.value[1], cst.value[2], cst.value[3]}};
+            if (!cst.name) continue;
+            const Vec4 value{{cst.value[0], cst.value[1], cst.value[2], cst.value[3]}};
+            auto [it, unique] = d.matConsts.try_emplace(cst.name, value);
+            if (!unique) {
+                it->second.reset();
+                trace("  duplicate material constant token 0x%08X\n", cst.name);
+            }
         }
 
         GrSurfaceState surf;
@@ -960,15 +1078,21 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
 
         d.skinned = skinned;
         d.rigidBone = rigidBone;
-        // Only the vertex-indexed path reads the slot table; a rigid draw has
-        // its bone in rigidBone and must not also upload a palette.
-        if (skinned) { d.boneSlots = std::move(boneSlots); ++g.skinnedDraws; }
-        else if (rigidBone >= 0) ++g.rigidDraws;
+        if (skinned) d.boneSlots = std::move(boneSlots);
 
         const bgfx::Memory* vmem = bgfx::copy(gs.vertexBytes.data(), (uint32_t)gs.vertexBytes.size());
         d.vb = bgfx::createVertexBuffer(vmem, layout);
         const bgfx::Memory* imem = bgfx::copy(gs.indices.data(), (uint32_t)(gs.indices.size() * 2));
         d.ib = bgfx::createIndexBuffer(imem);
+        if (!bgfx::isValid(d.vb) || !bgfx::isValid(d.ib)) {
+            if (bgfx::isValid(d.vb)) bgfx::destroy(d.vb);
+            if (bgfx::isValid(d.ib)) bgfx::destroy(d.ib);
+            bgfx::destroy(d.program);
+            skip("geometry buffer creation failed");
+            continue;
+        }
+        if (skinned) ++g.skinnedDraws;
+        else if (rigidBone >= 0) ++g.rigidDraws;
         d.indexCount = (uint32_t)gs.indices.size();
         g.draws.push_back(std::move(d));
     }
@@ -996,13 +1120,20 @@ void render() {
     if (!g.inited) return;
 
     if (g.sizeDirty) {
+        if (!g.trace) openTrace();
         bgfx::reset((uint32_t)g.width, (uint32_t)g.height, kResetFlags);
         g.sizeDirty = false;
     }
     bgfx::setViewRect(0, 0, 0, uint16_t(g.width), uint16_t(g.height));
     bgfx::touch(0);
 
-    if (g.draws.empty()) { bgfx::frame(); return; }
+    if (g.draws.empty()) { g.trace.reset(); bgfx::frame(); return; }
+
+    const float width = float(g.width), height = float(g.height);
+    // The screen-space UVs refer to this render viewport.
+    const float screenDims[4] = {1.0f / width, 1.0f / height, width, height};
+    const float time = float(GetTickCount64() % 100000) * 0.001f;
+    trace(" frame viewport %dx%d time %.3f\n", g.width, g.height, time);
 
     // The camera does not move: it sits back along -Z with a plain +Y up, and
     // the trackball turns the model instead (see State::rot). That is what
@@ -1020,6 +1151,17 @@ void render() {
     // well past the centre, and clipping it looks like geometry going missing.
     const float zn = std::max(camDist - g.radius * 2.0f, g.radius * 0.02f);
     const float zf = camDist + g.radius * 6.0f;
+    if (g.usesFarDepth) {
+        // The original depth-fade shaders decode the sampled red channel as
+        // depth = sample * ScreenDims.w - ScreenDims.z. R32F preserves the
+        // encoded background value when it exceeds one on wide viewports.
+        const float encoded = (zf + width) / height;
+        if (encoded != g.encodedFarDepth) {
+            bgfx::updateTexture2D(g.texFarDepth, 0, 0, 0, 0, 1, 1, bgfx::copy(&encoded, sizeof(encoded)));
+            g.encodedFarDepth = encoded;
+        }
+        trace(" slot 12 background depth %g encoded %g\n", zf, encoded);
+    }
     const float aspect = float(g.width) / float(g.height > 0 ? g.height : 1);
     bx::mtxProj(proj, 60.0f, aspect, zn, zf, bgfx::getCaps()->homogeneousDepth);
     bx::mtxMul(viewProj, view, proj);
@@ -1104,9 +1246,25 @@ void render() {
             std::memcpy(drawWorldViewT, worldViewT, sizeof drawWorldViewT);
         }
 
-        auto setAll = [&](const std::vector<BgfxBlobUniform>& list) {
+        const uint64_t state = g.forceTwoSided ? d.stateTwoSided : d.state;
+        trace(" submit view 0 mesh %zu material %u state 0x%016llX write mask 0x%llX"
+              " depth test 0x%llX blend 0x%llX equation 0x%llX\n",
+              d.meshIndex, d.materialIndex, (unsigned long long)state,
+              (unsigned long long)(state & BGFX_STATE_WRITE_MASK),
+              (unsigned long long)(state & BGFX_STATE_DEPTH_TEST_MASK),
+              (unsigned long long)(state & BGFX_STATE_BLEND_MASK),
+              (unsigned long long)(state & BGFX_STATE_BLEND_EQUATION_MASK));
+
+        auto setAll = [&](const char* stage, const std::vector<BgfxBlobUniform>& list, bool pixelStage) {
             for (const auto& u : list) {
-                if (u.isSampler()) continue;
+                if (u.isSampler()) {
+                    if (g.trace) {
+                        const auto matchesSlot = [&](const auto& texture) { return texture.first == u.regIndex; };
+                        if (!pixelStage || std::none_of(d.textures.begin(), d.textures.end(), matchesSlot))
+                            trace("  %s unresolved sampler %s slot %u\n", stage, u.name.c_str(), u.regIndex);
+                    }
+                    continue;
+                }
                 bgfx::UniformHandle h = uniformFor(u);
                 if (u.name == "ViewProjection") { bgfx::setUniform(h, viewProjT); continue; }
                 if (u.name == "World")          { bgfx::setUniform(h, drawWorldT); continue; }
@@ -1167,20 +1325,34 @@ void render() {
                     bgfx::setUniform(h, v);
                     continue;
                 }
+                auto setVec4 = [&](const float* value, const char* source) {
+                    bgfx::setUniform(h, value);
+                    trace("  %s %s byte %u token 0x%08X %s (%g,%g,%g,%g)\n", stage,
+                          u.name.c_str(), u.regIndex, u.constantToken, source,
+                          value[0], value[1], value[2], value[3]);
+                };
                 if (u.name == "Time") {
-                    const float t = float(GetTickCount64() % 100000) * 0.001f;
-                    const float v[4] = {t, t, t, t};
-                    bgfx::setUniform(h, v);
+                    const float v[4] = {time, time, time, time};
+                    setVec4(v, "frame time");
                     continue;
                 }
-                auto mc = d.matConsts.find(u.name);
-                if (mc != d.matConsts.end()) { bgfx::setUniform(h, mc->second.v); continue; }
+                if (u.name == "ScreenDims") {
+                    setVec4(screenDims, "viewport");
+                    continue;
+                }
+                const auto mc = d.matConsts.find(u.constantToken);
+                if (u.type() == 2 && u.num <= 1 && mc != d.matConsts.end() && mc->second) {
+                    setVec4(mc->second->v, "material");
+                    continue;
+                }
                 auto eg = kEngineUniforms.find(u.name);
-                if (eg != kEngineUniforms.end()) { bgfx::setUniform(h, eg->second.v); continue; }
+                if (eg != kEngineUniforms.end()) { setVec4(eg->second.v, "engine default"); continue; }
+                trace("  %s unresolved uniform %s byte %u token 0x%08X\n",
+                      stage, u.name.c_str(), u.regIndex, u.constantToken);
             }
         };
-        setAll(d.vsU);
-        setAll(d.psU);
+        setAll("VS", d.vsU, false);
+        setAll("PS", d.psU, true);
 
         for (size_t i = 0; i < d.textures.size(); ++i) {
             const uint8_t slot = d.textures[i].first;
@@ -1193,11 +1365,12 @@ void render() {
 
         bgfx::setVertexBuffer(0, d.vb);
         bgfx::setIndexBuffer(d.ib, 0, d.indexCount);
-        bgfx::setState(g.forceTwoSided ? d.stateTwoSided : d.state);
+        bgfx::setState(state);
         bgfx::submit(0, d.program, 0, BGFX_DISCARD_ALL);
     }
 
     bgfx::frame();
+    g.trace.reset();
 }
 
 } // namespace castlemist::gw2bgfxview
