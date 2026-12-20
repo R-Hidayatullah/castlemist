@@ -72,7 +72,8 @@ void layout_children(int client_w, int client_h) {
     // selected entry's detected type: image (gw2gfx), model (gw2m3d), or a
     // read-only text control (text/strs, and the fallback for anything else).
     bool show_preview = tab == MiddleTab::Preview;
-    PreviewKind pk = g_app->has_loaded_entry ? g_app->current_entry.kind : PreviewKind::None;
+    const bool character = show_preview && g_app->character_preview;
+    PreviewKind pk = !character && g_app->has_loaded_entry ? g_app->current_entry.kind : PreviewKind::None;
     // cntc content browser: types list | entries list; the right pane shows the
     // clicked entry's asset, so its type ("ek") drives which surface is shown.
     bool content_mode = show_preview && pk == PreviewKind::Content;
@@ -93,12 +94,12 @@ void layout_children(int client_w, int client_h) {
     // longer tears the scene down -- so the map controls stay available whenever a
     // scene is live, not only while a map entry happens to be selected. That is
     // what lets you flip back to the map (and fly it) with a model still loaded.
-    bool show_map = map_entry || (show_preview && !content_mode && castlemist::render::scene_active());
+    bool show_map = map_entry || (show_preview && !character && !content_mode && castlemist::render::scene_active());
     bool show_model = show_preview && ((ek == PreviewKind::Model && se.model != nullptr) || show_map);
     bool show_audio = show_preview && ek == PreviewKind::Audio;
     // strs gets its own table surface instead of the plain-text control.
     bool show_strs = show_preview && ek == PreviewKind::Strs;
-    bool show_text = show_preview && !show_image && !show_model && !show_audio && !show_strs;
+    bool show_text = show_preview && !character && !show_image && !show_model && !show_audio && !show_strs;
     // cntc browser tables: Types | Entries (side by side, top) + Assets (below).
     // All three are always visible in content mode -- the asset table is a real
     // pane in the left column now, not a dropdown floating over the preview toolbar.
@@ -113,7 +114,7 @@ void layout_children(int client_w, int client_h) {
     // the pane when it is toggled on, otherwise the Direct3D 11 renderer keeps
     // it. Neither is destroyed, so switching back restores the other view's
     // camera and model untouched.
-    const bool use_bgfx = show_model && g_app->bgfx_view_active && g_app->hwnd_model_bgfx != nullptr;
+    const bool use_bgfx = character || (show_model && g_app->bgfx_view_active && g_app->hwnd_model_bgfx != nullptr);
     ShowWindow(g_app->hwnd_model, (show_model && !use_bgfx) ? SW_SHOW : SW_HIDE);
     if (g_app->hwnd_model_bgfx != nullptr)
         ShowWindow(g_app->hwnd_model_bgfx, use_bgfx ? SW_SHOW : SW_HIDE);
@@ -148,10 +149,13 @@ void layout_children(int client_w, int client_h) {
     // "Fly" is a map-only view: it needs a scene to fly through.
     ShowWindow(g_app->hwnd_mode_fly, show_map ? SW_SHOW : SW_HIDE);
     if (g_app->hwnd_mode_gw2bgfx != nullptr)
-        ShowWindow(g_app->hwnd_mode_gw2bgfx, show_model ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_app->hwnd_model_reset, show_model ? SW_SHOW : SW_HIDE);
+        ShowWindow(g_app->hwnd_mode_gw2bgfx, (show_model || character) ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_model_reset, (show_model || character) ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_skel_toggle, (show_model && !show_map) ? SW_SHOW : SW_HIDE);
-    bool show_anim = show_model && !show_map && castlemist::render::has_skeleton();
+    bool show_anim = show_model && !show_map && castlemist::render::has_skeleton() &&
+                     !(use_bgfx && castlemist::gw2bgfxview::character_race() >= 0);
+    if (g_app->hwnd_character)
+        ShowWindow(g_app->hwnd_character, character || (show_model && !show_map && !content_mode) ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_anim_combo, show_anim ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_anim_play, show_anim ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_tex_fullres, (show_model && !show_map) ? SW_SHOW : SW_HIDE);
@@ -289,7 +293,7 @@ void layout_children(int client_w, int client_h) {
             // last-Presented frame stretched into the new size until the next
             // real Present() -- force one immediately so resizes never look stale.
             castlemist::gfx::render();
-        } else if (show_model) {
+        } else if (show_model || character) {
             // Wrapping toolbar: lay every visible control out left-to-right and wrap
             // to a new row when it would overflow the pane, so on a narrow window
             // ALL buttons stay visible (no more controls clipped off the right edge).
@@ -297,15 +301,21 @@ void layout_children(int client_w, int client_h) {
             struct TB { HWND h; int w; int ch; int yPad; };
             const int comboH = 240; // combobox height param drives its dropdown list
             std::vector<TB> tb;
-            tb.push_back({g_app->hwnd_mode_full, kButtonW, kButtonH, 0});
-            tb.push_back({g_app->hwnd_mode_plain, kButtonW, kButtonH, 0});
-            tb.push_back({g_app->hwnd_mode_wire, kButtonW, kButtonH, 0});
-            tb.push_back({g_app->hwnd_mode_shader, kButtonW, kButtonH, 0});
-            if (show_map) tb.push_back({g_app->hwnd_mode_fly, kButtonW, kButtonH, 0});
-            if (g_app->hwnd_mode_gw2bgfx != nullptr)
-                tb.push_back({g_app->hwnd_mode_gw2bgfx, 72, kButtonH, 0});
+            if (!character) {
+                tb.push_back({g_app->hwnd_mode_full, kButtonW, kButtonH, 0});
+                tb.push_back({g_app->hwnd_mode_plain, kButtonW, kButtonH, 0});
+                tb.push_back({g_app->hwnd_mode_wire, kButtonW, kButtonH, 0});
+                tb.push_back({g_app->hwnd_mode_shader, kButtonW, kButtonH, 0});
+                if (show_map) tb.push_back({g_app->hwnd_mode_fly, kButtonW, kButtonH, 0});
+                if (g_app->hwnd_mode_gw2bgfx)
+                    tb.push_back({g_app->hwnd_mode_gw2bgfx, 72, kButtonH, 0});
+            }
+            if (g_app->hwnd_character && !show_map && !content_mode)
+                tb.push_back({g_app->hwnd_character, 90, kButtonH, 0});
             tb.push_back({g_app->hwnd_model_reset, kButtonW, kButtonH, 0});
-            if (show_map) {
+            if (character) {
+                tb.push_back({g_app->hwnd_mode_gw2bgfx, 116, kButtonH, 0});
+            } else if (show_map) {
                 tb.push_back({g_app->hwnd_show_map, kButtonW, kButtonH, 0});
                 tb.push_back({g_app->hwnd_layer_prop, kButtonW, kButtonH, 0});
                 tb.push_back({g_app->hwnd_layer_terrain, kButtonW, kButtonH, 0});

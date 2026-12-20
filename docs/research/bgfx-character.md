@@ -1,0 +1,127 @@
+# Character assembly in Game 1:1
+
+## Using the editor
+
+Open **Tools > Character Creation...**. Choose the local `Gw2.dat` if prompted.
+The preview starts with HumanFemale. Pick one of the ten playable rigs under
+**Character and animation** and use **Build / reset** to change it. This
+loads the skeleton, face and a matching set of chain armor. Select an
+equipment slot and choose a model from **Wardrobe**, or use **<** and **>**
+to preview successive skins. Switching skins keeps the slot color. Remove the helmet
+to see a hairstyle. Use the clip list at the bottom and **Play**. The preview
+accepts drag to orbit and the wheel to zoom.
+
+To use a rigged model as the starting point, open its MODL and click
+**Character...** on the Preview toolbar. File ID 16120 is a working example.
+Its clips stay on the main
+toolbar. The **Base model** list hides original draws so that an existing
+weapon or outfit can be replaced. Some models have baked-in props with
+no binding token. Hide the corresponding draw if it stays behind in a pose.
+
+- **Preview colors** offers a swatch row for the selected piece and one for
+  exposed skin on the assembled rig. **Custom...** opens the RGB picker.
+  Each **Reset** restores that row's original colors. The piece row is
+  disabled on empty slots or pieces without a supported diffuse texture.
+- **Model file** takes an archive file ID. A direct file ID keeps the model
+  you selected, including its original proportions.
+- **Skin**, **Outfit** and **Item** take public IDs. **Find** uses the index
+  and shared content map. It lists direct MODL references. Choose a model
+  from the list before applying. An object can link sound, icons and several
+  models. Some records have no direct model. A matching component token in
+  the active race's wardrobe selects that race's version. For example,
+  skin 1 links file 35659 and resolves to 34235 on HumanFemale.
+- For weapons try **Main hand** or **Off hand** with model file 2596928
+  (skin 10702). The automatic attachment uses the hand and grip. Select
+  an explicit character bone for nonstandard rigs. After applying, the item
+  bone list allows a different grip to be selected. An item with no grip
+  uses its own origin. **Shield** and **Back** have their own socket rules.
+- **Base atlas file ID** and **Normal atlas file ID** override composite
+  inputs for pieces with empty texture filenames. Leave both blank for
+  automatic assembly. The inputs are complete texture sheets.
+- **Done** closes the editor. Reopening it retains the current assembly.
+  **Back to archive**, choosing another entry or rebuilding the rig clears it. The
+  editor does not save characters or write to the game archive.
+
+## From archive to pixel
+
+The renderer reads the body table by file ID 154681. Its physical MFT
+position can change after an update. The supported layout is the 64-bit
+`cmpc` packfile's `comp` chunk version 19, mapped to `PackCompositeV20` in
+the packfile template. The parser checks the version and array bounds.
+Unsupported tables leave direct model attachment available.
+
+| Record | Data used |
+| --- | --- |
+| `PackCompositeV20` | Blit layouts at +12, race array at +36 |
+| `PackCompositeRaceDataV20` (224 bytes) | Name, token, component array at +104, skeleton filename at +140, skin patterns at +148, inherited race token at +192 |
+| `PackCompositeFileDataV20` (103 bytes) | Token, type, base and overlap meshes at +18 and +26, color and normal filenames at +74 and +82, layout byte at +102 |
+| `PackCompositeBlitRectSetV20` (40 bytes) | A 17-entry offset array divides the rectangle list into 16 groups |
+
+The component lookup is in [composite.h](../../src/render/detail/composite.h).
+Positions are in a 1024-square atlas. Region order was inferred from mesh UVs
+and the padded source sheets. For example, chain legs use group 1. The heavy
+armor layout places that rectangle at (512, 0) through (1024, 256).
+The piece's color and normal source files populate those regions. Exposed
+skin uses additional regions. The two MODL `blitId` tokens are `base`
+(0x2cc22) and `normalmap` (0x100b5816c9ee). A Sylvari `glowmask` uses the first
+skin pattern as an approximation. The preview sets `TimeOfDay.x` to 1
+for daylight. AMAT 808176 PS 96 weights glow by saturate(1 - x).
+
+[gw2bgfx_view.cpp](../../src/render/gw2bgfx_view.cpp) resolves the rig inline
+or through SKEL, loads animation banks, and samples Granny tracks by name.
+Fitted pieces map bone-binding tokens to the shared pose. For an indexed
+mesh, each slot of `grbones` holds the mesh inverse bind times the animated
+character bone times the model transform. Rigid parts use the surface
+world matrix. Socket attachments align the inverse item grip with the
+animated body socket, including a weapon's own Drawn or Stowed clip when
+present. A component's extra overlap mesh uses the same atlas and rig.
+
+The renderer selects the highest permitted AMAT technique with the
+[client's selection rules](gw2-amat-effect-selection.md), forward pass 0
+and render-mode token 0x914C6A8A883B1EE. It submits the original version
+11 VSH and FSH binaries to bgfx on D3D11 with the original FVF data.
+Variant 1 consumes the skinning palette. Reflected texture registers
+receive the AMAT sampler state for that use. Opaque draws precede blended
+draws, with stable material layer and order within each group.
+
+The character pixel shaders use `CharLightCurve.xyz` as the output levels
+at input 0, 0.5 and 1. AMAT 156199 PS 37 interpolates the first two or last
+two values in cb0[10] depending on the input. The offline identity curve
+keeps skin lit. Other defaults use the [studio rig](gw2-preview-render.md).
+
+## Fidelity and verification
+
+Preview colors tint diffuse RGB before the original shaders sample the texture.
+Skin uses the face and exposed-body regions of each generated sheet. Changing
+the tone regenerates the mip chain from the untinted skin pixels. Equipment
+uses the component color sheet or a supported diffuse texture at pixel slot 0.
+Alpha, normal maps and glow masks retain their original values. This is a
+single tint per piece. The preview does not reproduce the game's dye channels.
+
+The shader binaries are original. The host supplies an offline scene.
+The environment cube, shadow map and screen depth are neutral substitutes.
+Runtime dye transforms, cut masks, automatic equipment hiding, face and
+body morphs, cloth, particles and full scene compositing are incomplete.
+Mesh overlaps and skin patterns can differ from the client. Some wardrobe
+files have no standalone geometry, and arbitrary rigs can lack matching
+bones. Use the draw counts and trace to identify missing inputs. No matching
+in-game capture was available for a pixel comparison.
+
+To run the optional D3D11 frame test from the repository root in PowerShell,
+use a release build configured with `-DCASTLEMIST_BUILD_TESTS=ON`.
+
+```powershell
+$env:GW2_TEST_BGFX_DAT = 'D:\Guild Wars 2\Gw2.dat'
+$env:GW2_TEST_TEMPLATE = 'dumps/packfile/gw2_packfile.json'
+$env:GW2_TEST_FRAME_PREFIX = 'build/check-'
+$env:CASTLEMIST_BGFX_TRACE = 'build/check.log'
+build/release/bin/cm_test_render.exe character
+```
+
+The last two variables are optional. Readbacks are 640 by 640 BGRA.
+The test checks pixel changes for weapon attachment, animation, removal,
+skin maps, independent piece and skin color resets and each playable rig.
+The trace records selected VS and PS
+indices, state, sampler flags, composite sources and uniform values.
+Use [the probe](../../tools/viewer/gw2bgfx/probe.cpp) with `--fileid`
+and `--skinned` to inspect a model without creating a device.

@@ -25,7 +25,11 @@ HWND g_cl_status = nullptr;
 castlemist::chat::Decoded g_cl_last;
 
 
+uint32_t g_cl_icon_fid = 0;
+uint32_t g_cl_model_fid = 0;
+
 void cl_do_decode() {
+    g_cl_icon_fid = g_cl_model_fid = 0;
     wchar_t wbuf[1024] = L"";
     GetWindowTextW(g_cl_input, wbuf, 1024);
     std::string s;
@@ -55,25 +59,22 @@ std::wstring cmap_cache_path() {
     return p + L"content_map.bin";
 }
 
-uint32_t g_cl_icon_fid = 0;   // resolved icon (texture) fileId for the current link
-uint32_t g_cl_model_fid = 0;  // resolved model (MODL) fileId for the current link
-
-// The numeric content id carried by the decoded link (item/skin/outfit).
-uint32_t cl_content_id() {
-    const auto& r = g_cl_last.raw;
-    if (g_cl_last.header == 0x02 && r.size() >= 5) return r[2] | (r[3] << 8) | (r[4] << 16);
-    if ((g_cl_last.header == 0x0A || g_cl_last.header == 0x0B) && r.size() >= 4)
-        return r[1] | (r[2] << 8) | (r[3] << 16);
-    return 0;
-}
-
 // After the content map is available, resolve the decoded link's id to its dat
 // assets (icon/model/...), classify each via the index, list them in the readout
 // and arm the Open icon / Open model buttons.
 void cl_show_resolved() {
     g_cl_icon_fid = g_cl_model_fid = 0;
     uint32_t ctype = castlemist::cmap::content_type_for_header(g_cl_last.header);
-    uint32_t id = cl_content_id();
+    uint32_t id = g_cl_last.primary_id;
+    if (ctype == castlemist::cmap::CONTENT_TYPE_ITEM) {
+        for (const auto& field : g_cl_last.fields) {
+            if (field.label == "Skin id" && field.value) {
+                ctype = castlemist::cmap::CONTENT_TYPE_SKIN;
+                id = static_cast<uint32_t>(field.value);
+                break;
+            }
+        }
+    }
     if (!ctype || !id) {
         SetWindowTextW(g_cl_status, L"This link type has no cntc asset mapping (item/skin/outfit only).");
         return;
@@ -105,10 +106,6 @@ void cl_show_resolved() {
                  (fid == g_cl_icon_fid ? L"  <- texture" : fid == g_cl_model_fid ? L"  <- model" : L""));
         rep += line;
     }
-    // NOTE: cntc content references the appearance MODEL + its material/render
-    // textures + sounds -- NOT the 2D inventory icon (that fileId comes from the
-    // server render service and is not stored in cntc).
-    rep += L"\r\n(2D inventory icon is not in cntc; texture above = a model material)\r\n";
     SetWindowTextW(g_cl_output, rep.c_str());
     wchar_t st[200];
     swprintf(st, 200, L"id %u -> %zu asset(s). model=%u  texture=%u", id, fids.size(), g_cl_model_fid,
@@ -124,7 +121,11 @@ void cl_open_fid(uint32_t fid) {
     swprintf(num, 16, L"%u", fid);
     SetWindowTextW(g_app->hwnd_search_edit, num);
     SendMessageW(g_app->hwnd_search_fileid_check, BM_SETCHECK, BST_CHECKED, 0);
+    for (HWND combo : {g_app->hwnd_filter_type, g_app->hwnd_filter_container, g_app->hwnd_filter_content})
+        SendMessageW(combo, CB_SETCURSEL, 0, 0);
+    TabCtrl_SetCurSel(g_app->hwnd_tab, static_cast<int>(MiddleTab::Preview));
     apply_filters();
+    relayout();
     if (g_app->hwnd_main) { SetForegroundWindow(g_app->hwnd_main); SetFocus(g_app->hwnd_list); }
 }
 
@@ -136,24 +137,34 @@ void cl_resolve_asset() {
         SetWindowTextW(g_cl_status, L"Asset resolve supports Item / Skin / Outfit links.");
         return;
     }
-    if (castlemist::cmap::built()) { cl_show_resolved(); return; }
-    if (g_cmap_building) { SetWindowTextW(g_cl_status, L"Still building content map..."); return; }
-    if (!g_app->dat_loaded) {
-        MessageBoxW(g_cl_wnd, L"Open the .dat first (previews + asset resolve read from it).",
-                    L"castlemist", MB_ICONINFORMATION);
-        return;
+    if (ensure_content_map(g_cl_wnd, g_cl_status)) cl_show_resolved();
+}
+
+// The equipment dialog consumes the same cache and asynchronous builder.
+// Only the requesting window should receive the completion message.
+bool ensure_content_map(HWND requester, HWND status) {
+    if (g_cmap_building) { SetWindowTextW(status, L"Still building content map..."); return false; }
+    if (!g_app->index_loaded) {
+        SetWindowTextW(status, L"Open the Gw2.dat index DB to identify models and textures.");
+        return false;
     }
-    if (castlemist::cmap::load(cmap_cache_path())) { cl_show_resolved(); return; }
+    if (castlemist::cmap::built()) return true;
+    if (!g_app->dat_loaded) {
+        MessageBoxW(requester, L"Open the .dat first (previews + asset resolve read from it).",
+                    L"castlemist", MB_ICONINFORMATION);
+        return false;
+    }
+    if (castlemist::cmap::load(cmap_cache_path())) return true;
 
     std::vector<uint32_t> base_ids;
     if (g_app->index_loaded)
         base_ids = castlemist::db::query_base_ids("", "cntc", 0, false, false, 100000);
     if (base_ids.empty()) {
-        MessageBoxW(g_cl_wnd,
+        MessageBoxW(requester,
                     L"No cntc entries available.\nLoad the main Gw2.dat index DB "
                     L"(File > Open Index DB) so the content packs can be enumerated.",
                     L"castlemist", MB_ICONINFORMATION);
-        return;
+        return false;
     }
     // Copy the MftData for each cntc (baseId -> physical index baseId-1) so the
     // worker touches no shared mutable state.
@@ -168,13 +179,18 @@ void cl_resolve_asset() {
     g_cmap_building = true;
     wchar_t st[128];
     swprintf(st, 128, L"Building content map from %zu cntc packs... (one-time)", entries.size());
-    SetWindowTextW(g_cl_status, st);
-    std::thread([dat_path, entries, cache]() {
-        castlemist::cmap::build(dat_path, entries, nullptr);
-        castlemist::cmap::save(cache);
+    SetWindowTextW(status, st);
+    std::thread([dat_path, entries, cache, requester]() {
+        try {
+            if (castlemist::cmap::build(dat_path, entries, nullptr))
+                castlemist::cmap::save(cache);
+        } catch (const std::exception&) {
+            castlemist::cmap::clear();
+        }
         g_cmap_building = false;
-        if (g_cl_wnd) PostMessageW(g_cl_wnd, WM_APP_CMAP_DONE, 0, 0);
+        if (requester) PostMessageW(requester, WM_APP_CMAP_DONE, 0, 0);
     }).detach();
+    return false;
 }
 
 // Feed the decoded primary id into the main search box + file-id checkbox, run
@@ -203,7 +219,7 @@ LRESULT CALLBACK ChatLinkWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
     case WM_COMMAND:
         switch (LOWORD(wparam)) {
         case ID_CL_DECODE: cl_do_decode(); return 0;
-        case ID_CL_RESOLVE: cl_resolve_asset(); return 0;
+        case ID_CL_RESOLVE: cl_do_decode(); cl_resolve_asset(); return 0;
         case ID_CL_OPEN_ICON: cl_open_fid(g_cl_icon_fid); return 0;
         case ID_CL_OPEN_MODEL: cl_open_fid(g_cl_model_fid); return 0;
         case ID_CL_SEARCH_BASE: cl_search(false); return 0;
@@ -211,7 +227,10 @@ LRESULT CALLBACK ChatLinkWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
         case ID_CL_CLOSE: DestroyWindow(hwnd); return 0;
         }
         break;
-    case WM_APP_CMAP_DONE: cl_show_resolved(); return 0;
+    case WM_APP_CMAP_DONE:
+        if (castlemist::cmap::built()) cl_show_resolved();
+        else SetWindowTextW(g_cl_status, L"Could not read the shared content file table.");
+        return 0;
     case WM_CLOSE: DestroyWindow(hwnd); return 0;
     case WM_DESTROY:
         g_cl_wnd = g_cl_input = g_cl_output = g_cl_status = nullptr;

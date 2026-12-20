@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 #include <windows.h>
 
 #include "castlemist/native/gw2dat.h"
@@ -50,6 +51,51 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error);
 
 void clear_model();
 bool has_model();
+
+/// Equipment is scoped to the current base model. Archive IDs are file IDs,
+/// not one-based base IDs or public skin IDs.
+enum class Slot {
+    MainHand, OffHand, Shield, Back, Head, Hair, Face, Shoulders, Chest,
+    Gloves, Legs, Boots, Outfit, Count
+};
+
+struct Equipment {
+    uint32_t fileId = 0;
+    // Empty uses the slot convention. A bone name explicitly selects a
+    // rigid attachment, even for a normally skinned slot.
+    std::string socket;
+    std::string grip;
+    uint32_t baseAtlas = 0, normalAtlas = 0;
+    COLORREF color = CLR_INVALID; // original RGB when unset
+};
+
+struct WardrobeEntry {
+    uint32_t fileId;
+    std::string name;
+};
+std::vector<std::wstring> character_races(Gw2Dat& dat);
+std::vector<WardrobeEntry> wardrobe(int race, Slot slot);
+uint32_t wardrobe_variant(uint32_t fileId);
+int character_race();
+bool create_character(Gw2Dat& dat, int race, std::string& error);
+bool uses_shader_time();
+
+/// Replaces one slot only after its model, rig and draws are usable.
+bool equip(Gw2Dat& dat, Slot slot, const Equipment& item, std::string& error);
+void unequip(Slot slot);
+Equipment equipped(Slot slot);
+/// Recolor exposed skin across the generated face and equipment atlases.
+COLORREF skin_color();
+void set_skin_color(COLORREF color);
+bool can_color(Slot slot);
+std::vector<std::string> bone_names();
+std::vector<std::string> equipment_bone_names(Slot slot);
+int base_draw_count();
+bool base_draw_visible(int draw);
+void set_base_draw_visible(int draw, bool visible);
+/// Request a BGRA backbuffer readback on the next render (diagnostics).
+void request_frame();
+const std::vector<uint32_t>& captured_frame();
 
 /// @brief Orbit deltas in radians. Pitch is unclamped: the camera basis is
 ///        derived from the angles, so it rolls through the poles.

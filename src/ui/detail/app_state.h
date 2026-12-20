@@ -73,6 +73,7 @@ constexpr UINT_PTR ID_VIEW_THEME_LIGHT  = 1011;
 constexpr UINT_PTR ID_VIEW_THEME_CUSTOM = 1012;
 constexpr UINT_PTR ID_VIEW_THEME_ACCENT = 1013;
 constexpr UINT_PTR ID_TOOLS_DECODE_TOKEN = 1015;   // token/filename-bytes decoder popup
+constexpr UINT_PTR ID_TOOLS_CHARACTER = 1016;
 // Chat-link decoder popup controls.
 constexpr int ID_CL_INPUT = 2070;
 constexpr UINT_PTR ID_CL_DECODE = 2071;
@@ -166,6 +167,7 @@ constexpr UINT_PTR ID_MODE_SHADER = 2039;
 /// "Game 1:1" -- switches the model pane to the bgfx surface (a second,
 /// independent view; the Direct3D 11 renderer keeps its own modes above).
 constexpr UINT_PTR ID_MODE_GW2BGFX = 2131;
+constexpr UINT_PTR ID_CHARACTER = 2135;
 constexpr UINT_PTR ID_ANIM_COMBO = 2050;
 constexpr UINT_PTR ID_ANIM_PLAY = 2051;
 constexpr UINT_PTR ID_LAYER_PROP = 2052;
@@ -368,6 +370,8 @@ struct AppState {
     /// the build has no bgfx (castlemist::gw2bgfxview::available() == false).
     HWND hwnd_model_bgfx = nullptr;
     HWND hwnd_mode_gw2bgfx = nullptr;
+    HWND hwnd_character = nullptr;
+    HWND character_dialog = nullptr;
     HWND hwnd_mode_full = nullptr;
     HWND hwnd_mode_plain = nullptr;
     HWND hwnd_mode_wire = nullptr;
@@ -476,6 +480,7 @@ struct AppState {
     /// one. Its own orbit-drag state, since the two surfaces are separate
     /// windows with separate cameras.
     bool bgfx_view_active = false;
+    bool character_preview = false; // standalone rig occupies Preview independently of the archive selection
     bool bgfx_dragging = false;
     POINT bgfx_drag_last{};
     /// Set when the current entry has been handed to the bgfx view, so the
@@ -631,6 +636,9 @@ LRESULT CALLBACK BgfxWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 /// Hands the current entry to the "Game 1:1" surface, initialising bgfx on
 /// first use. No-op unless the view is active and the entry is a model.
 void sync_bgfx_view();
+void open_character_dialog(bool startNew);
+void close_character_dialog();
+bool ensure_content_map(HWND requester, HWND status);
 LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 
 } // namespace castlemist::ui

@@ -4,11 +4,9 @@
 // Offline chat-link id -> dat asset map, built from the GW2 content datastore
 // (cntc / PackContent packfiles). A chat link carries a game/API id (item id,
 // skin id, ...); the .dat addresses assets by fileId. The content datastore
-// bridges the two: each content object has a contentType (item = 35) at +16, a
-// numeric id at +20, and its primary asset (icon texture / model / sound) as a
-// fileId reference recorded in the pack's `fileIndices` fixup table, at object
-// offset +64. See the gw2-chat-links memory note for how this was reversed
-// (CnData.cpp loader + empirical validation against real cntc files).
+// bridges the two. Item, skin and outfit records store the public ID at +40.
+// fileIndices marks fields containing indices into the main pack's fileRefs.
+// Resolve the shared table before using any of these values as archive file IDs.
 //
 // build() parses every cntc pack once into an in-memory (contentType,id)->fileId
 // table; resolve() answers lookups. The table can be cached to disk so it only
@@ -43,12 +41,12 @@ void clear();
 size_t build(const std::string& dat_path, const std::vector<MftData>& cntc_entries,
              const std::function<void(size_t done, size_t total)>& progress);
 
-/// All asset fileIds a content object references (in object order; models are
-/// literal fileIds, textures are the object's icons/variants). Empty = not found.
+/// All asset fileIds a content object references (in object order,
+/// followed by their variants when present). Empty = not found.
 /// The caller classifies each fileId (texture/model/audio) via the dat/index.
 const std::vector<uint32_t>& resolve_all(uint32_t content_type, uint32_t id);
 
-/// The object's primary asset fileId (first reference, at +64 when present).
+/// The object's primary asset fileId (first reference).
 uint32_t resolve(uint32_t content_type, uint32_t id);
 inline uint32_t resolve_item(uint32_t item_id) { return resolve(CONTENT_TYPE_ITEM, item_id); }
 

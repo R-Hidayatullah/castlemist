@@ -142,6 +142,7 @@ void set_model_mode(castlemist::render::RenderMode mode) {
     // change underneath, but the "Game 1:1" bgfx surface stayed on top of it
     // and nothing appeared to happen -- the buttons looked dead.
     if (g_app->bgfx_view_active) {
+        close_character_dialog();
         g_app->bgfx_view_active = false;
         if (g_app->hwnd_mode_gw2bgfx != nullptr)
             SendMessageW(g_app->hwnd_mode_gw2bgfx, BM_SETCHECK, BST_UNCHECKED, 0);

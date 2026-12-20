@@ -30,6 +30,7 @@ bool load_dat_path(HWND hwnd, const wchar_t* path) {
         show_loading(false, 0);
 
         stop_video();
+        close_character_dialog();
         g_app->data_gw2 = std::move(fresh);
         g_app->current_entry = ExtractedEntry{};
         g_app->has_loaded_entry = false;

@@ -34,6 +34,10 @@ HMENU build_menu() {
     EnableMenuItem(g_file_menu, ID_FILE_EXPORT_DECOMPRESSED, MF_GRAYED | MF_DISABLED);
 
     HMENU tools_menu = CreatePopupMenu();
+    if (castlemist::gw2bgfxview::available()) {
+        AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_CHARACTER, L"&Character Creation...");
+        AppendMenuW(tools_menu, MF_SEPARATOR, 0, nullptr);
+    }
     AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_DECODE_LINK, L"&Decode Chat Link... ([&...])");
     AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_DECODE_TOKEN,
                 L"Decode &Token / Filename Bytes...");
@@ -166,7 +170,7 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
 void sync_bgfx_view() {
     if (g_app == nullptr || !castlemist::gw2bgfxview::available()) return;
     if (!g_app->bgfx_view_active || g_app->hwnd_model_bgfx == nullptr) return;
-    if (g_app->bgfx_model_loaded) return;
+    if (g_app->bgfx_model_loaded || g_app->character_preview) return;
 
     if (!castlemist::gw2bgfxview::initialize(g_app->hwnd_model_bgfx)) {
         SetWindowTextW(g_app->hwnd_text_preview,
@@ -179,7 +183,11 @@ void sync_bgfx_view() {
     std::string error;
     // mft_index is the archive row; the view wants exactly that (baseId - 1).
     if (!castlemist::gw2bgfxview::set_model(g_app->data_gw2, g_app->current_mft_index, error)) {
-        castlemist::gw2bgfxview::clear_model();
+        SetWindowTextW(g_app->hwnd_text_preview, castlemist::core::from_ascii(error).c_str());
+    } else {
+        castlemist::gw2bgfxview::set_animation(castlemist::render::current_animation());
+        castlemist::gw2bgfxview::set_anim_time(castlemist::render::anim_time());
+        castlemist::gw2bgfxview::set_playing(castlemist::render::is_playing());
     }
     g_app->bgfx_model_loaded = true;
     InvalidateRect(g_app->hwnd_model_bgfx, nullptr, FALSE);
@@ -190,6 +198,7 @@ void sync_bgfx_view() {
 /// the client would draw it, and every extra control is another thing standing
 /// between the archive and the pixels.
 LRESULT CALLBACK BgfxWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    constexpr UINT_PTR kPreviewClock = 1;
     switch (msg) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
@@ -197,6 +206,20 @@ LRESULT CALLBACK BgfxWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         sync_bgfx_view();
         castlemist::gw2bgfxview::render();
         EndPaint(hwnd, &ps);
+        // The archive model's animation timer is independent of a new
+        // character's clip, and of shaders that sample the Time uniform.
+        if (castlemist::gw2bgfxview::uses_shader_time() ||
+            (castlemist::gw2bgfxview::character_race() >= 0 && castlemist::gw2bgfxview::is_animating()))
+            SetTimer(hwnd, kPreviewClock, 16, nullptr);
+        else
+            KillTimer(hwnd, kPreviewClock);
+        return 0;
+    }
+    case WM_TIMER: {
+        if (wparam == kPreviewClock) {
+            if (IsWindowVisible(hwnd)) InvalidateRect(hwnd, nullptr, FALSE);
+            else KillTimer(hwnd, kPreviewClock);
+        }
         return 0;
     }
     case WM_ERASEBKGND:
@@ -585,6 +608,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                 CreateWindowExW(0, L"BUTTON", L"Game 1:1", WS_CHILD | BS_AUTOCHECKBOX | BS_PUSHLIKE,
                                  0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(ID_MODE_GW2BGFX),
                                  g_hinstance, nullptr);
+            g_app->hwnd_character =
+                CreateWindowExW(0, L"BUTTON", L"Character...", WS_CHILD, 0, 0, 0, 0, hwnd,
+                                reinterpret_cast<HMENU>(ID_CHARACTER), g_hinstance, nullptr);
         }
         g_app->hwnd_mode_full =
             CreateWindowExW(0, L"BUTTON", L"Full", WS_CHILD, 0, 0, 0, 0, hwnd,
@@ -1272,13 +1298,18 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         case ID_MODE_SHADER:
             set_model_mode(castlemist::render::RenderMode::GameShader);
             return 0;
+        case ID_TOOLS_CHARACTER:
+        case ID_CHARACTER:
+            open_character_dialog(LOWORD(wparam) == ID_TOOLS_CHARACTER);
+            return 0;
         case ID_MODE_GW2BGFX: {
             // Swap which surface is on screen. Nothing about the D3D11 renderer
             // changes -- it keeps its model, its camera and its mode, so
             // toggling back lands exactly where it was left.
             g_app->bgfx_view_active =
                 SendMessageW(g_app->hwnd_mode_gw2bgfx, BM_GETCHECK, 0, 0) == BST_CHECKED;
-            g_app->bgfx_model_loaded = false;
+            if (!g_app->bgfx_view_active) close_character_dialog();
+            update_fly_timer();
             relayout();
             if (g_app->bgfx_view_active) {
                 sync_bgfx_view();
@@ -1374,7 +1405,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                 // (both filter to the valid ones, in file order), so the one index
                 // means the same clip in both views -- which is what makes them
                 // comparable frame by frame.
-                castlemist::gw2bgfxview::set_animation(sel - 1);
+                if (castlemist::gw2bgfxview::character_race() < 0)
+                    castlemist::gw2bgfxview::set_animation(sel - 1);
                 // Selecting the rig implies the user wants to see it.
                 if (castlemist::render::has_skeleton() && !g_app->show_skeleton) {
                     g_app->show_skeleton = true;
@@ -1396,11 +1428,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                 if (motion >= 0) {
                     SendMessageW(g_app->hwnd_anim_combo, CB_SETCURSEL, motion + 1, 0); // item0 = bind
                     castlemist::render::set_animation(motion);
-                    castlemist::gw2bgfxview::set_animation(motion);
+                    if (castlemist::gw2bgfxview::character_race() < 0)
+                        castlemist::gw2bgfxview::set_animation(motion);
                 }
             }
             castlemist::render::set_playing(playing);
-            castlemist::gw2bgfxview::set_playing(playing);
+            if (castlemist::gw2bgfxview::character_race() < 0)
+                castlemist::gw2bgfxview::set_playing(playing);
             if (playing) {
                 SetTimer(g_app->hwnd_main, TIMER_ANIM, 16, nullptr); // ~60 fps
             } else {

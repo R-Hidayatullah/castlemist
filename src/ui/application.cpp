@@ -742,6 +742,8 @@ int run(HINSTANCE hInstance, int cmd_show) {
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (g_app && g_app->character_dialog && IsDialogMessageW(g_app->character_dialog, &msg))
+            continue;
         if (accel_table == nullptr || !TranslateAcceleratorW(hwnd, accel_table, &msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);

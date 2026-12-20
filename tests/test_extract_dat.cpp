@@ -20,6 +20,10 @@
 
 #include "castlemist/extract/entry_extractor.h"
 #include "castlemist/format/struct_template.h"
+#include "castlemist/format/chat_link.h"
+#include "castlemist/format/content_map.h"
+
+#include <algorithm>
 #include "castlemist/native/gw2model.hpp"
 
 #include <cstdio>
@@ -98,6 +102,35 @@ ExtractedEntry extract_base(uint32_t base_id) {
 
 } // namespace
 
+CM_TEST(dat, resolves_weapon_skin_links_through_shared_file_refs) {
+    auto& dat = shared_dat();
+    std::vector<MftData> packs;
+    // Use stable file IDs, independent of local MFT order. Read the root pack
+    // last so the shield must resolve across packs after the scan.
+    for (uint32_t fid = 1282861; fid >= 1282830; --fid) {
+        const auto base = get_by_base_id(dat, fid);
+        if (!base || base > dat.mft_data_list.size()) SKIP("missing retail cntc packs");
+        packs.push_back(dat.mft_data_list[base - 1]);
+    }
+    namespace cmap = castlemist::cmap;
+    cmap::clear();
+    cmap::build(dat.file_info.file_path, packs, nullptr);
+    struct Example { const char* link; uint32_t skin, model, icon; };
+    for (const auto& ex : {Example{"[&Cs4pAAA=]", 10702, 2596928, 2596930},
+                           Example{"[&CogZAAA=]", 6536, 1302313, 1302314}}) {
+        auto decoded = castlemist::chat::decode(ex.link);
+        CHECK(decoded.ok);
+        CHECK_EQ(decoded.primary_id, ex.skin);
+        const auto& refs = cmap::resolve_all(cmap::content_type_for_header(decoded.header), decoded.primary_id);
+        CHECK(!refs.empty());
+        CHECK_EQ(refs.front(), ex.model);
+        CHECK(std::find(refs.begin(), refs.end(), ex.icon) != refs.end());
+        auto entry = extract_base(get_by_base_id(dat, ex.model));
+        CHECK(entry.kind == PreviewKind::Model);
+    }
+    cmap::clear();
+}
+
 CM_TEST(dat, opens_and_reports_a_plausible_entry_count) {
     Gw2Dat& dat = shared_dat();
     // A retail archive has hundreds of thousands of entries; anything much
@@ -155,7 +188,10 @@ CM_TEST(dat, decodes_png_and_webp_stills) {
 }
 
 CM_TEST(dat, decodes_strs_string_tables) {
-    ExtractedEntry e = extract_base(2925);
+    // The old row 2925 now contains an ATEU. Follow the filename through the MFT.
+    const auto base = get_by_base_id(shared_dat(), 2440728);
+    CHECK(base != 0);
+    ExtractedEntry e = extract_base(base);
     CHECK(e.kind == PreviewKind::Strs);
     CHECK_FALSE(e.text_preview.empty());
 }
@@ -175,10 +211,11 @@ CM_TEST(dat, splits_an_abnk_bank_into_several_clips) {
     CHECK(e.audio_clips.size() >= 1);
 }
 
-// baseId 3203 is the first cntc in the index (32 of them ship); the entry is a
-// ~10 MB PackContent, so this is also the slowest test here.
+// The root cntc supplies the shared file references used by equipment lookup.
 CM_TEST(dat, recognises_a_cntc_content_datastore) {
-    ExtractedEntry e = extract_base(3203);
+    const auto base = get_by_base_id(shared_dat(), 1282830);
+    CHECK(base != 0);
+    ExtractedEntry e = extract_base(base);
     CHECK(e.kind == PreviewKind::Content);
     CHECK_FALSE(e.content_asset_ids.empty());
     CHECK_FALSE(e.content_objects.empty());

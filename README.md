@@ -29,6 +29,27 @@ the archive header, the raw MFT record, and -- when an index has been built --
 what `gw2index` recorded for that entry, including whether its compression flag
 told the truth.
 
+## Character creator
+
+Choose **Tools > Character Creation...**. Open your `Gw2.dat` if prompted.
+The editor starts with a HumanFemale character in chain armor. Pick another
+rig and press **Build / reset** to switch. To equip an existing rigged model,
+open its MODL and click **Character...** in the Preview toolbar.
+The editor uses the **Game 1:1**
+bgfx surface and the archive's original AMAT shader binaries. It requires
+the pinned bgfx dependencies, a local archive and the packfile template.
+
+Choose a slot and use **<** and **>** to preview **Wardrobe** skins.
+Under **Preview colors**, use swatches or **Custom...** for the selected
+piece and skin tone. Each row has its own **Reset**. These are preview tints.
+Try **Main hand** with model file `2596928` and press **Apply**. With the index
+open, you can also select **Skin**, enter `10702`, and use **Find** to see its
+linked models. The dialog's clip list controls a new character. The toolbar
+controls an existing model. Changing archive entries clears the assembly.
+
+See [Character rendering](docs/research/bgfx-character.md) for the rig and
+texture lookup, frame tests and differences from in-game equipment preview.
+
 ## Themes
 
 Dark by default, light, or a custom accent -- **View > Theme**. The custom mode

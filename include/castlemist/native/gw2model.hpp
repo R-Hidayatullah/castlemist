@@ -104,6 +104,7 @@ struct MatTexture {
     uint64_t token = 0;     // sampler token (binds to the shader's AmatSamplerConstant)
     uint32_t flags = 0;     // textureFlags
     uint8_t  uvIndex = 0;   // uvPSInputIndex (which UV channel)
+    uint64_t blitId = 0;    // runtime texture atlas token when filename is null
 };
 struct MatConstant {
     uint32_t name = 0;      // token32 hash of the constant name
@@ -2214,6 +2215,7 @@ private:
                     // token64 to its low half (MODL 143917 texture 0 reads
                     // 0x0060B401_67531924, of which rdPtr returned only 0x67531924).
                     if (fieldOffset(texType, "token", so, sfj)) mt.token = rd64(texElem + so);
+                    if (fieldOffset(texType, "blitId", so, sfj)) mt.blitId = rd64(texElem + so);
                     if (fieldOffset(texType, "textureFlags", so, sfj)) mt.flags = rd32(texElem + so);
                     if (fieldOffset(texType, "uvPSInputIndex", so, sfj)) mt.uvIndex = (uint8_t)d_[texElem + so];
                     mat.textures.push_back(mt);

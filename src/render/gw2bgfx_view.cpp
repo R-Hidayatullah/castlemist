@@ -27,6 +27,25 @@ void on_resize(int, int) {}
 bool set_model(Gw2Dat&, uint32_t, std::string& error) { error = kUnavailable; return false; }
 void clear_model() {}
 bool has_model() { return false; }
+bool equip(Gw2Dat&, Slot, const Equipment&, std::string& error) { error = kUnavailable; return false; }
+void unequip(Slot) {}
+Equipment equipped(Slot) { return {}; }
+COLORREF skin_color() { return CLR_INVALID; }
+void set_skin_color(COLORREF) {}
+bool can_color(Slot) { return false; }
+std::vector<std::wstring> character_races(Gw2Dat&) { return {}; }
+std::vector<WardrobeEntry> wardrobe(int, Slot) { return {}; }
+uint32_t wardrobe_variant(uint32_t file) { return file; }
+int character_race() { return -1; }
+bool create_character(Gw2Dat&, int, std::string& error) { error = kUnavailable; return false; }
+bool uses_shader_time() { return false; }
+std::vector<std::string> bone_names() { return {}; }
+std::vector<std::string> equipment_bone_names(Slot) { return {}; }
+int base_draw_count() { return 0; }
+bool base_draw_visible(int) { return false; }
+void set_base_draw_visible(int, bool) {}
+void request_frame() {}
+const std::vector<uint32_t>& captured_frame() { static const std::vector<uint32_t> empty; return empty; }
 void orbit(float, float) {}
 void zoom(float) {}
 void reset_view() {}
@@ -62,6 +81,7 @@ const std::string& last_status() { return kUnavailable; }
 #include <map>
 #include <memory>
 #include <span>
+#include <tuple>
 #include <vector>
 
 #include <bgfx/bgfx.h>
@@ -79,6 +99,8 @@ const std::string& last_status() { return kUnavailable; }
 #include "bgfx_draw.h"
 #include "gr_fvf.h"
 #include "gr_token.h"
+#include "detail/equipment.h"
+#include "detail/composite.h"
 
 using namespace gw2bgfx;
 namespace mdl = castlemist::model;
@@ -123,6 +145,12 @@ const std::map<std::string, Vec4> kEngineUniforms = {
     {"shSunData",   {{-0.46890f, -0.60577f, -0.64279f, -1.0f}}},
     {"BacklightColor",     {{1.5f, 1.5f, 1.5f, 1.5f}}},
     {"BacklightDirection", {{0.66341f, 0.38302f, -0.64279f, 0.0f}}},
+    // Character PS 37 (AMAT base 156199) linearly interpolates x,y,z
+    // at light levels 0, .5, 1. Use an identity curve without a map override.
+    {"CharLightCurve", {{0.0f, 0.5f, 1.0f, 0.0f}}},
+    // Sylvari PS 96 (AMAT 808176) weights glow by saturate(1 - x).
+    // Equipment preview uses daylight here.
+    {"TimeOfDay", {{1.0f, 0.0f, 0.0f, 0.0f}}},
     // Shadowing off: zero here plus a white gSs15 collapses the chain to
     // "fully lit", the right answer with no shadow-caster pass.
     {"WorldToShadowA", {{0, 0, 0, 0}}},
@@ -156,6 +184,7 @@ const std::map<std::string, Vec4> kEngineUniforms = {
 /// all. Note BX_TRACE is compiled out unless bgfx was built with
 /// BX_CONFIG_DEBUG=1, so in a release build only fatal() ever fires.
 struct Callback : public bgfx::CallbackI {
+    std::vector<uint32_t> pixels;
     virtual ~Callback() {}
     void fatal(const char* path, uint16_t line, bgfx::Fatal::Enum code, const char* str) override {
         std::fprintf(stderr, "[gw2bgfx FATAL %d] %s:%u: %s\n", (int)code, path, line, str);
@@ -170,12 +199,27 @@ struct Callback : public bgfx::CallbackI {
     uint32_t cacheReadSize(uint64_t) override { return 0; }
     bool cacheRead(uint64_t, void*, uint32_t) override { return false; }
     void cacheWrite(uint64_t, const void*, uint32_t) override {}
-    void screenShot(const char*, uint32_t, uint32_t, uint32_t, const void*, uint32_t, bool) override {}
+    void screenShot(const char*, uint32_t width, uint32_t height, uint32_t pitch,
+                    const void* data, uint32_t size, bool flip) override {
+        if (!data || pitch < width * 4 || size_t(pitch) * height > size) return;
+        pixels.resize(size_t(width) * height);
+        for (uint32_t y = 0; y < height; ++y) {
+            const auto* row = static_cast<const uint8_t*>(data) + (flip ? height - 1 - y : y) * pitch;
+            std::memcpy(pixels.data() + size_t(y) * width, row, width * 4);
+        }
+    }
     void captureBegin(uint32_t, uint32_t, uint32_t, bgfx::TextureFormat::Enum, bool) override {}
     void captureEnd() override {}
     void captureFrame(const void*, uint32_t) override {}
 };
 Callback g_callback;
+
+struct TextureBinding {
+    uint8_t slot;
+    bgfx::UniformHandle sampler;
+    bgfx::TextureHandle texture;
+    uint32_t flags;
+};
 
 /// One drawable submesh, fully resolved.
 struct Draw {
@@ -183,7 +227,9 @@ struct Draw {
     bgfx::IndexBufferHandle ib = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
     std::vector<BgfxBlobUniform> vsU, psU;
-    std::vector<std::pair<uint8_t, bgfx::TextureHandle>> textures;
+    std::vector<TextureBinding> textures;
+    bool visible = true;
+    uint32_t sortLayer = 0, sortOrder = 0;
     std::map<uint32_t, std::optional<Vec4>> matConsts;
     size_t meshIndex = 0;
     uint32_t materialIndex = 0;
@@ -236,6 +282,32 @@ struct Draw {
     int rigidBone = -1;
 };
 
+// Parts own their GPU resources. A failed replacement only releases the candidate.
+struct Part {
+    Equipment item;
+    std::vector<Draw> draws;
+    std::map<std::pair<uint32_t, bool>, bgfx::TextureHandle> texByFileId;
+    bgfx::TextureHandle atlas[3] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
+    // Rebuild skin tones from original pixels even after repeated changes.
+    std::vector<uint8_t> diffuse;
+    std::vector<detail::Region> skinRegions;
+    bool colorable = false;
+    int socket = -1, grip = -1;
+    mdl::Skeleton rig;
+    std::vector<granny::PoseBone> bones;
+    std::vector<granny::PoseBone> skinBinds;
+    std::vector<granny::PoseXform> pose;
+    granny::Anim clip;
+    std::unordered_map<std::string, int> tracks;
+    float world[16]{};
+    int skipped = 0, missingTextures = 0;
+    int skinned = 0, rigid = 0;
+    Part() = default;
+    Part(const Part&) = delete;
+    Part& operator=(const Part&) = delete;
+    ~Part();
+};
+
 struct State {
     bool inited = false;
     HWND hwnd = nullptr;
@@ -243,10 +315,14 @@ struct State {
     bool sizeDirty = false;
     std::unique_ptr<std::FILE, decltype(&std::fclose)> trace{nullptr, &std::fclose};
 
-    std::vector<Draw> draws;
-    /// Owned textures, by fileId, so a model swap can free them. The 1x1
-    /// stand-ins are tracked separately and outlive individual models.
-    std::map<uint32_t, bgfx::TextureHandle> texByFileId;
+    std::unique_ptr<Part> body;
+    std::map<Slot, std::unique_ptr<Part>> parts;
+    std::vector<std::pair<Part*, Draw*>> ordered;
+    detail::Catalog catalog;
+    std::string catalogPath;
+    int race = -1;
+    COLORREF skinColor = CLR_INVALID;
+    bool timeDependent = false;
     bgfx::TextureHandle texWhite = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle texCube = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle texFarDepth = BGFX_INVALID_HANDLE;
@@ -367,20 +443,29 @@ bgfx::UniformHandle uniformFor(const BgfxBlobUniform& u) {
     return h;
 }
 
-void destroyDraws() {
-    g.trace.reset();
-    g.usesFarDepth = false;
-    for (Draw& d : g.draws) {
+Part::~Part() {
+    for (auto handle : atlas)
+        if (bgfx::isValid(handle)) bgfx::destroy(handle);
+    for (Draw& d : draws) {
         if (bgfx::isValid(d.vb)) bgfx::destroy(d.vb);
         if (bgfx::isValid(d.ib)) bgfx::destroy(d.ib);
         if (bgfx::isValid(d.program)) bgfx::destroy(d.program);
     }
-    g.draws.clear();
     // Textures are shared between draws via the fileId cache, so they are freed
     // here rather than per draw. The 1x1 stand-ins are not in this map.
-    for (auto& kv : g.texByFileId)
+    for (auto& kv : texByFileId)
         if (bgfx::isValid(kv.second) && kv.second.idx != g.texWhite.idx) bgfx::destroy(kv.second);
-    g.texByFileId.clear();
+}
+
+void destroyDraws() {
+    g.race = -1;
+    g.skinColor = CLR_INVALID;
+    g.timeDependent = false;
+    g.trace.reset();
+    g.usesFarDepth = false;
+    g.ordered.clear();
+    g.parts.clear();
+    g.body.reset();
 
     // The rig belongs to the model, not the device: drop it with the draws so a
     // model swap cannot leave the next one posed by the previous one's clips, or
@@ -423,9 +508,10 @@ std::vector<uint8_t> boxHalve(const std::vector<uint8_t>& src, int w, int h) {
 
 // bgfx allocates a complete mip chain. Preserve stored levels and extend the tail.
 template <typename ReadMip>
-bgfx::TextureHandle uploadRgba(int width, int height, bool mipped, uint64_t flags, ReadMip readMip) {
-    const auto handle = bgfx::createTexture2D((uint16_t)width, (uint16_t)height, mipped, 1,
-                                               bgfx::TextureFormat::RGBA8, flags);
+bgfx::TextureHandle uploadRgba(int width, int height, bool mipped, uint64_t flags, ReadMip readMip,
+                               bgfx::TextureHandle existing = BGFX_INVALID_HANDLE) {
+    const auto handle = bgfx::isValid(existing) ? existing :
+        bgfx::createTexture2D((uint16_t)width, (uint16_t)height, mipped, 1, bgfx::TextureFormat::RGBA8, flags);
     if (!bgfx::isValid(handle)) return handle;
     try {
         int prevWidth = width, prevHeight = height;
@@ -446,7 +532,7 @@ bgfx::TextureHandle uploadRgba(int width, int height, bool mipped, uint64_t flag
             height = std::max(1, height / 2);
         }
     } catch (...) {
-        bgfx::destroy(handle);
+        if (!bgfx::isValid(existing)) bgfx::destroy(handle);
         throw;
     }
     return handle;
@@ -518,6 +604,7 @@ bool initialize(HWND target_window) {
         g.status = "bgfx::init failed (see stderr)";
         return false;
     }
+    bgfx::setViewMode(0, bgfx::ViewMode::Sequential);
     bgfx::setViewClear(0, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x20242bff, 1.0f, 0);
     bgfx::setViewRect(0, 0, 0, uint16_t(g.width), uint16_t(g.height));
 
@@ -577,7 +664,15 @@ void clear_model() {
     g.status = "no model";
 }
 
-bool has_model() { return !g.draws.empty(); }
+bool has_model() { return g.body && (!g.body->draws.empty() || g.race >= 0); }
+bool uses_shader_time() { return g.timeDependent; }
+
+void request_frame() {
+    // The pinned build runs the renderer on the API thread.
+    g_callback.pixels.clear();
+    if (g.inited) bgfx::requestScreenShot(BGFX_INVALID_HANDLE, "castlemist");
+}
+const std::vector<uint32_t>& captured_frame() { return g_callback.pixels; }
 
 void orbit(float d_yaw, float d_pitch) {
     // Compose the drag as a rotation applied AFTER the current orientation --
@@ -664,44 +759,10 @@ bool is_animating() {
 
 const std::string& last_status() { return g.status; }
 
-bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
-    if (!g.inited) { error = "bgfx surface not initialised"; return false; }
-    destroyDraws();
-    openTrace();
-    trace("model MFT row %u\n", mft_index);
+namespace {
 
-    auto tplPtr = castlemist::tpl::get_or_auto_load();
-    if (!tplPtr) {
-        error = "no struct template loaded (File -> Load Struct JSON...)";
-        g.status = error;
-        return false;
-    }
-    const nlohmann::json& tpl = *tplPtr;
-
-    if (mft_index >= dat.mft_data_list.size()) { error = "MFT index out of range"; g.status = error; return false; }
-
-    std::vector<mdl::GeosetRaw> geosets;
-    mdl::Model model;
-    try {
-        std::vector<uint8_t> modlBytes = decomp(dat, mft_index);
-        mdl::Extractor ex(modlBytes, tpl);
-        model = ex.extract();
-        geosets = ex.extractGeosetsRaw();
-    } catch (const std::exception& e) {
-        error = std::string("model load failed: ") + e.what();
-        g.status = error;
-        return false;
-    }
-    if (geosets.empty()) { error = "model has no geosets"; g.status = error; return false; }
-
-    // ------------------------------------------------------------------
-    // The rig. Inline when the MODL carries skeleton data; otherwise the SKEL
-    // chunk's `fileReference` names another model's rig and we follow it, the
-    // same resolution build_model_preview does. Many rigged assets have
-    // NEITHER: an armour piece binds to the skeleton the character assembly
-    // supplies at runtime, and the piece does not reference it. Those keep their
-    // bone bindings but cannot be posed here, and draw unskinned.
-    // ------------------------------------------------------------------
+void resolveRig(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
+                mdl::Skeleton& skel, std::vector<granny::PoseBone>& bones) {
     mdl::Model extRig;
     const mdl::Skeleton* srcSkel = &model.skeleton;
     if (model.skeleton.bones.empty() && model.skeleton.externalRef != 0) {
@@ -714,78 +775,23 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
             }
         } catch (const std::exception&) { /* no rig: draw unskinned */ }
     }
-    g.skel = *srcSkel;
-    g.poseBones.resize(g.skel.bones.size());
-    for (size_t i = 0; i < g.skel.bones.size(); ++i) {
-        const mdl::Bone& b = g.skel.bones[i];
-        g.poseBones[i] = {b.name.c_str(), b.parent, b.localPos, b.localQuat, b.scaleShear, b.invWorld};
+    skel = *srcSkel;
+    bones.resize(skel.bones.size());
+    for (size_t i = 0; i < skel.bones.size(); ++i) {
+        const mdl::Bone& b = skel.bones[i];
+        bones[i] = {b.name.c_str(), b.parent, b.localPos, b.localQuat, b.scaleShear, b.invWorld};
     }
+}
 
-    // Decode the embedded clips. `ptrSize` is per clip and must be passed
-    // through: a 64-bit packfile's blob reads Duration out of the Name
-    // pointer's high dword otherwise (see granny_anim.hpp). Keeping only the
-    // valid ones matches ModelPreview's filter, which is what keeps clip
-    // indices identical between this view and castlemist::render.
-    //
-    // Skipped entirely without a rig. Decoding is not cheap -- a boss's ANIM
-    // chunk is 1.78 MB over 10 clips, and set_model runs on the UI thread inside
-    // WM_PAINT -- and with no bones there is nothing any of it could pose.
-    // Plenty of rigged-looking assets land here: an armour piece keeps its bone
-    // bindings but references no skeleton, because the character assembly
-    // supplies one at runtime.
-    //
-    // Before decoding, follow the model's external animation banks. A rigged
-    // MODL typically carries one static zeropose and names the files holding
-    // its actual locomotion in ModelFileAnimationBank.imports; skipping them is
-    // why a character used to load with a rig and nothing to play.
-    if (!g.skel.bones.empty()) {
-        mdl::resolveAnimImports(model, tpl, [&](uint32_t fileId) {
-            std::vector<uint8_t> bytes;
-            uint32_t base = get_by_base_id(dat, fileId);
-            if (base && base - 1 < dat.mft_data_list.size()) bytes = decomp(dat, base - 1);
-            return bytes;
-        });
-        for (const mdl::AnimClip& c : model.anim.clips) {
-            if (c.rawGranny.empty()) continue;
-            castlemist::granny::Anim a =
-                castlemist::granny::parse(c.rawGranny.data(), c.rawGranny.size(), c.ptrSize);
-            if (a.valid) {
-                g.clips.push_back(std::move(a));
-                g.clipBank.push_back(c.bankFileId);
-            }
-        }
-    }
-
+bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
+                const std::vector<mdl::GeosetRaw>& geosets, const mdl::Skeleton& rig,
+                Part& part, std::string& error) {
     // boneBindings token64 -> skeleton index, via the engine's own bone-name
     // tokenizer. Built once for the model and shared by every geoset.
     std::unordered_map<uint64_t, int> tokMap;
-    tokMap.reserve(g.skel.bones.size() * 2);
-    for (size_t i = 0; i < g.skel.bones.size(); ++i)
-        tokMap[mdl::tokenizeBoneName(g.skel.bones[i].name)] = (int)i;
-
-    // Bounding sphere, for framing.
-    float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
-    for (const auto& gs : geosets)
-        for (int i = 0; i < 3; ++i) {
-            lo[i] = std::min(lo[i], gs.minB[i]);
-            hi[i] = std::max(hi[i], gs.maxB[i]);
-        }
-    g.centreModel[0] = (lo[0] + hi[0]) * 0.5f;
-    g.centreModel[1] = (lo[1] + hi[1]) * 0.5f;
-    g.centreModel[2] = (lo[2] + hi[2]) * 0.5f;
-    g.radius = 0.0f;
-    for (int i = 0; i < 3; ++i) g.radius = std::max(g.radius, (hi[i] - lo[i]) * 0.5f);
-    if (!(g.radius > 0.0f)) g.radius = 1.0f;
-
-    // buildBase maps centreModel through the new basis. The pivot is measured
-    // through `base` only -- never through the trackball -- or it would chase
-    // its own result.
-    buildBase();
-    // A new model gets a fresh orientation; leaving the old trackball on would
-    // show the next model at whatever angle the last one was left at.
-    bx::mtxIdentity(g.rot);
-    g.distMul = 3.0f;
-    buildWorld();
+    tokMap.reserve(rig.bones.size() * 2);
+    for (size_t i = 0; i < rig.bones.size(); ++i)
+        tokMap[mdl::tokenizeBoneName(rig.bones[i].name)] = (int)i;
 
     // Textures. base - 1: get_by_base_id returns a 1-based baseId, so reading
     // `base` lands on the next archive entry -- which parses as a neighbouring
@@ -821,9 +827,12 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
         return row;
     };
 
-    auto loadTexture = [&](uint32_t fileId) -> bgfx::TextureHandle {
-        auto it = g.texByFileId.find(fileId);
-        if (it != g.texByFileId.end()) return it->second;
+    auto loadTexture = [&](uint32_t fileId, bool diffuse) -> bgfx::TextureHandle {
+        // A file can also occur in a mask or normal slot of another draw.
+        const bool tint = diffuse && part.item.color != CLR_INVALID;
+        const auto key = std::make_pair(fileId, tint);
+        auto it = part.texByFileId.find(key);
+        if (it != part.texByFileId.end()) return it->second;
         bgfx::TextureHandle h = BGFX_INVALID_HANDLE;
         uint32_t base = get_by_base_id(dat, fileId);
         if (base && base - 1 < dat.mft_data_list.size()) {
@@ -839,9 +848,12 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
                     } else {
                         h = uploadRgba(texture->info.width, texture->info.height, texture->mips.size() > 1,
                                        flags, [&](size_t level, int, int) {
-                            return level < texture->mips.size() ? dds::rgba8_mip(bytes, *texture, level)
-                                                                : std::vector<uint8_t>{};
+                            if (level >= texture->mips.size()) return std::vector<uint8_t>{};
+                            auto pixels = dds::rgba8_mip(bytes, *texture, level);
+                            if (tint) detail::recolor(pixels, part.item.color);
+                            return pixels;
                         });
+                        if (diffuse && bgfx::isValid(h)) part.colorable = true;
                     }
                     trace("  texture file %u row %zu DDS %ux%u stored mips %zu DXGI %u %s%s\n",
                           fileId, row, texture->info.width, texture->info.height, texture->mips.size(),
@@ -855,12 +867,17 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
                     if (im.width > 0 && im.height > 0) {
                         h = uploadRgba(im.width, im.height, true, kAssetSamplerFlags,
                                        [&](size_t level, int width, int height) {
-                            if (level == 0) return std::move(im.rgba);
+                            if (level == 0) {
+                                if (tint) detail::recolor(im.rgba, part.item.color);
+                                return std::move(im.rgba);
+                            }
                             if (level >= t.mips.size()) return std::vector<uint8_t>{};
                             auto mip = castlemist::atex::decode(t, level);
+                            if (tint) detail::recolor(mip.rgba, part.item.color);
                             return mip.width == width && mip.height == height
                                        ? std::move(mip.rgba) : std::vector<uint8_t>{};
                         });
+                        if (diffuse && bgfx::isValid(h)) part.colorable = true;
                     }
                     trace("  texture file %u row %zu ATEX %s %dx%d stored mips %zu linear RGBA8\n",
                           fileId, row, t.fmt_name.c_str(), im.width, im.height, t.mips.size());
@@ -872,8 +889,9 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
         if (!bgfx::isValid(h)) {
             trace("  texture file %u uses white stand-in\n", fileId);
             h = g.texWhite;
+            ++part.missingTextures;
         }
-        g.texByFileId[fileId] = h;
+        part.texByFileId[key] = h;
         return h;
     };
 
@@ -883,7 +901,7 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
     const int maxQuality = 4;
 
     std::map<uint32_t, AmatPackage> amatByMaterial;
-    int skipped = 0;
+    int& skipped = part.skipped;
 
     for (size_t mesh = 0; mesh < geosets.size(); ++mesh) {
         const auto& gs = geosets[mesh];
@@ -894,7 +912,7 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
         if (gs.vertexBytes.empty() || gs.indices.empty()) { skip("empty geometry"); continue; }
 
         bgfx::VertexLayout layout = grFvfBuildVertexLayout(gs.fvf);
-        if (!grFvfStrideMatches(gs.fvf, layout)) { skip("vertex stride mismatch"); continue; }
+        if (!grFvfStrideMatches(gs.fvf, layout) || gs.stride() != layout.getStride()) { skip("vertex stride mismatch"); continue; }
 
         const mdl::Material* mat = nullptr;
         for (const auto& m : model.materials)
@@ -940,7 +958,7 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
         // GROUP -- that cap belongs to the vertex-indexed path only, so it is
         // applied below rather than here.
         std::vector<int> boneSlots;
-        if (!g.skel.bones.empty() && !gs.boneBindings.empty()) {
+        if (!rig.bones.empty() && !gs.boneBindings.empty()) {
             boneSlots.assign(gs.boneBindings.size(), -1);
             for (size_t k = 0; k < gs.boneBindings.size(); ++k) {
                 auto it = tokMap.find(gs.boneBindings[k]);
@@ -950,7 +968,14 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
         // An unresolvable rig means the palette would be all identity, so ask
         // for the plain variant instead and let the geometry draw in bind pose
         // rather than binding a skinned shader to a palette that says nothing.
-        const bool skinned = hasSkinFeed && !boneSlots.empty() && boneSlots.size() <= 255;
+        const auto missing = std::count(boneSlots.begin(), boneSlots.end(), -1);
+        const bool resolved = size_t(missing) < boneSlots.size();
+        const bool skinned = hasSkinFeed && resolved && boneSlots.size() <= 255;
+        if (part.item.fileId && part.socket < 0 &&
+            (!resolved || missing || (hasSkinFeed && !skinned))) {
+            skip("skin bindings do not match the character rig");
+            continue;
+        }
 
         // Rigid attach: no per-vertex feed, so there is no palette to index --
         // the geoset hangs off ONE bone and the client hands it that bone's
@@ -983,6 +1008,13 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
         const AmatShaderBinary& vsBin = pkg.shaders[sel.vertexShaderIndex].dx11Shader;
         const AmatShaderBinary& psBin = pkg.shaders[sel.pixelShaderIndex].dx11Shader;
 
+        const auto vsInfo = inspectBgfxBlob(vsBin.data);
+        const auto psInfo = inspectBgfxBlob(psBin.data);
+        if (!vsInfo.valid || vsInfo.kind != 'V' || vsInfo.version != 11 ||
+            !psInfo.valid || psInfo.kind != 'F' || psInfo.version != 11) {
+            skip("missing or incompatible DX11 shader pair");
+            continue;
+        }
         bgfx::ShaderHandle vsh = bgfx::createShader(bgfx::copy(vsBin.data.data(), (uint32_t)vsBin.data.size()));
         bgfx::ShaderHandle fsh = bgfx::createShader(bgfx::copy(psBin.data.data(), (uint32_t)psBin.data.size()));
         if (!bgfx::isValid(vsh) || !bgfx::isValid(fsh)) {
@@ -994,6 +1026,8 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
 
         Draw d;
         d.meshIndex = mesh;
+        d.sortLayer = mat->sortLayer;
+        d.sortOrder = mat->sortOrder;
         d.materialIndex = gs.materialIndex;
         d.program = bgfx::createProgram(vsh, fsh, true);
         if (!bgfx::isValid(d.program)) { skip("program creation failed"); continue; }
@@ -1010,36 +1044,68 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
                                [name](const auto& u) { return !u.isSampler() && u.name == name; });
         };
         const bool screenSpace = hasUniform("ScreenDims") && hasUniform("TexelOffset");
-        for (const auto& s : psBin.samplers) {
-            if (s.textureIndex == 0xffffffffu) continue;
-            bgfx::TextureHandle h;
-            const uint32_t amatFlags = s.stateIndex < pkg.samplerStates.size()
-                                           ? pkg.samplerStates[s.stateIndex] : 0;
-            if (s.textureIndex < mat->textures.size()) {
-                const uint32_t fileId = mat->textures[s.textureIndex].fileId;
-                h = loadTexture(fileId);
-                trace("  PS slot %u material index %u file %u%s sampler 0x%X AMAT 0x%X\n",
-                      s.textureSlot, s.textureIndex, fileId, h.idx == g.texWhite.idx ? " (white stand-in)" : "",
-                      h.idx == g.texWhite.idx ? 0 : kAssetSamplerFlags, amatFlags);
-            } else if (screenSpace && s.textureIndex == 35 && s.textureSlot == 12) {
-                // This screen input feeds the depth fade. With no scene depth
-                // pass, supply the depth of the preview's empty background.
-                if (!bgfx::isValid(g.texFarDepth)) {
-                    g.texFarDepth = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::R32F,
-                                                         BGFX_SAMPLER_POINT);
+        // Bind the reflected register, including addressing/filter flags per
+        // use. One cached texture can be clamped in one draw and tiled in another.
+        auto bindStage = [&](const char* stage, const AmatShaderBinary& bin,
+                             const std::vector<BgfxBlobUniform>& uniforms) {
+            for (const auto& u : uniforms) {
+                if (!u.isSampler() || u.regIndex >= bgfx::getCaps()->limits.maxTextureSamplers) continue;
+                const auto it = std::find_if(bin.samplers.begin(), bin.samplers.end(), [&](const auto& s) {
+                    return s.textureIndex != UINT32_MAX && s.textureSlot == u.regIndex;
+                });
+                const auto slot = uint8_t(u.regIndex);
+                bgfx::TextureHandle h = g.texWhite;
+                uint32_t flags = 0;
+                if (it == bin.samplers.end()) {
+                    ++part.missingTextures;
+                    trace("  %s unresolved sampler %s slot %u (white)\n", stage, u.name.c_str(), slot);
+                } else {
+                    const auto& s = *it;
+                    if (s.stateIndex < pkg.samplerStates.size()) flags = pkg.samplerStates[s.stateIndex];
+                    if (s.textureIndex < mat->textures.size()) {
+                        const auto& tex = mat->textures[s.textureIndex];
+                        uint32_t fileId = tex.fileId;
+                        // ModelTextureData with a null filename can request a
+                        // character composite via the Token64 blitId instead.
+                        if (!fileId && tex.blitId == 0x2cc22) fileId = part.item.baseAtlas; // base
+                        if (!fileId && tex.blitId == 0x100b5816c9ee) fileId = part.item.normalAtlas; // normalmap
+                        int channel = tex.blitId == 0x2cc22 ? 0 : tex.blitId == 0x100b5816c9ee ? 1 :
+                                      tex.blitId == 0x5cc2dbbd87 ? 2 : -1; // glowmask
+                        if (fileId) {
+                            h = loadTexture(fileId, channel == 0 ||
+                                (channel < 0 && stage[0] == 'P' && slot == 0 && s.textureIndex == 0));
+                        } else if (channel >= 0 && bgfx::isValid(part.atlas[channel])) {
+                            h = part.atlas[channel];
+                            trace("  %s slot %u composite channel %d\n", stage, slot, channel);
+                        } else {
+                            ++part.missingTextures;
+                            trace("  missing atlas token 0x%llX\n", (unsigned long long)tex.blitId);
+                        }
+                        trace("  %s slot %u material index %u file %u%s sampler 0x%X\n", stage, slot,
+                              s.textureIndex, fileId, h.idx == g.texWhite.idx ? " (white stand-in)" : "", flags);
+                    } else {
+                        if (screenSpace && s.textureIndex == 35 && slot == 12) {
+                            if (!bgfx::isValid(g.texFarDepth))
+                                g.texFarDepth = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::R32F,
+                                                                     BGFX_SAMPLER_POINT);
+                            if (bgfx::isValid(g.texFarDepth)) {
+                                h = g.texFarDepth;
+                                g.usesFarDepth = true;
+                                flags = BGFX_SAMPLER_POINT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
+                            }
+                        } else if (s.textureIndex == 33 || slot == 13) {
+                            h = g.texCube;
+                        }
+                        trace("  %s slot %u global %u %s sampler 0x%X\n", stage, slot, s.textureIndex,
+                              h.idx == g.texCube.idx ? "gray cube" :
+                              h.idx == g.texFarDepth.idx ? "far depth" : "white 2D", flags);
+                    }
                 }
-                h = bgfx::isValid(g.texFarDepth) ? g.texFarDepth : g.texWhite;
-                g.usesFarDepth |= h.idx == g.texFarDepth.idx;
-                trace("  PS slot 12 global 35 %s 1x1 linear mip 0 sampler 0x%X AMAT 0x%X\n",
-                      h.idx == g.texFarDepth.idx ? "far depth R32F" : "white 2D",
-                      h.idx == g.texFarDepth.idx ? BGFX_SAMPLER_POINT : 0, amatFlags);
-            } else {
-                h = s.textureSlot == 13 ? g.texCube : g.texWhite;
-                trace("  PS slot %u global %u %s 1x1 linear mip 0 sampler 0x0 AMAT 0x%X\n",
-                      s.textureSlot, s.textureIndex, s.textureSlot == 13 ? "gray cube" : "white 2D", amatFlags);
+                d.textures.push_back({slot, uniformFor(u), h, flags});
             }
-            d.textures.emplace_back((uint8_t)s.textureSlot, h);
-        }
+        };
+        bindStage("VS", vsBin, d.vsU);
+        bindStage("PS", psBin, d.psU);
 
         for (const auto& cst : mat->constants) {
             if (!cst.name) continue;
@@ -1076,7 +1142,16 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
         surfTwoSided.materialFlags = 0x4000u;
         d.stateTwoSided = grComposeDrawState(*sel.effect, 0, surfTwoSided).state;
 
-        d.skinned = skinned;
+        d.skinned = skinned && sel.variant == kVsSkinned &&
+            std::any_of(d.vsU.begin(), d.vsU.end(), [](const auto& u) { return u.name == "grbones"; });
+        if (skinned && !d.skinned) {
+            trace("  no skinned variant for mesh %zu, selected variant %u\n", mesh, sel.variant);
+            if (part.item.fileId && part.socket < 0) {
+                bgfx::destroy(d.program);
+                skip("skin requires grbones");
+                continue;
+            }
+        }
         d.rigidBone = rigidBone;
         if (skinned) d.boneSlots = std::move(boneSlots);
 
@@ -1091,20 +1166,339 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
             skip("geometry buffer creation failed");
             continue;
         }
-        if (skinned) ++g.skinnedDraws;
-        else if (rigidBone >= 0) ++g.rigidDraws;
+        if (d.skinned) ++part.skinned;
+        else if (rigidBone >= 0) ++part.rigid;
         d.indexCount = (uint32_t)gs.indices.size();
-        g.draws.push_back(std::move(d));
+        part.draws.push_back(std::move(d));
     }
 
-    if (g.draws.empty()) {
-        error = "no drawable geosets (all " + std::to_string(geosets.size()) + " skipped)";
+    if (part.draws.empty()) {
+        error = "No drawable geosets (" + std::to_string(part.skipped) + " skipped)";
+        if (part.item.fileId && part.socket < 0) error += ". Check the skin rig or choose a socket.";
+        return false;
+    }
+    return true;
+}
+
+// The forward preview draws opaque surfaces before blended overlays. Keep
+// file order for ties, including a weapon's layered effects.
+void orderDraws() {
+    g.ordered.clear();
+    g.timeDependent = false;
+    g.skinnedDraws = g.rigidDraws = 0;
+    auto append = [](Part& part) {
+        auto time = [](const auto& u) { return u.name == "Time"; };
+        for (auto& d : part.draws) {
+            g.ordered.emplace_back(&part, &d);
+            g.timeDependent |= std::any_of(d.vsU.begin(), d.vsU.end(), time) ||
+                               std::any_of(d.psU.begin(), d.psU.end(), time);
+        }
+        g.skinnedDraws += part.skinned;
+        g.rigidDraws += part.rigid;
+    };
+    if (g.body) append(*g.body);
+    for (auto& [slot, part] : g.parts) append(*part);
+    auto key = [](const Draw& d) {
+        return std::tuple{(d.state & BGFX_STATE_BLEND_MASK) != 0, d.sortLayer, d.sortOrder};
+    };
+    std::stable_sort(g.ordered.begin(), g.ordered.end(), [&](auto a, auto b) {
+        return key(*a.second) < key(*b.second);
+    });
+}
+} // namespace
+
+std::vector<std::wstring> character_races(Gw2Dat& dat) {
+    if (g.catalogPath != dat.file_info.file_path) {
+        g.catalog = {};
+        g.catalogPath = dat.file_info.file_path;
+        // Stable filename in the archive, independent of the current MFT row.
+        auto base = get_by_base_id(dat, 154681);
+        if (base && base <= dat.mft_data_list.size()) {
+            try { g.catalog = detail::readCatalog(decomp(dat, base - 1)); }
+            catch (const std::exception& e) { trace("cmpc: %s\n", e.what()); }
+        }
+    }
+    std::vector<std::wstring> names;
+    for (auto& race : g.catalog.races) names.push_back(race.name);
+    return names;
+}
+
+int character_race() { return g.race; }
+
+uint32_t wardrobe_variant(uint32_t file) {
+    if (g.race < 0 || g.race >= int(g.catalog.races.size()) || !file) return file;
+    int race = g.race;
+    const auto* src = g.catalog.find(file, race);
+    if (src && race != g.race)
+        for (const auto& dst : g.catalog.races[g.race].files)
+            if (dst.model && dst.type == src->type && dst.token == src->token) return dst.model;
+    return file;
+}
+
+std::vector<WardrobeEntry> wardrobe(int race, Slot slot) {
+    std::vector<WardrobeEntry> entries;
+    if (race < 0 || race >= int(g.catalog.races.size())) return entries;
+    for (const auto& c : g.catalog.races[race].files)
+        if (c.model && detail::componentSlot(c.type) == slot)
+            entries.push_back({c.model, detail::componentName(c.token)});
+    return entries;
+}
+
+namespace {
+
+atex::Image sourceImage(Gw2Dat& dat, uint32_t file) {
+    auto read = [&](uint32_t fid) -> atex::Image {
+        auto base = get_by_base_id(dat, fid);
+        if (!base || base > dat.mft_data_list.size()) return {};
+        auto b = decomp(dat, base - 1);
+        if (b.size() < 12) return {};
+        if (b[0] == 'C') b[0] = 'A';
+        auto tex = atex::parse(b.data(), b.size());
+        if (tex.width > 4096 || tex.height > 4096) return {};
+        return atex::decode(tex, 0);
+    };
+    auto first = read(file);
+    if (first.width < 1024 && first.height < 1024) {
+        // These pairs use adjacent file IDs. The physical rows may be far apart.
+        try {
+            auto full = read(file + 1);
+            if (full.width == first.width*2 && full.height == first.height*2) return full;
+        } catch (const std::exception&) {}
+    }
+    return first;
+}
+
+void uploadSkin(Part& part) {
+    if (part.diffuse.empty()) return;
+    auto atlas = part.diffuse;
+    for (auto r : part.skinRegions) {
+        for (uint32_t y = r.y; y < r.y + r.height; ++y) {
+            auto row = std::span(atlas).subspan((y * 1024 + r.x) * 4, r.width * 4);
+            detail::recolor(row, g.skinColor, true);
+        }
+    }
+    part.atlas[0] = uploadRgba(1024, 1024, true, kAssetSamplerFlags,
+        [&](size_t level, int, int) { return level ? std::vector<uint8_t>{} : std::move(atlas); },
+        part.atlas[0]);
+}
+
+// Component textures are padded sheets. Mesh UVs address a 1024-square
+// composite. Copy the occupied rectangles without stretching the padding.
+void buildAtlas(Gw2Dat& dat, Part& part, const detail::Component& piece, int race, bool glow) {
+    const auto& files = g.catalog.races[race].files;
+    std::vector<const detail::Component*> layers;
+    // Exposed skin on a glove, boot or chest uses a different rectangle on
+    // the same sheet. The first skin style supplies these uncovered areas.
+    auto add = [&](int type) {
+        for (const auto& c : files)
+            if (c.type == type && c.color) { layers.push_back(&c); break; }
+    };
+    if (piece.type == 8) add(1);
+    if (piece.type == 9) add(0);
+    if (piece.type == 10) add(2);
+    if (piece.type == 12) add(3);
+    if (piece.type == 11 || piece.type == 6 || piece.type == 7) {
+        const auto face = equipped(Slot::Face).fileId;
+        const auto* f = face ? g.catalog.find(face, race) : nullptr;
+        if (f && f->type == 5) layers.push_back(f);
+        else add(5);
+    }
+    layers.push_back(&piece);
+    for (int channel = 0; channel < (glow ? 3 : 2); ++channel) {
+        if ((channel == 0 && part.item.baseAtlas) || (channel == 1 && part.item.normalAtlas)) continue;
+        std::vector<uint8_t> atlas(1024*1024*4, channel == 2 ? 0 : 255);
+        if (channel == 1)
+            for (size_t i = 0; i < atlas.size(); i += 4) atlas[i] = atlas[i+1] = 128;
+        bool painted = false;
+        for (auto* layer : layers) {
+            auto file = channel ? layer->normal : layer->color;
+            if (channel == 2) {
+                // PackCompositeSkinPatternV20: chest, face, feet, hands, legs, ears.
+                constexpr int pattern[] = {0, 2, 3, 4, -1, 1, -1, 5};
+                if (layer->type >= std::size(pattern) || pattern[layer->type] < 0) continue;
+                file = g.catalog.races[race].pattern[pattern[layer->type]];
+            }
+            if (!file) continue;
+            atex::Image image;
+            try { image = sourceImage(dat, file); }
+            catch (const std::exception& e) { trace(" atlas %u: %s\n", file, e.what()); continue; }
+            if (image.width <= 0 || image.height <= 0 || image.rgba.size() != size_t(image.width)*image.height*4)
+                continue;
+            auto rects = g.catalog.layouts[layer->layout][detail::regionIndex(layer->type)];
+            if (rects.empty()) continue;
+            if (layer->type == 6) rects = {{0, 0, 1024, 512}};
+            if (layer->type == 8 || layer->type == 10) {
+                auto& extra = g.catalog.layouts[layer->layout][layer->type == 8 ? 3 : 4];
+                rects.insert(rects.end(), extra.begin(), extra.end());
+            }
+            uint32_t left = 1024, top = 1024;
+            for (auto r : rects) {
+                left = std::min(left, r.x);
+                top = std::min(top, r.y);
+            }
+            trace(" composite %s file %u channel %d origin %u,%u\n",
+                  detail::componentName(layer->token).c_str(), file, channel, left, top);
+            if (channel == 0 && (layer->type <= 5 || layer->type == 7)) {
+                part.skinRegions.insert(part.skinRegions.end(), rects.begin(), rects.end());
+            } else if (channel == 0) {
+                part.colorable = true;
+                detail::recolor(image.rgba, part.item.color);
+            }
+            for (auto r : rects) {
+                for (uint32_t y = 0; y < r.height && r.y-top+y < unsigned(image.height); ++y) {
+                    auto x = r.x-left;
+                    if (x >= unsigned(image.width)) continue;
+                    size_t width = std::min(r.width, unsigned(image.width)-x);
+                    std::memcpy(&atlas[((r.y+y)*1024+r.x)*4],
+                                &image.rgba[((r.y-top+y)*image.width+x)*4], width*4);
+                    painted = true;
+                }
+            }
+        }
+        if (painted && channel == 0 && !part.skinRegions.empty()) {
+            part.diffuse = std::move(atlas);
+            uploadSkin(part);
+        } else if (painted) {
+            part.atlas[channel] = uploadRgba(1024, 1024, true, kAssetSamplerFlags,
+                [&](size_t level, int, int) { return level ? std::vector<uint8_t>{} : std::move(atlas); });
+        }
+    }
+}
+
+} // namespace
+
+COLORREF skin_color() { return g.skinColor; }
+
+void set_skin_color(COLORREF color) {
+    if (g.skinColor == color) return;
+    g.skinColor = color;
+    for (auto& [slot, part] : g.parts) uploadSkin(*part);
+}
+
+bool can_color(Slot slot) {
+    auto it = g.parts.find(slot);
+    return it != g.parts.end() && it->second->colorable;
+}
+
+static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& error) {
+    if (!g.inited) { error = "bgfx surface not initialised"; return false; }
+    destroyDraws();
+    openTrace();
+    trace("model MFT row %u\n", mft_index);
+
+    auto tplPtr = castlemist::tpl::get_or_auto_load();
+    if (!tplPtr) {
+        error = "no struct template loaded (File -> Load Struct JSON...)";
         g.status = error;
         return false;
     }
+    const nlohmann::json& tpl = *tplPtr;
 
+    if (mft_index >= dat.mft_data_list.size()) { error = "MFT index out of range"; g.status = error; return false; }
+
+    std::vector<mdl::GeosetRaw> geosets;
+    mdl::Model model;
+    try {
+        std::vector<uint8_t> modlBytes = decomp(dat, mft_index);
+        mdl::Extractor ex(modlBytes, tpl);
+        model = ex.extract();
+        geosets = ex.extractGeosetsRaw();
+    } catch (const std::exception& e) {
+        error = std::string("model load failed: ") + e.what();
+        g.status = error;
+        return false;
+    }
+    if (geosets.empty() && race < 0) { error = "model has no geosets"; g.status = error; return false; }
+
+    resolveRig(dat, tpl, model, g.skel, g.poseBones);
+    if (race >= 0 && g.poseBones.empty()) { error = "The character skeleton is unavailable."; return false; }
+    granny::composePose(g.poseBones, nullptr, 0, g.pose);
+    // Character rigs often have their head on the negative Z side of the
+    // root. Derive the default from the resolved rig, including external SKEL.
+    int head = detail::find_bone(g.poseBones, "bone:Head");
+    int root = detail::find_bone(g.poseBones, "bone:root");
+    g.rotTrim[0] = head >= 0 && root >= 0 && g.pose[head].pos[2] < g.pose[root].pos[2]
+                       ? 180.0f : 0.0f;
+
+    // Decode the embedded clips. `ptrSize` is per clip and must be passed
+    // through: a 64-bit packfile's blob reads Duration out of the Name
+    // pointer's high dword otherwise (see granny_anim.hpp). Keeping only the
+    // valid ones matches ModelPreview's filter, which is what keeps clip
+    // indices identical between this view and castlemist::render.
+    //
+    // Skipped entirely without a rig. Decoding is not cheap -- a boss's ANIM
+    // chunk is 1.78 MB over 10 clips, and set_model runs on the UI thread inside
+    // WM_PAINT -- and with no bones there is nothing any of it could pose.
+    // Plenty of rigged-looking assets land here: an armour piece keeps its bone
+    // bindings but references no skeleton, because the character assembly
+    // supplies one at runtime.
+    //
+    // Before decoding, follow the model's external animation banks. A rigged
+    // MODL typically carries one static zeropose and names the files holding
+    // its actual locomotion in ModelFileAnimationBank.imports; skipping them is
+    // why a character used to load with a rig and nothing to play.
+    if (!g.skel.bones.empty()) {
+        mdl::resolveAnimImports(model, tpl, [&](uint32_t fileId) {
+            std::vector<uint8_t> bytes;
+            uint32_t base = get_by_base_id(dat, fileId);
+            if (base && base - 1 < dat.mft_data_list.size()) bytes = decomp(dat, base - 1);
+            return bytes;
+        });
+        for (const mdl::AnimClip& c : model.anim.clips) {
+            if (c.rawGranny.empty()) continue;
+            castlemist::granny::Anim a =
+                castlemist::granny::parse(c.rawGranny.data(), c.rawGranny.size(), c.ptrSize);
+            if (a.valid) {
+                g.clips.push_back(std::move(a));
+                g.clipBank.push_back(c.bankFileId);
+            }
+        }
+    }
+
+    // Bounding sphere, for framing.
+    float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+    if (race >= 0) {
+        for (size_t j = 0; j < g.pose.size(); ++j) {
+            if (!g.skel.bones[j].name.starts_with("bone:")) continue;
+            for (int axis = 0; axis < 3; ++axis) {
+                lo[axis] = std::min(lo[axis], g.pose[j].pos[axis]);
+                hi[axis] = std::max(hi[axis], g.pose[j].pos[axis]);
+            }
+        }
+    }
+    for (const auto& gs : geosets)
+        for (int i = 0; i < 3; ++i) {
+            lo[i] = std::min(lo[i], gs.minB[i]);
+            hi[i] = std::max(hi[i], gs.maxB[i]);
+        }
+    g.centreModel[0] = (lo[0] + hi[0]) * 0.5f;
+    g.centreModel[1] = (lo[1] + hi[1]) * 0.5f;
+    g.centreModel[2] = (lo[2] + hi[2]) * 0.5f;
+    g.radius = 0.0f;
+    for (int i = 0; i < 3; ++i) g.radius = std::max(g.radius, (hi[i] - lo[i]) * 0.5f);
+    if (!(g.radius > 0.0f)) g.radius = 1.0f;
+
+    // buildBase maps centreModel through the new basis. The pivot is measured
+    // through `base` only -- never through the trackball -- or it would chase
+    // its own result.
+    buildBase();
+    // A new model gets a fresh orientation; leaving the old trackball on would
+    // show the next model at whatever angle the last one was left at.
+    bx::mtxIdentity(g.rot);
+    g.distMul = 3.0f;
+    buildWorld();
+
+    auto body = std::make_unique<Part>();
+    if (race < 0 && !buildDraws(dat, tpl, model, geosets, g.skel, *body, error)) {
+        g.status = error;
+        return false;
+    }
+    g.body = std::move(body);
+    g.race = race;
+    orderDraws();
+    int skipped = g.body->skipped;
     char buf[256];
-    std::snprintf(buf, sizeof(buf), "%zu draws from %zu geosets%s%s", g.draws.size(), geosets.size(),
+    std::snprintf(buf, sizeof(buf), "%zu draws from %zu geosets%s%s", g.body->draws.size(), geosets.size(),
                   skipped ? (" (" + std::to_string(skipped) + " skipped)").c_str() : "",
                   g.skel.bones.empty()
                       ? (g.clips.empty() ? "" : " -- clips present but no rig in this file")
@@ -1114,6 +1508,169 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
                          std::to_string(g.clips.size()) + " clips").c_str());
     g.status = buf;
     return true;
+}
+
+bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
+    return loadBase(dat, mft_index, -1, error);
+}
+
+bool create_character(Gw2Dat& dat, int race, std::string& error) {
+    character_races(dat);
+    if (race < 0 || race >= int(g.catalog.races.size())) { error = "Unknown character rig."; return false; }
+    const auto& config = g.catalog.races[race];
+    const uint32_t base = get_by_base_id(dat, config.skeleton);
+    if (!base || !loadBase(dat, base - 1, race, error)) return false;
+    // A matching set is available on each of the playable rigs. Keep the
+    // face separate so it can be replaced without replacing the helmet.
+    std::string warnings;
+    for (Slot slot : {Slot::Face, Slot::Chest, Slot::Legs, Slot::Boots, Slot::Gloves,
+                      Slot::Shoulders, Slot::Head}) {
+        auto options = wardrobe(race, slot);
+        bool loaded = false;
+        for (auto& choice : options) {
+            if (slot != Slot::Face && !choice.name.starts_with("chaintvabi")) continue;
+            Equipment item;
+            item.fileId = choice.fileId;
+            std::string reason;
+            if (equip(dat, slot, item, reason)) { loaded = true; break; }
+            if (slot == Slot::Face) break;
+        }
+        if (!loaded) warnings += " " + std::to_string(int(slot));
+    }
+    g.status = std::to_string(g.parts.size()) + " pieces, " + std::to_string(g.ordered.size()) +
+               " draws, " + std::to_string(g.clips.size()) + " clips";
+    if (!warnings.empty()) g.status += ". Missing slots" + warnings;
+    if (g.parts.empty()) { error = "Could not load any wardrobe parts."; return false; }
+    return true;
+}
+
+bool equip(Gw2Dat& dat, Slot slot, const Equipment& item, std::string& error) {
+    error.clear();
+    if (!has_model() || !has_skeleton()) { error = "Choose a base model with a skeleton."; return false; }
+    if (slot < Slot::MainHand || slot >= Slot::Count || !item.fileId) {
+        error = "Invalid slot or model file ID.";
+        return false;
+    }
+    const auto base = get_by_base_id(dat, item.fileId);
+    auto tpl = castlemist::tpl::get_or_auto_load();
+    if (!tpl || !base || base > dat.mft_data_list.size()) {
+        error = "Model file ID or packfile template unavailable.";
+        return false;
+    }
+    openTrace();
+    trace("equip slot %d file %u base %u\n", int(slot), item.fileId, base);
+    auto part = std::make_unique<Part>();
+    part->item = item;
+    try {
+        auto header = decomp(dat, base - 1, 12);
+        if (header.size() < 12 || std::memcmp(header.data() + 8, "MODL", 4) != 0) {
+            error = "The selected file is not a MODL. Check the ID type.";
+            return false;
+        }
+        auto bytes = decomp(dat, base - 1);
+        mdl::Extractor ex(bytes, *tpl);
+        auto model = ex.extract();
+        auto geosets = ex.extractGeosetsRaw();
+        if (geosets.empty()) { error = "This file has no model geometry."; return false; }
+        resolveRig(dat, *tpl, model, part->rig, part->bones);
+        if (detail::socket_slot(slot) || !item.socket.empty()) {
+            part->socket = item.socket.empty() ? detail::socket_bone(g.poseBones, slot, false)
+                                               : detail::find_bone(g.poseBones, item.socket);
+            if (part->socket < 0) {
+                error = "Character socket missing. Choose a bone from the list.";
+                return false;
+            }
+            part->grip = item.grip.empty() ? detail::socket_bone(part->bones, slot, true)
+                                           : detail::find_bone(part->bones, item.grip);
+            if (!item.grip.empty() && part->grip < 0) {
+                error = "The selected grip is missing from this item.";
+                return false;
+            }
+            // A weapon may have its own articulated rig and a looping held pose.
+            for (const auto& c : model.anim.clips) {
+                if (c.rawGranny.empty()) continue;
+                auto clip = granny::parse(c.rawGranny.data(), c.rawGranny.size(), c.ptrSize);
+                if (!clip.valid || !clip.name.starts_with(slot == Slot::Back ? "Stowed" : "Drawn")) continue;
+                part->clip = std::move(clip);
+                part->tracks = granny::trackIndexByName(part->clip);
+                break;
+            }
+        } else if (!part->bones.empty()) {
+            // A fitted skin can supply its own bind matrices. Keep the
+            // character's slot indices and animated transforms, but start
+            // from the mesh's bind space even on the first frame.
+            part->skinBinds = g.poseBones;
+            for (auto& bind : part->skinBinds) {
+                int source = detail::find_bone(part->bones, bind.name);
+                if (source >= 0) bind.invWorld = part->bones[source].invWorld;
+            }
+        }
+        const detail::Component* piece = nullptr;
+        if (part->socket < 0) {
+            character_races(dat);
+            int race = g.race;
+            piece = g.catalog.find(item.fileId, race);
+            bool glow = false;
+            for (const auto& m : model.materials)
+                for (const auto& tex : m.textures) glow |= tex.blitId == 0x5cc2dbbd87;
+            if (piece) buildAtlas(dat, *part, *piece, race, glow);
+        }
+        const auto& rig = part->socket >= 0 ? part->rig : g.skel;
+        if (!buildDraws(dat, *tpl, model, geosets, rig, *part, error)) return false;
+        if (piece && piece->model == item.fileId && piece->overlap && piece->overlap != item.fileId) {
+            auto extra = get_by_base_id(dat, piece->overlap);
+            if (extra && extra <= dat.mft_data_list.size()) {
+                auto overlap = decomp(dat, extra - 1);
+                mdl::Extractor mesh(overlap, *tpl);
+                buildDraws(dat, *tpl, mesh.extract(), mesh.extractGeosetsRaw(), rig, *part, error);
+            }
+        }
+    } catch (const std::exception& e) {
+        error = std::string("Cannot equip model: ") + e.what();
+        return false;
+    }
+    g.status = std::to_string(part->draws.size()) + " draws, " + std::to_string(part->skipped) +
+               " skipped, " + std::to_string(part->missingTextures) + " missing textures. ";
+    if (part->socket >= 0) {
+        g.status += part->grip >= 0 ? part->bones[part->grip].name : "Model origin";
+        g.status += std::string(" -> ") + g.poseBones[part->socket].name;
+        if (part->clip.valid) g.status += " (" + part->clip.name + ")";
+    } else {
+        g.status += "Bound to character skeleton";
+    }
+    trace(" %s\n", g.status.c_str());
+    g.parts[slot] = std::move(part);
+    orderDraws();
+    return true;
+}
+
+void unequip(Slot slot) {
+    if (g.parts.erase(slot)) {
+        orderDraws();
+        g.status = "Removed equipment";
+    }
+}
+Equipment equipped(Slot slot) {
+    auto it = g.parts.find(slot);
+    return it == g.parts.end() ? Equipment{} : it->second->item;
+}
+std::vector<std::string> bone_names() {
+    std::vector<std::string> names;
+    for (const auto& bone : g.skel.bones) names.push_back(bone.name);
+    return names;
+}
+std::vector<std::string> equipment_bone_names(Slot slot) {
+    std::vector<std::string> names;
+    if (auto it = g.parts.find(slot); it != g.parts.end() && it->second->socket >= 0)
+        for (const auto& bone : it->second->rig.bones) names.push_back(bone.name);
+    return names;
+}
+int base_draw_count() { return g.body ? int(g.body->draws.size()) : 0; }
+bool base_draw_visible(int draw) {
+    return draw >= 0 && draw < base_draw_count() && g.body->draws[draw].visible;
+}
+void set_base_draw_visible(int draw, bool visible) {
+    if (draw >= 0 && draw < base_draw_count()) g.body->draws[draw].visible = visible;
 }
 
 void render() {
@@ -1127,7 +1684,7 @@ void render() {
     bgfx::setViewRect(0, 0, 0, uint16_t(g.width), uint16_t(g.height));
     bgfx::touch(0);
 
-    if (g.draws.empty()) { g.trace.reset(); bgfx::frame(); return; }
+    if (g.ordered.empty()) { g.trace.reset(); bgfx::frame(); return; }
 
     const float width = float(g.width), height = float(g.height);
     // The screen-space UVs refer to this render viewport.
@@ -1166,16 +1723,12 @@ void render() {
     bx::mtxProj(proj, 60.0f, aspect, zn, zf, bgfx::getCaps()->homogeneousDepth);
     bx::mtxMul(viewProj, view, proj);
 
-    float worldView[16];
-    bx::mtxMul(worldView, g.world, view);
-
     // GW2's shaders want the transpose of what bx builds: bx is row-vector
     // (`v * M`), GW2's HLSL multiplies `mul(M, v)`. Uploaded as bx builds them,
     // every vertex lands off screen.
-    float viewProjT[16], worldT[16], worldViewT[16], viewT[16];
+    float viewProjT[16], viewT[16], projT[16];
     bx::mtxTranspose(viewProjT, viewProj);
-    bx::mtxTranspose(worldT, g.world);
-    bx::mtxTranspose(worldViewT, worldView);
+    bx::mtxTranspose(projT, proj);
     // The SKINNED vertex shader asks for `View`, where the plain one asks for
     // `World` -- both at cbuffer offset 160. It was not in the fed set at all, so
     // a skinned draw got whatever was left in that register.
@@ -1217,35 +1770,51 @@ void render() {
         castlemist::granny::composePose(g.poseBones, &clip, t, g.pose, &g.trackByName);
     }
 
-    // Scratch for one draw's palette, reused across draws and frames.
-    std::vector<float> palette;
-
-    for (const Draw& d : g.draws) {
-        // --------------------------------------------------------------
-        // This draw's own world matrix.
-        //
-        // The engine has one per SURFACE, not one per model: BgfxDraw_MeshDrawLoop
-        // copies `surface->transform` (surface+8) into the draw context, and
-        // BgfxShader_BindUniforms feeds that as `World`. For a rigid attach the
-        // engine has already folded the attach bone's animated matrix into it.
-        //
-        // Same row-vector chain as a palette slot -- bindPos * InverseBind *
-        // AnimatedWorld * world -- so an unposed or unattached draw falls back
-        // to plain `g.world` and nothing moves.
-        // --------------------------------------------------------------
-        float drawWorldT[16], drawWorldViewT[16];
-        if (posed && d.rigidBone >= 0 && d.rigidBone < (int)g.pose.size()) {
-            float sk[16], dw[16], dwv[16];
-            castlemist::granny::skinMatrix(g.poseBones[d.rigidBone], g.pose[d.rigidBone], sk);
-            bx::mtxMul(dw, sk, g.world);
-            bx::mtxMul(dwv, dw, view);
-            bx::mtxTranspose(drawWorldT, dw);
-            bx::mtxTranspose(drawWorldViewT, dwv);
-        } else {
-            std::memcpy(drawWorldT, worldT, sizeof drawWorldT);
-            std::memcpy(drawWorldViewT, worldViewT, sizeof drawWorldViewT);
+    if (!posed && !g.parts.empty()) granny::composePose(g.poseBones, nullptr, 0, g.pose);
+    for (auto& [slot, p] : g.parts) {
+        if (p->socket < 0) continue;
+        float socket[16], inverseGrip[16];
+        const float* grip = p->grip < 0 ? nullptr : p->bones[p->grip].invWorld;
+        if (p->clip.valid) {
+            const float t = p->clip.duration > 0 ? std::fmod(g.animTime, p->clip.duration) : 0;
+            granny::composePose(p->bones, &p->clip, t, p->pose, &p->tracks);
+            if (p->grip >= 0) {
+                float animatedGrip[16];
+                detail::socket_matrix(nullptr, p->pose[p->grip], animatedGrip);
+                bx::mtxInverse(inverseGrip, animatedGrip);
+                grip = inverseGrip;
+            }
         }
+        detail::socket_matrix(grip, g.pose[p->socket], socket);
+        bx::mtxMul(p->world, socket, g.world);
+        trace(" slot %d socket %s at (%g,%g,%g)\n", int(slot), g.poseBones[p->socket].name,
+              g.pose[p->socket].pos[0], g.pose[p->socket].pos[1], g.pose[p->socket].pos[2]);
+    }
 
+    std::vector<float> palette;
+    for (const auto& [part, draw] : g.ordered) {
+        const Draw& d = *draw;
+        if (!d.visible) continue;
+        const bool attached = part->socket >= 0;
+        const float* world = attached ? part->world : g.world;
+        const auto& pose = attached ? part->pose : g.pose;
+        const auto& bones = attached ? part->bones :
+                            part->skinBinds.empty() ? g.poseBones : part->skinBinds;
+        const bool animated = attached ? part->clip.valid : posed || !part->skinBinds.empty();
+        auto surfaceMatrix = [&](int bone, float out[16]) {
+            if (!animated || bone < 0 || bone >= int(pose.size())) {
+                std::memcpy(out, world, 16 * sizeof(float));
+                return;
+            }
+            float skin[16];
+            granny::skinMatrix(bones[bone], pose[bone], skin);
+            bx::mtxMul(out, skin, world);
+        };
+        float dw[16], dwv[16], drawWorldT[16], drawWorldViewT[16];
+        surfaceMatrix(d.rigidBone, dw);
+        bx::mtxMul(dwv, dw, view);
+        bx::mtxTranspose(drawWorldT, dw);
+        bx::mtxTranspose(drawWorldViewT, dwv);
         const uint64_t state = g.forceTwoSided ? d.stateTwoSided : d.state;
         trace(" submit view 0 mesh %zu material %u state 0x%016llX write mask 0x%llX"
               " depth test 0x%llX blend 0x%llX equation 0x%llX\n",
@@ -1255,17 +1824,11 @@ void render() {
               (unsigned long long)(state & BGFX_STATE_BLEND_MASK),
               (unsigned long long)(state & BGFX_STATE_BLEND_EQUATION_MASK));
 
-        auto setAll = [&](const char* stage, const std::vector<BgfxBlobUniform>& list, bool pixelStage) {
+        auto setAll = [&](const char* stage, const std::vector<BgfxBlobUniform>& list) {
             for (const auto& u : list) {
-                if (u.isSampler()) {
-                    if (g.trace) {
-                        const auto matchesSlot = [&](const auto& texture) { return texture.first == u.regIndex; };
-                        if (!pixelStage || std::none_of(d.textures.begin(), d.textures.end(), matchesSlot))
-                            trace("  %s unresolved sampler %s slot %u\n", stage, u.name.c_str(), u.regIndex);
-                    }
-                    continue;
-                }
+                if (u.isSampler()) continue;
                 bgfx::UniformHandle h = uniformFor(u);
+                if (u.name == "Projection") { bgfx::setUniform(h, projT); continue; }
                 if (u.name == "ViewProjection") { bgfx::setUniform(h, viewProjT); continue; }
                 if (u.name == "World")          { bgfx::setUniform(h, drawWorldT); continue; }
                 if (u.name == "WorldView")      { bgfx::setUniform(h, drawWorldViewT); continue; }
@@ -1305,13 +1868,7 @@ void render() {
                         // -- which is exactly what keeps a bind-pose skinned mesh
                         // under the trackball instead of pinned in place.
                         float combined[16];
-                        if (!posed || bone < 0 || bone >= (int)g.pose.size()) {
-                            std::memcpy(combined, g.world, sizeof combined);
-                        } else {
-                            float sk[16];
-                            castlemist::granny::skinMatrix(g.poseBones[bone], g.pose[bone], sk);
-                            bx::mtxMul(combined, sk, g.world);
-                        }
+                        surfaceMatrix(bone, combined);
                         // Transposed last, because GW2's HLSL multiplies
                         // mul(M, v) -- the same reason World/ViewProjection go up
                         // transposed above.
@@ -1347,21 +1904,18 @@ void render() {
                 }
                 auto eg = kEngineUniforms.find(u.name);
                 if (eg != kEngineUniforms.end()) { setVec4(eg->second.v, "engine default"); continue; }
+                // bgfx uniforms persist across submissions. A missing value
+                // must never inherit a different skin's constants.
+                static constexpr float zero[255 * 16]{};
+                bgfx::setUniform(h, zero, std::max<uint8_t>(1, u.num));
                 trace("  %s unresolved uniform %s byte %u token 0x%08X\n",
                       stage, u.name.c_str(), u.regIndex, u.constantToken);
             }
         };
-        setAll("VS", d.vsU, false);
-        setAll("PS", d.psU, true);
-
-        for (size_t i = 0; i < d.textures.size(); ++i) {
-            const uint8_t slot = d.textures[i].first;
-            for (const auto& u : d.psU) {
-                if (!u.isSampler() || u.regIndex != slot) continue;
-                bgfx::setTexture(slot, uniformFor(u), d.textures[i].second);
-                break;
-            }
-        }
+        setAll("VS", d.vsU);
+        setAll("PS", d.psU);
+        for (const auto& binding : d.textures)
+            bgfx::setTexture(binding.slot, binding.sampler, binding.texture, binding.flags);
 
         bgfx::setVertexBuffer(0, d.vb);
         bgfx::setIndexBuffer(d.ib, 0, d.indexCount);

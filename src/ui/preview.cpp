@@ -186,6 +186,7 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
     // movie in place out of the old entry's `decompressed` buffer.
     stop_video();
 
+    close_character_dialog();
     g_app->current_entry = std::move(entry);
     g_app->has_loaded_entry = true;
 
@@ -437,6 +438,7 @@ void on_entry_selected(uint32_t mft_index) {
     // so nothing stale lingers while the new entry decodes in the background;
     // the WM_APP_EXTRACT_DONE handler refills them once it's ready.
     stop_video(); // the Bink stream reads out of the buffer we're about to free
+    close_character_dialog();
     g_app->current_entry = ExtractedEntry{};
     g_app->has_loaded_entry = false;
     set_export_enabled(false);
