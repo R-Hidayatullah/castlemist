@@ -45,7 +45,7 @@ CM_TEST(model_parts, groups_materials_and_keeps_untagged_meshes_independent_with
     CHECK(parts[1].label != parts[2].label);
     model.joints.emplace_back().name = "rig:bone:gateNorth";
     parts = model_parts(model);
-    CHECK_EQ(parts.front().label, std::wstring(L"Gate north"));
+    CHECK_EQ(parts.front().label, std::wstring(L"gateNorth"));
 }
 
 CM_TEST(model_parts, overrides_only_selected_meshes_and_preserves_animation) {
@@ -83,9 +83,10 @@ CM_TEST(model_variants, groups_meshes_by_visible_parts_and_maps_clips_back_to_th
     model.animClipBank.resize(bank.clips.size());
     const auto rows = model_variants(model);
     CHECK_EQ(rows.size(), 4u);
-    CHECK_EQ(rows[0].label, std::wstring(L"Old oven + old pots"));
+    CHECK_EQ(rows[0].label, std::wstring(L"Variant - oldOven + oldPots"));
     CHECK((rows[0].clips == std::vector<int>{-1, 0, 1}));
-    CHECK_EQ(rows[3].label, std::wstring(L"New oven + new pots"));
+    CHECK_EQ(rows[2].label, std::wstring(L"Variant - newOven + oldPots"));
+    CHECK_EQ(rows[3].label, std::wstring(L"Variant - newOven + newPots"));
     for (int row = 1; row < 4; ++row)
         CHECK(rows[row].clips == std::vector<int>{row + 2});
     for (const auto& row : rows) {
@@ -94,6 +95,28 @@ CM_TEST(model_variants, groups_meshes_by_visible_parts_and_maps_clips_back_to_th
         CHECK(shown(0) != shown(1));
         CHECK_EQ(shown(2) + shown(3) + shown(4), 1);
     }
+}
+
+CM_TEST(model_variants, uses_matching_clip_names_then_numbers_when_joints_are_unnamed) {
+    ModelPreview model;
+    model.meshes.emplace_back().visBone = 1;
+    model.meshes.emplace_back().visBone = 2;
+    model.visibility.rest.tracks[2] = {0};
+    model.visibility.clips = {model.visibility.rest, model.visibility.rest, {}};
+    model.visibility.clips[2].tracks[1] = {0};
+    model.animClips.resize(3);
+    model.animClips[0].name = "  ";
+    auto rows = model_variants(model);
+    CHECK_EQ(rows.size(), 2u);
+    CHECK_EQ(rows[0].label, std::wstring(L"Variant 1"));
+    CHECK_EQ(rows[1].label, std::wstring(L"Variant 2"));
+
+    model.animClips[1].name = "openGate_B";
+    model.animClips[2].name = "closedGate_A";
+    rows = model_variants(model);
+    CHECK_EQ(rows.size(), 2u);
+    CHECK_EQ(rows[0].label, std::wstring(L"Variant - openGate_B"));
+    CHECK_EQ(rows[1].label, std::wstring(L"Variant - closedGate_A"));
 }
 
 CM_TEST(model_variants, ignores_imports_animated_visibility_and_effect_only_changes) {

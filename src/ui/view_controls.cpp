@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cwchar>
-#include <cwctype>
 #include <map>
 
 namespace castlemist::ui {
@@ -218,6 +217,11 @@ void set_gizmo_mode_ui(castlemist::render::GizmoMode m) {
     InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
 }
 
+static std::wstring model_name(const std::string& name) {
+    if (name.find_first_not_of(" \t\r\n") == std::string::npos) return {};
+    return core::bytes_to_wide({name.begin(), name.end()});
+}
+
 static std::map<uint64_t, std::wstring> part_names(const ModelPreview& model) {
     std::map<uint64_t, std::wstring> names;
     for (const auto& mesh : model.meshes)
@@ -227,12 +231,8 @@ static std::map<uint64_t, std::wstring> part_names(const ModelPreview& model) {
         auto bone = castlemist::model::tokenizeBoneName(joint.name);
         auto it = names.find(bone);
         if (it == names.end() || !it->second.empty()) continue;
-        const auto leaf = core::from_ascii(joint.name.substr(joint.name.rfind(':') + 1));
-        auto& name = it->second;
-        for (size_t i = 0; i < leaf.size(); ++i) {
-            if (i && iswlower(leaf[i - 1]) && iswupper(leaf[i])) name += L' ';
-            name += towlower(leaf[i]);
-        }
+        // GEOM references the leaf of the skeleton joint name by token.
+        it->second = model_name(joint.name.substr(joint.name.rfind(':') + 1));
     }
     return names;
 }
@@ -253,8 +253,8 @@ std::vector<ModelPart> model_parts(const ModelPreview& model) {
             }
         }
         auto label = names[mesh.visBone];
-        if (!label.empty()) label.front() = towupper(label.front());
-        else label = L"Mesh " + std::to_wstring(mesh.sourceIndex) + L" (mat " + std::to_wstring(mesh.materialIndex) + L")";
+        if (label.empty())
+            label = L"Mesh " + std::to_wstring(mesh.sourceIndex) + L" (mat " + std::to_wstring(mesh.materialIndex) + L")";
         parts.push_back({std::move(label), mesh.visBone, {mesh.sourceIndex}});
     }
     return parts;
@@ -310,12 +310,16 @@ std::vector<ModelVariant> model_variants(const ModelPreview& model) {
             if (!variant.label.empty()) variant.label += L" + ";
             variant.label += names[bone];
         }
-        if (variant.label.empty() || variant.label.size() > 32) {
-            int clip = variant.clips.front();
-            variant.label = clip < 0 ? L"Default" : core::from_ascii(model.animClips[clip].name);
-            if (variant.label.empty()) variant.label = std::to_wstring(row + 1);
+        // Bind pose (-1) can share its visible meshes with a named clip.
+        if (variant.label.empty()) {
+            for (int clip : variant.clips) {
+                if (clip < 0) continue;
+                variant.label = model_name(model.animClips[clip].name);
+                if (!variant.label.empty()) break;
+            }
         }
-        variant.label.front() = towupper(variant.label.front());
+        variant.label = variant.label.empty() ? L"Variant " + std::to_wstring(row + 1)
+                                              : L"Variant - " + variant.label;
     }
     return variants;
 }
@@ -404,8 +408,7 @@ void populate_animation_controls(const ModelPreview& model) {
     // Each variant points to a representative clip. Several clips can point
     // back to the same variant, and a zero item value means no static match.
     for (const auto& variant : model_variants(model)) {
-        auto label = L"Variant - " + variant.label;
-        auto row = SendMessageW(variants, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+        auto row = SendMessageW(variants, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(variant.label.c_str()));
         SendMessageW(variants, CB_SETITEMDATA, row, variant.clips.front() + 1);
         for (int clip : variant.clips)
             SendMessageW(clips, CB_SETITEMDATA, clip + 1, row + 1);

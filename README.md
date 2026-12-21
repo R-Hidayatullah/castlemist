@@ -15,8 +15,9 @@ A MODL entry with its materials resolved: submesh texture strip on the right
 came from), LOD and full/reduced texture selectors, and the transform gizmo.
 
 In the Preview toolbar, **Variant** lists the distinct combinations of
-visible parts defined by the model's animation clips. For example, the
-furnace (base ID `608507`) has four combinations of ovens and pots.
+visible parts defined by the model's animation clips. Labels combine the
+model's joint names for the parts that change. If those names are missing,
+the preview uses a matching clip name or numbers the variant.
 
 Choose **Parts** to show or hide individual groups, even on models without
 presets. Meshes that share a visibility group switch together. Ungrouped
