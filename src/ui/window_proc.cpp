@@ -188,6 +188,7 @@ void sync_bgfx_view() {
         SetWindowTextW(g_app->hwnd_text_preview, castlemist::core::from_ascii(error).c_str());
     } else {
         castlemist::gw2bgfxview::set_animation(castlemist::render::current_animation());
+        castlemist::gw2bgfxview::set_mesh_overrides(g_app->mesh_overrides);
         castlemist::gw2bgfxview::set_anim_time(castlemist::render::anim_time());
         castlemist::gw2bgfxview::set_playing(castlemist::render::is_playing());
     }
@@ -642,7 +643,17 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         g_app->hwnd_model_variant =
             CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL, 0, 0, 0, 0, hwnd,
                              reinterpret_cast<HMENU>(ID_MODEL_VARIANT), g_hinstance, nullptr);
-        SendMessageW(g_app->hwnd_model_variant, CB_SETCUEBANNER, 0, reinterpret_cast<LPARAM>(L"Choose variant"));
+        g_app->hwnd_model_parts = CreateWindowExW(0, L"BUTTON", L"Parts",
+            WS_CHILD | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(ID_MODEL_PARTS), g_hinstance, nullptr);
+        g_app->hwnd_part_list = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
+            WS_CHILD | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_NOSORTHEADER, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(ID_PART_LIST), g_hinstance, nullptr);
+        ListView_SetExtendedListViewStyle(g_app->hwnd_part_list,
+            LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
+        lv_add_col(g_app->hwnd_part_list, 0, L"Visible parts", 190);
+        g_app->hwnd_reset_parts = CreateWindowExW(0, L"BUTTON", L"Reset parts",
+            WS_CHILD | WS_TABSTOP, 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(ID_RESET_PARTS), g_hinstance, nullptr);
         g_app->hwnd_anim_combo =
             CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL, 0, 0, 0, 0, hwnd,
                              reinterpret_cast<HMENU>(ID_ANIM_COMBO), g_hinstance, nullptr);
@@ -1144,6 +1155,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         if (header->hwndFrom == g_app->hwnd_struct_tree) {
             return castlemist::structtree::handle_notify(g_app->hwnd_struct_tree, header);
         }
+        if (header->hwndFrom == g_app->hwnd_part_list && header->code == LVN_ITEMCHANGED) {
+            const auto* item = reinterpret_cast<NMLISTVIEW*>(header);
+            if (!g_app->updating_parts && (item->uChanged & LVIF_STATE) &&
+                ((item->uNewState ^ item->uOldState) & LVIS_STATEIMAGEMASK))
+                toggle_model_part(item->iItem, (item->uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2));
+            return 0;
+        }
         // cntc content-browser tables (Types / Entries / Assets): selection drives
         // the drill-down; column-header clicks sort. Each carries a backing index
         // in its row lParam, so sorting stays consistent with the click handlers.
@@ -1437,6 +1455,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         case ID_MODEL_SOUND:
             if (HIWORD(wparam) == CBN_SELCHANGE) play_model_sound();
             return 0;
+        case ID_MODEL_PARTS:
+            relayout();
+            refresh_part_checks();
+            return 0;
+        case ID_RESET_PARTS:
+            reset_model_parts();
+            return 0;
         case ID_MODEL_VARIANT:
             if (HIWORD(wparam) == CBN_SELCHANGE) {
                 HWND combo = g_app->hwnd_model_variant;
@@ -1640,6 +1665,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             castlemist::gw2bgfxview::is_animating()) {
             InvalidateRect(g_app->hwnd_model_bgfx, nullptr, FALSE);
         }
+        if (wparam == TIMER_ANIM && render::is_playing() && IsWindowVisible(g_app->hwnd_part_list))
+            refresh_part_checks();
         if (wparam == TIMER_AUDIO) {
             update_audio_seek_ui(false);
             if (!castlemist::snd::is_playing()) {

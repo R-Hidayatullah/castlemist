@@ -44,6 +44,7 @@ struct Vertex {
 };
 
 struct Mesh {
+    uint32_t sourceIndex = 0; // original GEOM slot, before filtering proxies or bad meshes
     bool lodProxy = false;
     uint64_t visBone = 0;
     uint32_t fvf = 0;
@@ -480,6 +481,7 @@ struct AmatTree {
 /// packed tangent frames and half-precision UVs both widen on the way through
 /// ::Vertex.
 struct GeosetRaw {
+    uint32_t sourceIndex = 0;
     bool lodProxy = false;
     uint64_t visBone = 0;
     uint32_t fvf = 0;
@@ -1700,6 +1702,7 @@ public:
             if (!meshStart) continue;
             try {
                 out.push_back(parseGeosetRaw(meshType, meshStart));
+                out.back().sourceIndex = i;
             } catch (const std::exception&) { /* skip a bad geoset, keep going */ }
         }
         return out;
@@ -1973,6 +1976,7 @@ private:
             if (!meshStart) continue;
             try {
                 out.meshes.push_back(parseMesh(meshType, meshStart));
+                out.meshes.back().sourceIndex = i;
             } catch (const std::exception&) { /* skip a bad mesh, keep going */ }
         }
     }

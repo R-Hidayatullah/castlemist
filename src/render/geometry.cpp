@@ -43,6 +43,7 @@ void clear_model() {
     g_joints.clear();
     g_clips.clear();
     g_visibility = {};
+    g_mesh_overrides = {};
     g_effect_time = 0;
     g_clip_index = -1;
     g_anim_time = 0.0f;
@@ -72,6 +73,7 @@ void set_model(const ModelPreview& model) {
     for (const auto& m : model.meshes) {
         uint32_t voff = static_cast<uint32_t>(verts.size());
         SubMesh s;
+        s.sourceIndex = m.sourceIndex;
         s.visBone = m.visBone;
         s.matIndex = m.materialIndex;
         s.hasSkin = m.hasSkin;
@@ -420,6 +422,7 @@ void set_mode(RenderMode mode) {
 
 // --- per-submesh LOD + texture-size selection (single-model path) -----------
 int submesh_count() { return static_cast<int>(g_subs.size()); }
+void set_mesh_overrides(const model::MeshOverrides& overrides) { g_mesh_overrides = overrides; }
 const char* submesh_label(int i) {
     return (i >= 0 && i < static_cast<int>(g_subs.size())) ? g_subs[i].label.c_str() : "";
 }

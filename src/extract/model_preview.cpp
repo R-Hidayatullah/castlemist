@@ -255,6 +255,7 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
     for (const auto& src : model.meshes) {
         if (detailed && src.lodProxy) continue;
         ModelMeshCPU mesh;
+        mesh.sourceIndex = src.sourceIndex;
         mesh.visBone = src.visBone;
         mesh.materialIndex = src.materialIndex;
         mesh.fvf = src.fvf;

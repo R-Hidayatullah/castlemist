@@ -91,6 +91,7 @@ void set_mode(RenderMode mode);
 /// whether it samples the full or half-res ("reduced") texture. `sub < 0` targets
 /// every submesh (the global/overall control); a specific index overrides one.
 int submesh_count();
+void set_mesh_overrides(const model::MeshOverrides& overrides);
 const char* submesh_label(int i);   // e.g. "mesh 0 (mat1, 2080 tris, 3 LODs)"
 int submesh_lod_count(int i);       // number of LODs available for submesh i (>=1)
 int max_lod_count();                // max LOD count across all submeshes

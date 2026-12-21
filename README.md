@@ -14,10 +14,15 @@ A MODL entry with its materials resolved: submesh texture strip on the right
 (diffuse, normal and the rest, each with its format, mip count and the fileId it
 came from), LOD and full/reduced texture selectors, and the transform gizmo.
 
-For models with multiple visible configurations, use **Variant** next to
-**Reset** in the Preview toolbar. On furnace base ID `608507`, choose
-**Old oven + old pots** for the dome or **New oven + new pots** for the
-brick chimney. The selection follows you between **Full** and **Game 1:1**.
+In the Preview toolbar, **Variant** lists the distinct combinations of
+visible parts defined by the model's animation clips. For example, the
+furnace (base ID `608507`) has four combinations of ovens and pots.
+
+Choose **Parts** to show or hide individual groups, even on models without
+presets. Meshes that share a visibility group switch together. Ungrouped
+meshes get their own checkboxes. Manual choices carry across preview modes.
+**Reset parts** restores the current clip's visibility. Choosing another
+variant, animation or model also clears manual changes.
 
 ## What it previews
 

@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include "castlemist/native/gw2dat.h"
+#include "castlemist/native/model_visibility.h"
 
 /// @file
 /// @brief The "Game 1:1" surface -- a second, independent 3D view that draws a
@@ -93,6 +94,7 @@ std::vector<std::string> equipment_bone_names(Slot slot);
 int base_draw_count();
 bool base_draw_visible(int draw);
 void set_base_draw_visible(int draw, bool visible);
+void set_mesh_overrides(const model::MeshOverrides& overrides);
 /// Request a BGRA backbuffer readback on the next render (diagnostics).
 void request_frame();
 const std::vector<uint32_t>& captured_frame();

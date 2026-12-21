@@ -20,6 +20,48 @@
 
 using namespace castlemist::ui;
 
+CM_TEST(model_parts, groups_materials_and_keeps_untagged_meshes_independent_without_clips) {
+    ModelPreview model;
+    const auto gate = castlemist::model::tokenizeBoneName("gateNorth");
+    auto mesh = [&](uint32_t index, uint64_t bone, uint32_t material) {
+        auto& m = model.meshes.emplace_back();
+        m.sourceIndex = index;
+        m.visBone = bone;
+        m.materialIndex = material;
+        m.vertices.resize(3);
+        m.indices = {0, 1, 2};
+    };
+    mesh(1, gate, 0);
+    mesh(2, 0, 1);
+    mesh(5, gate, 2);
+    mesh(7, 0, 1);
+    model.meshes.emplace_back(); // empty geometry
+    CHECK(model_variants(model).empty());
+    auto parts = model_parts(model);
+    CHECK_EQ(parts.size(), 3u);
+    CHECK((parts[0].meshes == std::vector<uint32_t>{1, 5}));
+    CHECK(parts[1].meshes == std::vector<uint32_t>{2});
+    CHECK(parts[2].meshes == std::vector<uint32_t>{7});
+    CHECK(parts[1].label != parts[2].label);
+    model.joints.emplace_back().name = "rig:bone:gateNorth";
+    parts = model_parts(model);
+    CHECK_EQ(parts.front().label, std::wstring(L"Gate north"));
+}
+
+CM_TEST(model_parts, overrides_only_selected_meshes_and_preserves_animation) {
+    castlemist::model::Visibility vis;
+    vis.tracks[17] = {0, 1};
+    castlemist::model::MeshOverrides choices;
+    choices.meshes = {{3, true}, {8, false}};
+    CHECK(choices.shown(3, 17, vis));
+    CHECK_FALSE(choices.shown(8, 0, vis));
+    CHECK_FALSE(choices.shown(9, 17, vis));
+    CHECK(choices.shown(9, 17, vis, 0.75f));
+    choices.meshes.clear();
+    CHECK_FALSE(choices.shown(3, 17, vis));
+    CHECK(choices.shown(8, 0, vis));
+}
+
 CM_TEST(model_variants, groups_meshes_by_visible_parts_and_maps_clips_back_to_the_same_row) {
     ModelPreview model;
     for (auto name : {"bone:oldOven", "bone:newOven", "oldPots", "newPots", "upgradePots"}) {
@@ -132,6 +174,9 @@ const Id kIds[] = {
     {"ID_MODE_GW2BGFX", ID_MODE_GW2BGFX},
     {"ID_CHARACTER", ID_CHARACTER},
     {"ID_MODEL_VARIANT", ID_MODEL_VARIANT},
+    {"ID_MODEL_PARTS", ID_MODEL_PARTS},
+    {"ID_PART_LIST", ID_PART_LIST},
+    {"ID_RESET_PARTS", ID_RESET_PARTS},
     {"ID_ANIM_COMBO", ID_ANIM_COMBO},
     {"ID_ANIM_PLAY", ID_ANIM_PLAY},
     {"ID_LAYER_PROP", ID_LAYER_PROP},

@@ -24,6 +24,17 @@ struct Visibility {
     }
 };
 
+// Manual choices are keyed by the original GEOM array slot. Draw order and
+// even the number of drawable meshes can differ between preview surfaces.
+struct MeshOverrides {
+    std::unordered_map<uint32_t, bool> meshes;
+
+    bool shown(uint32_t index, uint64_t bone, const Visibility& authored, float phase = 0) const {
+        auto it = meshes.find(index);
+        return it != meshes.end() ? it->second : authored.shown(bone, phase);
+    }
+};
+
 struct VisibilityBank {
     Visibility rest;
     std::vector<Visibility> clips;

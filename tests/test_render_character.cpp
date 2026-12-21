@@ -170,6 +170,28 @@ CM_TEST(model_textures, standalone_archive_frames) {
         }
         CHECK(different(pixels, std::vector<uint32_t>(pixels.size(), pixels.front())) > 5000);
     }
+
+    // Supplies has a distance proxy before the three damage states. Exercise
+    // the original GEOM slots across the two independently decoded mesh lists.
+    if (auto base = get_by_base_id(dat, 74329)) {
+        auto entry = extract_entry(dat, base - 1);
+        CHECK(entry.model);
+        CHECK(view::set_model(dat, base - 1, error));
+        const auto normal = frame("supplies");
+        castlemist::model::MeshOverrides choices;
+        for (const auto& mesh : entry.model->meshes)
+            if (entry.model->visibility.rest.shown(mesh.visBone)) choices.meshes[mesh.sourceIndex] = false;
+        view::set_mesh_overrides(choices);
+        const auto hidden = frame("suppliesHidden");
+        CHECK(different(normal, hidden) > 500);
+        CHECK_EQ(different(hidden, std::vector<uint32_t>(hidden.size(), hidden.front())), 0);
+        for (const auto& mesh : entry.model->meshes)
+            if (!entry.model->visibility.rest.shown(mesh.visBone)) choices.meshes[mesh.sourceIndex] = true;
+        view::set_mesh_overrides(choices);
+        CHECK(different(hidden, frame("suppliesRevealed")) > 500);
+        view::set_mesh_overrides({});
+        CHECK_EQ(different(normal, frame("suppliesReset")), 0);
+    }
 }
 
 CM_TEST(character, archive_shaders_render_equipped_and_animated_frames) {

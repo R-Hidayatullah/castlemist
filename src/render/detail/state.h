@@ -64,6 +64,7 @@ struct MaterialGPU {
     ComPtr<ID3D11BlendState> blend;
 };
 struct SubMesh {
+    uint32_t sourceIndex = 0;
     uint64_t visBone = 0;
     UINT indexStart = 0, indexCount = 0;   // ACTIVE range (the currently selected LOD)
     // Per-LOD index ranges into the shared index buffer: lodRanges[0] = LOD0 (full
@@ -358,6 +359,7 @@ inline std::vector<castlemist::granny::Anim> g_clips;
 inline int g_clip_index = -1;         // -1 = bind pose
 inline float g_anim_time = 0.0f;
 inline model::VisibilityBank g_visibility;
+inline model::MeshOverrides g_mesh_overrides;
 inline double g_effect_time = 0;
 inline float visibility_phase() {
     if (g_clip_index < 0 || size_t(g_clip_index) >= g_clips.size()) return 0;
@@ -365,7 +367,7 @@ inline float visibility_phase() {
     return duration > 0 ? std::fmod(g_anim_time, duration) / duration : 0;
 }
 inline bool mesh_visible(const SubMesh& sub) {
-    return g_visibility.select(g_clip_index).shown(sub.visBone, visibility_phase());
+    return g_mesh_overrides.shown(sub.sourceIndex, sub.visBone, g_visibility.select(g_clip_index), visibility_phase());
 }
 inline bool g_anim_playing = false;
 inline LARGE_INTEGER g_qpc_freq{}, g_qpc_last{};

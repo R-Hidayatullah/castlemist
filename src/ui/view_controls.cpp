@@ -8,6 +8,7 @@
 #include "castlemist/render/gw2bgfx_view.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cwchar>
 #include <cwctype>
 #include <map>
@@ -217,6 +218,48 @@ void set_gizmo_mode_ui(castlemist::render::GizmoMode m) {
     InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
 }
 
+static std::map<uint64_t, std::wstring> part_names(const ModelPreview& model) {
+    std::map<uint64_t, std::wstring> names;
+    for (const auto& mesh : model.meshes)
+        if (mesh.visBone) names.try_emplace(mesh.visBone);
+    if (names.empty()) return names;
+    for (const auto& joint : model.joints) {
+        auto bone = castlemist::model::tokenizeBoneName(joint.name);
+        auto it = names.find(bone);
+        if (it == names.end() || !it->second.empty()) continue;
+        const auto leaf = core::from_ascii(joint.name.substr(joint.name.rfind(':') + 1));
+        auto& name = it->second;
+        for (size_t i = 0; i < leaf.size(); ++i) {
+            if (i && iswlower(leaf[i - 1]) && iswupper(leaf[i])) name += L' ';
+            name += towlower(leaf[i]);
+        }
+    }
+    return names;
+}
+
+// Keep all materials of a named part together. Without a visibility group,
+// let the user control each mesh separately, even on models with no rig.
+std::vector<ModelPart> model_parts(const ModelPreview& model) {
+    std::vector<ModelPart> parts;
+    std::map<uint64_t, size_t> rows;
+    auto names = part_names(model);
+    for (const auto& mesh : model.meshes) {
+        if (mesh.indices.empty() || mesh.vertices.empty()) continue;
+        if (mesh.visBone) {
+            auto [it, added] = rows.emplace(mesh.visBone, parts.size());
+            if (!added) {
+                parts[it->second].meshes.push_back(mesh.sourceIndex);
+                continue;
+            }
+        }
+        auto label = names[mesh.visBone];
+        if (!label.empty()) label.front() = towupper(label.front());
+        else label = L"Mesh " + std::to_wstring(mesh.sourceIndex) + L" (mat " + std::to_wstring(mesh.materialIndex) + L")";
+        parts.push_back({std::move(label), mesh.visBone, {mesh.sourceIndex}});
+    }
+    return parts;
+}
+
 // Props can use one-frame clips to swap entire sets of meshes. Keep the clip
 // index so its pose and emitters always travel with the geometry in both views.
 std::vector<ModelVariant> model_variants(const ModelPreview& model) {
@@ -257,19 +300,8 @@ std::vector<ModelVariant> model_variants(const ModelPreview& model) {
     }
     if (variants.size() < 2) return {};
 
-    // Name the parts that actually change. The furnace's clip "Both", for
-    // example, shows newOven + newPots. Shared geometry adds no information.
-    std::map<uint64_t, std::wstring> names;
-    for (const auto& joint : model.joints) {
-        auto bone = castlemist::model::tokenizeBoneName(joint.name);
-        if (!groups.contains(bone) || names.contains(bone)) continue;
-        const auto leaf = core::from_ascii(joint.name.substr(joint.name.rfind(':') + 1));
-        auto& name = names[bone];
-        for (size_t i = 0; i < leaf.size(); ++i) {
-            if (i && iswlower(leaf[i - 1]) && iswupper(leaf[i])) name += L' ';
-            name += towlower(leaf[i]);
-        }
-    }
+    // Name only the parts that change between presets.
+    auto names = part_names(model);
     for (const auto& [visible, row] : rows) {
         auto& variant = variants[row];
         for (auto bone : visible) {
@@ -288,15 +320,57 @@ std::vector<ModelVariant> model_variants(const ModelPreview& model) {
     return variants;
 }
 
+void refresh_part_checks() {
+    const auto& entry = g_app->current_entry.kind == PreviewKind::Content ? g_app->content_sub : g_app->current_entry;
+    if (!entry.model) return;
+    const int clip = render::current_animation();
+    const auto& vis = entry.model->visibility.select(clip);
+    const float duration = render::animation_duration(clip);
+    const float time = g_app->bgfx_view_active ? gw2bgfxview::anim_time() : render::anim_time();
+    const float phase = duration > 0 ? std::fmod(time, duration) / duration : 0;
+    HWND list = g_app->hwnd_part_list;
+    g_app->updating_parts = true;
+    for (int i = 0; i < int(g_app->parts.size()); ++i) {
+        const auto& part = g_app->parts[i];
+        bool shown = g_app->mesh_overrides.shown(part.meshes.front(), part.bone, vis, phase);
+        if (ListView_GetCheckState(list, i) != shown) ListView_SetCheckState(list, i, shown);
+    }
+    g_app->updating_parts = false;
+}
+
+static void apply_part_choices() {
+    const auto& overrides = g_app->mesh_overrides;
+    render::set_mesh_overrides(overrides);
+    if (g_app->bgfx_model_loaded) gw2bgfxview::set_mesh_overrides(overrides);
+    const bool custom = !overrides.meshes.empty();
+    EnableWindow(g_app->hwnd_reset_parts, custom);
+    SetWindowTextW(g_app->hwnd_model_parts, custom ? L"Parts *" : L"Parts");
+    HWND variants = g_app->hwnd_model_variant;
+    auto variant = SendMessageW(g_app->hwnd_anim_combo, CB_GETITEMDATA, render::current_animation() + 1, 0);
+    SendMessageW(variants, CB_SETCURSEL, custom || variant <= 0 ? -1 : variant - 1, 0);
+    SendMessageW(variants, CB_SETCUEBANNER, 0, reinterpret_cast<LPARAM>(custom ? L"Custom parts" : L"Choose variant"));
+    refresh_part_checks();
+    InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
+    if (g_app->hwnd_model_bgfx) InvalidateRect(g_app->hwnd_model_bgfx, nullptr, FALSE);
+}
+
+void toggle_model_part(int row, bool shown) {
+    if (row < 0 || row >= int(g_app->parts.size())) return;
+    for (auto index : g_app->parts[row].meshes) g_app->mesh_overrides.meshes[index] = shown;
+    apply_part_choices();
+}
+
+void reset_model_parts() {
+    g_app->mesh_overrides.meshes.clear();
+    apply_part_choices();
+}
+
 void select_model_animation(int clip) {
     // Both views decode valid clips in file order. Combo item 0 is bind pose.
     render::set_animation(clip);
     if (gw2bgfxview::character_race() < 0) gw2bgfxview::set_animation(clip);
     SendMessageW(g_app->hwnd_anim_combo, CB_SETCURSEL, clip + 1, 0);
-    auto variant = SendMessageW(g_app->hwnd_anim_combo, CB_GETITEMDATA, clip + 1, 0);
-    SendMessageW(g_app->hwnd_model_variant, CB_SETCURSEL, variant - 1, 0);
-    InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
-    if (g_app->hwnd_model_bgfx) InvalidateRect(g_app->hwnd_model_bgfx, nullptr, FALSE);
+    reset_model_parts();
 }
 
 void populate_animation_controls(const ModelPreview& model) {
@@ -307,8 +381,15 @@ void populate_animation_controls(const ModelPreview& model) {
     HWND clips = g_app->hwnd_anim_combo, variants = g_app->hwnd_model_variant;
     SendMessageW(clips, CB_RESETCONTENT, 0, 0);
     SendMessageW(variants, CB_RESETCONTENT, 0, 0);
+    g_app->updating_parts = true;
+    g_app->parts = model_parts(model);
+    ListView_DeleteAllItems(g_app->hwnd_part_list);
+    for (const auto& part : g_app->parts)
+        lv_add_row(g_app->hwnd_part_list, 0, part.label.c_str());
+    g_app->updating_parts = false;
     if (!render::has_skeleton()) {
         gw2bgfxview::set_animation(-1);
+        reset_model_parts();
         return;
     }
 
@@ -329,7 +410,11 @@ void populate_animation_controls(const ModelPreview& model) {
         for (int clip : variant.clips)
             SendMessageW(clips, CB_SETITEMDATA, clip + 1, row + 1);
     }
-    select_model_animation(-1);
+    // Some models have no visible preset in bind pose. Start on the first
+    // authored configuration in that case instead of stacking every variant.
+    const bool missingRest = SendMessageW(variants, CB_GETCOUNT, 0, 0) > 1 &&
+                             SendMessageW(clips, CB_GETITEMDATA, 0, 0) == 0;
+    select_model_animation(missingRest ? int(SendMessageW(variants, CB_GETITEMDATA, 0, 0)) - 1 : -1);
 }
 
 // The LOD/texture controls target this submesh: combo item 0 = "All submeshes"

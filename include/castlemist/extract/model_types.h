@@ -181,6 +181,7 @@ struct GameMaterial {
 
 /// @brief One drawable submesh: vertices, LOD index sets and its material slot.
 struct ModelMeshCPU {
+    uint32_t sourceIndex = 0; ///< Original GEOM slot, shared by both preview renderers.
     uint64_t visBone = 0;
     std::vector<GVertex> vertices;                 ///< Shared vertex buffer for every LOD.
     std::vector<uint32_t> indices;                 ///< LOD0 (full detail).

@@ -172,6 +172,9 @@ constexpr UINT_PTR ID_MODEL_SPEED = 2136;
 constexpr UINT_PTR ID_MODEL_SOUND = 2137;
 constexpr UINT_PTR ID_MODEL_VOLUME = 2138;
 constexpr UINT_PTR ID_MODEL_VARIANT = 2139;
+constexpr UINT_PTR ID_MODEL_PARTS = 2140;
+constexpr UINT_PTR ID_PART_LIST = 2141;
+constexpr UINT_PTR ID_RESET_PARTS = 2142;
 constexpr UINT_PTR ID_ANIM_COMBO = 2050;
 constexpr UINT_PTR ID_ANIM_PLAY = 2051;
 constexpr UINT_PTR ID_LAYER_PROP = 2052;
@@ -270,6 +273,12 @@ struct ExtractResult {
 inline HINSTANCE g_hinstance = nullptr;
 inline HMENU g_file_menu = nullptr;
 inline HMENU g_theme_menu = nullptr;  // View > Theme, for the radio mark
+
+struct ModelPart {
+    std::wstring label;
+    uint64_t bone = 0;
+    std::vector<uint32_t> meshes; // original GEOM slots
+};
 
 struct AppState {
     Gw2Dat data_gw2;
@@ -385,6 +394,12 @@ struct AppState {
     HWND hwnd_skel_toggle = nullptr;
     HWND hwnd_anim_combo = nullptr;
     HWND hwnd_model_variant = nullptr;
+    HWND hwnd_model_parts = nullptr;
+    HWND hwnd_part_list = nullptr;
+    HWND hwnd_reset_parts = nullptr;
+    std::vector<ModelPart> parts;
+    model::MeshOverrides mesh_overrides;
+    bool updating_parts = false;
     HWND hwnd_anim_play = nullptr;
     HWND hwnd_model_speed = nullptr;
     HWND hwnd_model_sound = nullptr;
@@ -555,6 +570,10 @@ struct ModelVariant {
     std::vector<int> clips; // equivalent mesh states, including -1 for bind pose
 };
 std::vector<ModelVariant> model_variants(const ModelPreview& model);
+std::vector<ModelPart> model_parts(const ModelPreview& model);
+void refresh_part_checks();
+void toggle_model_part(int row, bool shown);
+void reset_model_parts();
 void populate_animation_controls(const ModelPreview& model);
 void select_model_animation(int clip);
 int lod_target_submesh();

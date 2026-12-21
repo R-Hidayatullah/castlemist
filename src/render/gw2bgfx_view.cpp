@@ -44,6 +44,7 @@ std::vector<std::string> equipment_bone_names(Slot) { return {}; }
 int base_draw_count() { return 0; }
 bool base_draw_visible(int) { return false; }
 void set_base_draw_visible(int, bool) {}
+void set_mesh_overrides(const model::MeshOverrides&) {}
 void request_frame() {}
 const std::vector<uint32_t>& captured_frame() { static const std::vector<uint32_t> empty; return empty; }
 void orbit(float, float) {}
@@ -294,6 +295,7 @@ struct Part {
     Equipment item;
     render::ParticleSystem effects;
     mdl::VisibilityBank visibility;
+    mdl::MeshOverrides overrides;
     bool effectsStarted = false;
     std::vector<Draw> draws;
     std::map<std::pair<uint32_t, bool>, bgfx::TextureHandle> texByFileId;
@@ -1046,7 +1048,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
 
         Draw d;
         d.visBone = gs.visBone;
-        d.meshIndex = mesh;
+        d.meshIndex = particle ? mesh : gs.sourceIndex;
         d.sortLayer = mat->sortLayer;
         d.sortOrder = mat->sortOrder;
         d.materialIndex = gs.materialIndex;
@@ -1645,6 +1647,9 @@ bool base_draw_visible(int draw) {
 void set_base_draw_visible(int draw, bool visible) {
     if (draw >= 0 && draw < base_draw_count()) g.body->draws[draw].visible = visible;
 }
+void set_mesh_overrides(const mdl::MeshOverrides& overrides) {
+    if (g.body && g.race < 0) g.body->overrides = overrides;
+}
 
 namespace {
 const mdl::Visibility& activeVisibility(const Part& part) {
@@ -1834,7 +1839,9 @@ void render() {
     std::vector<float> palette;
     for (const auto& [part, draw] : g.ordered) {
         const Draw& d = *draw;
-        if (!d.visible || !activeVisibility(*part).shown(d.visBone, phase)) continue;
+        if (!d.visible) continue;
+        if (!d.particles && !part->overrides.shown(uint32_t(d.meshIndex), d.visBone, activeVisibility(*part), phase))
+            continue;
         const bool attached = part->socket >= 0;
         const float* world = attached ? part->world : g.world;
         const auto& pose = attached ? part->pose : g.pose;
