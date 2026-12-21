@@ -19,6 +19,8 @@
 #include "test_framework.h"
 
 #include "castlemist/extract/entry_extractor.h"
+#include "castlemist/extract/composite.h"
+#include "castlemist/db/index_db.h"
 #include "castlemist/extract/texture_source.h"
 #include "castlemist/format/struct_template.h"
 #include "castlemist/format/chat_link.h"
@@ -29,6 +31,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -102,6 +105,38 @@ ExtractedEntry extract_base(uint32_t base_id) {
 }
 
 } // namespace
+
+CM_TEST(dat, decade_shoulders_use_default_dyes_only_on_the_diffuse_mask) {
+    using namespace castlemist;
+    const char* index = std::getenv("GW2_TEST_API_INDEX");
+    if (!index) SKIP("set GW2_TEST_API_INDEX to an index with skins and colors");
+    auto& dat = shared_dat();
+    std::string err;
+    CHECK(db::open(std::filesystem::path(index).wstring(), err));
+    struct CloseIndex { ~CloseIndex() { db::close(); } } close_index;
+    auto base = get_by_base_id(dat, 2723277);
+    CHECK(base);
+    auto catalog = extract::composite::catalog(dat);
+    int race = -1;
+    auto piece = extract::composite::findModel(dat, *catalog, base, race);
+    CHECK(piece && piece->dye_masks[0]);
+    auto raw = extract::composite::assemble(dat, *catalog, *piece, race, 0, 0, false);
+    auto dyed = extract::composite::assemble(dat, *catalog, *piece, race, 0);
+    CHECK(!raw.texture.rgba.empty());
+    CHECK_EQ(dyed.texture.rgba.size(), raw.texture.rgba.size());
+    // The first mask covers the whole sheet, with the trim layered over it.
+    size_t steel = 0;
+    for (size_t p = 0; p < raw.texture.rgba.size(); p += 4) {
+        const auto* src = raw.texture.rgba.data() + p;
+        const auto* dst = dyed.texture.rgba.data() + p;
+        CHECK_EQ(src[3], dst[3]);
+        if (src[0] > src[1] + 25 && dst[2] >= dst[0] && dst[1] > src[1]) ++steel;
+    }
+    CHECK(steel > 100);
+    auto normals = extract::composite::assemble(dat, *catalog, *piece, race, 1);
+    CHECK(!normals.texture.rgba.empty());
+    CHECK(normals.texture.rgba == extract::composite::assemble(dat, *catalog, *piece, race, 1, 0, false).texture.rgba);
+}
 
 CM_TEST(dat, resolves_weapon_skin_links_through_shared_file_refs) {
     auto& dat = shared_dat();

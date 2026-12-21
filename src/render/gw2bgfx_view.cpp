@@ -1363,7 +1363,8 @@ void uploadSkin(Part& part) {
 void buildAtlas(Gw2Dat& dat, Part& part, const detail::Component& piece, int race, bool glow) {
     for (int channel = 0; channel < (glow ? 3 : 2); ++channel) {
         if ((channel == 0 && part.item.baseAtlas) || (channel == 1 && part.item.normalAtlas)) continue;
-        auto layer = extract::composite::assemble(dat, *g.catalog, piece, race, channel, equipped(Slot::Face).fileId);
+        auto layer = extract::composite::assemble(dat, *g.catalog, piece, race, channel,
+                                                  equipped(Slot::Face).fileId, part.item.color == CLR_INVALID);
         auto& atlas = layer.texture.rgba;
         if (atlas.empty()) continue;
         trace(" composite %s file %u channel %d base %u\n", detail::componentName(piece.token).c_str(),

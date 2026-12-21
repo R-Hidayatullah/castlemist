@@ -96,6 +96,40 @@ static void do_choose_accent(HWND hwnd) {
     }
 }
 
+static void choose_image_background(HWND hwnd) {
+    enum : UINT { Checker = 1, Black, White, Custom };
+    static UINT selected = Checker;
+    static COLORREF color = RGB(128, 128, 128);
+    static COLORREF palette[16]{};
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    AppendMenuW(menu, MF_STRING, Checker, L"Checkerboard");
+    AppendMenuW(menu, MF_STRING, Black, L"Black");
+    AppendMenuW(menu, MF_STRING, White, L"White");
+    AppendMenuW(menu, MF_STRING, Custom, L"Custom color...");
+    CheckMenuRadioItem(menu, Checker, Custom, selected, MF_BYCOMMAND);
+    RECT button{};
+    GetWindowRect(g_app->hwnd_image_background, &button);
+    UINT choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, button.left, button.bottom,
+                                 0, hwnd, nullptr);
+    DestroyMenu(menu);
+    if (!choice) return;
+    if (choice == Custom) {
+        CHOOSECOLORW picker{};
+        picker.lStructSize = sizeof(picker);
+        picker.hwndOwner = hwnd;
+        picker.rgbResult = color;
+        picker.lpCustColors = palette;
+        picker.Flags = CC_FULLOPEN | CC_RGBINIT;
+        if (!ChooseColorW(&picker)) return;
+        color = picker.rgbResult;
+    }
+    selected = choice;
+    const COLORREF colors[] = {CLR_INVALID, RGB(0, 0, 0), RGB(255, 255, 255), color};
+    gfx::set_image_background(colors[choice - Checker]);
+    gfx::render();
+}
+
 LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     switch (msg) {
     case WM_CTLCOLORSTATIC:
@@ -598,6 +632,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             SendMessageW(g_app->hwnd_alpha, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
         SendMessageW(g_app->hwnd_alpha, CB_SETCURSEL,
                      static_cast<WPARAM>(castlemist::gfx::image_view()), 0);
+        g_app->hwnd_image_background = CreateWindowExW(
+            0, L"BUTTON", L"Background...", WS_CHILD | WS_TABSTOP, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(ID_IMAGE_BACKGROUND), g_hinstance, nullptr);
 
         // Model preview surface (its own D3D device/swapchain) + mode buttons.
         g_app->hwnd_model = CreateWindowExW(WS_EX_CLIENTEDGE, kModelClassName, L"",
@@ -1294,6 +1331,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             return 0;
         case ID_FIT:
             fit_view();
+            return 0;
+        case ID_IMAGE_BACKGROUND:
+            if (HIWORD(wparam) == BN_CLICKED) choose_image_background(hwnd);
             return 0;
         case ID_ALPHA_TOGGLE:
             if (HIWORD(wparam) == CBN_SELCHANGE) {

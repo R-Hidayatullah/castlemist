@@ -4,6 +4,9 @@
 #include "castlemist/native/gw2dat.h"
 
 #include <sqlite3.h>
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <fstream>
 #include <memory>
@@ -35,66 +38,157 @@ void exec(sqlite3* db, const char* sql) {
         throw std::runtime_error(sqlite3_errmsg(db));
 }
 
-uint32_t icon_id(const unsigned char* text) {
-    if (!text) return 0;
-    std::string_view url(reinterpret_cast<const char*>(text));
-    if (!url.starts_with("https://render.guildwars2.com/file/")) return 0;
+using Json = nlohmann::json;
+
+// Only these endpoints have verified numeric cntc data IDs. Other endpoints
+// use their path as the type, so e.g. specialization 1 cannot join item 1.
+constexpr struct { int type; std::string_view name; } endpoints[] = {
+    {66, "skins"}, {35, "items"}, {51, "outfits"}, {302, "mounts/skins"},
+    {64, "skills"}, {0, "achievements"}, {45, "maps"}, {9, "colors"}
+};
+
+uint32_t render_id(std::string_view url) {
+    if (!url.starts_with("https://render.guildwars2.com/file/") &&
+        !url.starts_with("http://render.guildwars2.com/file/")) return 0;
+    url = url.substr(0, url.find_first_of("?#"));
     url.remove_prefix(url.rfind('/') + 1);
     uint32_t id = 0;
     auto [end, ec] = std::from_chars(url.data(), url.data() + url.size(), id);
-    return ec == std::errc{} && std::string_view(end, url.data() + url.size()) == ".png" ? id : 0;
+    std::string_view ext(end, url.data() + url.size());
+    return ec == std::errc{} && (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".dds") ? id : 0;
 }
 
-// Keep the endpoint with the numeric ID. The same ID can name many unrelated
-// objects. These are the public dataId mappings in upstream content_kind().
-constexpr struct { int type; const char* path; } endpoints[] = {
-    {66, "skins/all_skins.json"}, {35, "data/items.json"}, {51, "data/outfits.json"},
-    {302, "data/mounts__skins.json"}, {64, "data/skills.json"}, {0, "data/achievements.json"},
-    {45, "data/maps.json"}
-};
+std::string field(const Json& obj, const char* key) {
+    auto it = obj.find(key);
+    return it != obj.end() && it->is_string() ? it->get<std::string>() : "";
+}
+
+// Keep array positions and nested names (e.g. mastery levels). Public IDs
+// such as minor_traits[] are not archive file IDs.
+void collect_images(const Json& node, const std::string& path, const std::string& name,
+                    std::vector<std::pair<uint32_t, std::string>>& images) {
+    if (node.is_string()) {
+        if (auto id = render_id(node.get_ref<const std::string&>()))
+            images.emplace_back(id, name.empty() ? path : path + " - " + name);
+    } else if (node.is_structured()) {
+        auto nested = path.empty() ? "" : field(node, "name");
+        if (nested.empty()) nested = name;
+        for (auto& [key, child] : node.items())
+            collect_images(child, path.empty() ? key : path + "." + key, nested, images);
+    }
+}
+
+void bind_text(sqlite3_stmt* st, int index, std::string_view value) {
+    if (sqlite3_bind_text(st, index, value.data(), int(value.size()), SQLITE_TRANSIENT) != SQLITE_OK)
+        throw std::runtime_error(sqlite3_errmsg(sqlite3_db_handle(st)));
+}
+
+// Commerce dumps can be hundreds of MB of prices. Scan unknown endpoints
+// with bounded memory before allocating a JSON document.
+bool contains_render_url(std::ifstream& stream) {
+    constexpr std::string_view host = "render.guildwars2.com";
+    std::array<char, 65536> buf;
+    size_t overlap = 0;
+    while (stream) {
+        stream.read(buf.data() + overlap, buf.size() - overlap);
+        size_t n = overlap + stream.gcount();
+        if (std::string_view(buf.data(), n).find(host) != std::string_view::npos) return true;
+        if (!stream) break;
+        overlap = std::min(n, host.size() - 1);
+        std::copy_n(buf.data() + n - overlap, overlap, buf.data());
+    }
+    return false;
+}
 
 void read_dump(sqlite3* db, fs::path dir) {
     if (fs::is_directory(dir / "gw2_data")) dir /= "gw2_data";
-    auto insert = prepare(db, "INSERT OR REPLACE INTO api_objects VALUES(?,?,?,?,?)");
+    auto insert = prepare(db, "INSERT OR REPLACE INTO api_objects VALUES(?,?,?,?,?,?)");
+    auto image = prepare(db, "INSERT OR IGNORE INTO images VALUES(?,?,?,?)");
     int total = 0;
-    for (auto [type, file] : endpoints) {
-        fs::path path = dir / file;
-        if (type == 66 && !fs::exists(path)) path = dir / "data/skins.json";
-        if (!fs::exists(path)) continue;
+    std::vector<fs::path> paths;
+    for (const auto& file : fs::recursive_directory_iterator(dir))
+        if (file.is_regular_file() && file.path().extension() == ".json" &&
+            !file.path().filename().string().starts_with('_')) paths.push_back(file.path());
+    std::sort(paths.begin(), paths.end());
+    for (const auto& path : paths) {
+        auto relative = path.lexically_relative(dir).replace_extension().generic_string();
+        if (relative.starts_with("data/")) relative.erase(0, 5);
+        if (relative.starts_with("skins/") || relative == "all_skins") relative = "skins";
+        for (auto pos = relative.find("__"); pos != std::string::npos; pos = relative.find("__"))
+            relative.replace(pos, 2, "/");
+        int type = -1;
+        for (const auto& ep : endpoints) if (relative == ep.name) type = ep.type;
+
         std::ifstream stream(path, std::ios::binary | std::ios::ate);
-        auto size = stream.tellg();
-        if (size <= 0 || size > 256 * 1024 * 1024) throw std::runtime_error(std::string("Invalid size: ") + file);
-        std::string json(size_t(size), '\0');
+        const auto size = stream.tellg();
+        if (size < 0) throw std::runtime_error("Cannot read " + path.string());
         stream.seekg(0);
-        if (!stream.read(json.data(), size)) throw std::runtime_error(std::string("Cannot read ") + file);
+        if (type < 0) {
+            if (!contains_render_url(stream)) {
+                if (stream.bad()) throw std::runtime_error("Cannot read " + path.string());
+                continue;
+            }
+            stream.clear();
+            stream.seekg(0);
+        }
+        if (size > 256 * 1024 * 1024) throw std::runtime_error("JSON too large: " + path.string());
+        std::string json(size_t(size), '\0');
+        if (!stream.read(json.data(), size)) throw std::runtime_error("Cannot read " + path.string());
+        // Materialize one object at a time, particularly for items.json.
         auto rows = prepare(db, R"(
-            SELECT json_extract(value,'$.id'), json_extract(value,'$.name'),
-                   json_extract(value,'$.default_skin'), json_extract(value,'$.icon')
-            FROM json_each(?) WHERE typeof(key)='integer' AND type='object'
+            SELECT value FROM json_each(CASE json_type(?1) WHEN 'object' THEN json_array(json(?1)) ELSE ?1 END)
+            WHERE type='object'
         )");
         if (sqlite3_bind_text(rows.get(), 1, json.data(), int(json.size()), SQLITE_STATIC) != SQLITE_OK)
             throw std::runtime_error(sqlite3_errmsg(db));
-        int count = 0;
+        int row = 0;
         while (step(rows.get())) {
-            auto id = sqlite3_column_int64(rows.get(), 0);
-            if (sqlite3_column_type(rows.get(), 0) != SQLITE_INTEGER || id <= 0 || id > UINT32_MAX ||
-                sqlite3_column_type(rows.get(), 1) != SQLITE_TEXT || !sqlite3_column_bytes(rows.get(), 1)) continue;
+            ++row;
+            auto obj = Json::parse(reinterpret_cast<const char*>(sqlite3_column_text(rows.get(), 0)));
+            const auto id = obj.find("id");
+            const bool numeric = id != obj.end() && id->is_number_unsigned() && *id <= UINT32_MAX;
+            if (type >= 0 && (!numeric || *id == 0)) continue;
+            auto name = field(obj, "name");
+            std::vector<std::pair<uint32_t, std::string>> images;
+            collect_images(obj, "", "", images);
+            if (images.empty() && (type < 0 || name.empty())) continue;
+            auto key = field(obj, "id");
+            if (key.empty()) key = numeric ? id->dump() : "#" + std::to_string(row);
+            if (name.empty()) name = relative + " " + key;
+            auto bind_key = [&](sqlite3_stmt* st) {
+                if (type >= 0) sqlite3_bind_int(st, 1, type);
+                else bind_text(st, 1, relative);
+                if (numeric) sqlite3_bind_int64(st, 2, id->get<uint32_t>());
+                else bind_text(st, 2, key);
+            };
             auto st = insert.get();
-            sqlite3_bind_int(st, 1, type);
-            sqlite3_bind_int64(st, 2, id);
-            sqlite3_bind_value(st, 3, sqlite3_column_value(rows.get(), 1));
-            sqlite3_bind_int64(st, 4, type == 35 ? sqlite3_column_int64(rows.get(), 2) : 0);
-            sqlite3_bind_int64(st, 5, icon_id(sqlite3_column_text(rows.get(), 3)));
+            bind_key(st);
+            bind_text(st, 3, name);
+            auto skin = obj.find("default_skin");
+            sqlite3_bind_int64(st, 4, type == 35 && skin != obj.end() && skin->is_number_unsigned() &&
+                                        *skin <= UINT32_MAX ? skin->get<uint32_t>() : 0);
+            bind_text(st, 5, relative);
+            if (type == 9) bind_text(st, 6, obj.dump());
+            else if (type == 66 && obj.contains("details") && obj["details"].contains("dye_slots"))
+                bind_text(st, 6, obj["details"]["dye_slots"].dump());
+            else sqlite3_bind_null(st, 6);
             step(st);
-            ++count;
+            ++total;
+            for (const auto& [file, role] : images) {
+                bind_key(image.get());
+                sqlite3_bind_int64(image.get(), 3, file);
+                bind_text(image.get(), 4, role);
+                step(image.get());
+            }
         }
-        if (!count) throw std::runtime_error(std::string("No named records in ") + file);
-        total += count;
     }
-    if (!total) throw std::runtime_error("Select gw2_data containing skins/all_skins.json or data/items.json.");
+    if (!total) throw std::runtime_error("No usable API records in the selected folder.");
 }
 
 void read_archive(sqlite3* db) {
+    auto needed = prepare(db, "SELECT 1 FROM api_objects WHERE typeof(type)='integer' LIMIT 1");
+    if (!step(needed.get())) return;
+    needed.reset();
     Gw2Dat dat;
     auto meta = prepare(db, "SELECT value FROM meta WHERE key='dat_path'");
     if (!step(meta.get()) || !sqlite3_column_text(meta.get(), 0)) throw std::runtime_error("Missing index archive path");
@@ -150,11 +244,13 @@ bool import_api(const fs::path& index, const fs::path& dump, std::string& report
             BEGIN IMMEDIATE;
             DROP TABLE IF EXISTS api_assets;
             DROP TABLE IF EXISTS api_objects;
-            CREATE TABLE api_objects(type INTEGER, data_id INTEGER, name TEXT NOT NULL, skin_id INTEGER,
-                icon INTEGER, PRIMARY KEY(type,data_id)) WITHOUT ROWID;
-            CREATE TABLE api_assets(type INTEGER, data_id INTEGER, file_id INTEGER,
-                PRIMARY KEY(type,data_id,file_id)) WITHOUT ROWID;
-            CREATE TEMP TABLE refs(type INTEGER, data_id INTEGER, idx INTEGER,
+            CREATE TABLE api_objects(type, data_id, name TEXT NOT NULL, skin_id,
+                endpoint TEXT NOT NULL, dyes TEXT, PRIMARY KEY(type,data_id)) WITHOUT ROWID;
+            CREATE TABLE api_assets(type, data_id, file_id INTEGER, role TEXT NOT NULL,
+                PRIMARY KEY(type,data_id,file_id,role)) WITHOUT ROWID;
+            CREATE TEMP TABLE images(type, data_id, file_id INTEGER, role TEXT,
+                PRIMARY KEY(type,data_id,file_id,role)) WITHOUT ROWID;
+            CREATE TEMP TABLE refs(type, data_id, idx INTEGER,
                 PRIMARY KEY(type,data_id,idx)) WITHOUT ROWID;
             CREATE TEMP TABLE shared(idx INTEGER PRIMARY KEY, file_id INTEGER);
         )");
@@ -162,16 +258,18 @@ bool import_api(const fs::path& index, const fs::path& dump, std::string& report
         read_archive(raw);
         exec(raw, R"(
             INSERT OR IGNORE INTO api_assets
-                SELECT type,data_id,file_id FROM api_objects JOIN refs USING(type,data_id)
-                JOIN shared USING(idx) JOIN file_ids USING(file_id);
+                SELECT i.* FROM images i JOIN file_ids USING(file_id)
+                JOIN entries e USING(base_id) WHERE e.type IN ('texture','dds','png','jpeg');
             INSERT OR IGNORE INTO api_assets
-                SELECT o.type,o.data_id,f.file_id FROM api_objects o
+                SELECT type,data_id,file_id,'' FROM api_objects JOIN refs USING(type,data_id)
+                JOIN shared USING(idx) JOIN file_ids USING(file_id)
+                WHERE NOT EXISTS (SELECT 1 FROM images i WHERE i.type=api_objects.type
+                    AND i.data_id=api_objects.data_id AND i.file_id=shared.file_id);
+            INSERT OR IGNORE INTO api_assets
+                SELECT o.type,o.data_id,f.file_id,'' FROM api_objects o
                 CROSS JOIN refs r ON r.type=66 AND r.data_id=o.skin_id
                 JOIN shared s USING(idx) JOIN file_ids f USING(file_id)
                 JOIN entries e USING(base_id) WHERE o.type=35 AND e.container='MODL';
-            INSERT OR IGNORE INTO api_assets
-                SELECT o.type,o.data_id,o.icon FROM api_objects o JOIN file_ids f ON f.file_id=o.icon
-                JOIN entries e USING(base_id) WHERE e.type IN ('texture','dds','png','jpeg');
             CREATE INDEX api_by_file ON api_assets(file_id);
         )");
         auto stats = prepare(raw, R"(

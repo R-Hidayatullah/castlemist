@@ -126,6 +126,7 @@ void layout_children(int client_w, int client_h) {
     ShowWindow(g_app->hwnd_rotate, show_still ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_fit, show_still ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_alpha, show_still ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_image_background, show_still ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_video_play, show_video ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_video_stop, show_video ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_video_loop, show_video ? SW_SHOW : SW_HIDE);
@@ -264,6 +265,19 @@ void layout_children(int client_w, int client_h) {
         int clist_w = content_mode ? (clist_col_w + kSplitterThickness) : 0;
         int pane_x = middle_x + (content_mode ? clist_w + kGap : 0);
         int pane_w = middle_w - (content_mode ? clist_w + kGap : 0);
+        // Wrap the preview controls before positioning the surface below them.
+        struct TB { HWND h; int w; int ch; int yPad; };
+        auto layout_toolbar = [&](const std::vector<TB>& tb) {
+            int rowLeft = pane_x + kGap;
+            int right = pane_x + pane_w - kGap;
+            int fx = rowLeft, fy = content_y + 3, rows = 1;
+            for (const auto& it : tb) {
+                if (fx > rowLeft && fx + it.w > right) { fx = rowLeft; fy += kToolbarHeight; rows++; }
+                MoveWindow(it.h, fx, fy + it.yPad, it.w, it.ch, TRUE);
+                fx += it.w + kGap;
+            }
+            return rows * kToolbarHeight;
+        };
         auto place_button = [&](HWND h, int slot) {
             MoveWindow(h, pane_x + kGap + (kButtonW + kGap) * slot, content_y + 3, kButtonW, kButtonH, TRUE);
         };
@@ -298,12 +312,16 @@ void layout_children(int client_w, int client_h) {
                 MoveWindow(g_app->hwnd_video_seek, vx, content_y + 3, vseek_w, kButtonH, TRUE);
                 MoveWindow(g_app->hwnd_video_time, vx + vseek_w + kGap, content_y + 3, vtime_w, kButtonH, TRUE);
             } else {
-                place_button(g_app->hwnd_zoom_in, 0);
-                place_button(g_app->hwnd_zoom_out, 1);
-                place_button(g_app->hwnd_rotate, 2);
-                place_button(g_app->hwnd_fit, 3);
-                MoveWindow(g_app->hwnd_alpha, pane_x + kGap + (kButtonW + kGap) * 4,
-                           content_y + 3, 124, 120, TRUE);
+                const int toolbar_h = layout_toolbar({
+                    {g_app->hwnd_zoom_in, kButtonW, kButtonH, 0},
+                    {g_app->hwnd_zoom_out, kButtonW, kButtonH, 0},
+                    {g_app->hwnd_rotate, kButtonW, kButtonH, 0},
+                    {g_app->hwnd_fit, kButtonW, kButtonH, 0},
+                    {g_app->hwnd_alpha, 124, 120, 0},
+                    {g_app->hwnd_image_background, 116, kButtonH, 0}
+                });
+                surface_y = content_y + toolbar_h;
+                surface_h = std::max(0, content_h - toolbar_h);
             }
             MoveWindow(g_app->hwnd_preview, pane_x, surface_y, pane_w, surface_h, TRUE);
             layout_video_subtitle();
@@ -313,11 +331,6 @@ void layout_children(int client_w, int client_h) {
             // real Present() -- force one immediately so resizes never look stale.
             castlemist::gfx::render();
         } else if (show_model || character) {
-            // Wrapping toolbar: lay every visible control out left-to-right and wrap
-            // to a new row when it would overflow the pane, so on a narrow window
-            // ALL buttons stay visible (no more controls clipped off the right edge).
-            // The 3D surface then starts below however many rows the toolbar used.
-            struct TB { HWND h; int w; int ch; int yPad; };
             const int comboH = 240; // combobox height param drives its dropdown list
             std::vector<TB> tb;
             if (!character) {
@@ -377,15 +390,7 @@ void layout_children(int client_w, int client_h) {
                 tb.push_back({g_app->hwnd_gizmo_grid, 44, kButtonH, 0});
                 tb.push_back({g_app->hwnd_gizmo_reset, 68, kButtonH, 0});
             }
-            int rowLeft = pane_x + kGap;
-            int right = pane_x + pane_w - kGap;
-            int fx = rowLeft, fy = content_y + 3, rows = 1;
-            for (const auto& it : tb) {
-                if (fx > rowLeft && fx + it.w > right) { fx = rowLeft; fy += kToolbarHeight; rows++; }
-                MoveWindow(it.h, fx, fy + it.yPad, it.w, it.ch, TRUE);
-                fx += it.w + kGap;
-            }
-            int toolbar_h = rows * kToolbarHeight;
+            int toolbar_h = layout_toolbar(tb);
             int surf_y = content_y + toolbar_h;
             int surf_h = std::max(0, content_h - toolbar_h);
             if (show_parts) {

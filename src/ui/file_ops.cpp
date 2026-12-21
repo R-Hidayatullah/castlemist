@@ -196,7 +196,7 @@ void on_api_done(HWND hwnd, bool ok) {
     }
     if (db::index_path() == api_path) {
         refresh_api_catalog();
-        if (g_app->has_loaded_entry && g_app->current_entry.kind == PreviewKind::Content)
+        if (g_app->has_loaded_entry)
             on_entry_selected(g_app->current_mft_index);
     }
     SetWindowTextA(g_app->hwnd_status_label, api_report.c_str());

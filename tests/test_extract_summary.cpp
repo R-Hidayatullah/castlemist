@@ -9,9 +9,21 @@
 #include "test_framework.h"
 
 #include "internal.h"
+#include "dye.h"
 
 #include <string>
 #include <vector>
+
+CM_TEST(armor, dye_matrix_matches_burnished_steel_cloth_and_preserves_alpha) {
+    castlemist::extract::DyeTransform dye({7, 1, 210, 0.0625f, 1.28906f});
+    const uint8_t base[] = {128, 26, 26, 93};
+    uint8_t result[] = {128, 26, 26, 93};
+    dye.blend(base, result, 0);
+    CHECK(result[0] == 128 && result[1] == 26 && result[2] == 26);
+    dye.blend(base, result, 255);
+    CHECK(result[0] == 91 && result[1] == 95 && result[2] == 99);
+    CHECK_EQ(result[3], 93);
+}
 
 using namespace castlemist::extract;
 

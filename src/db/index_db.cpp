@@ -91,29 +91,99 @@ ApiCatalog load_api_catalog() {
     sqlite3_stmt* st = nullptr;
     // A single pass for all MFT and cntc rows. Prefer a wardrobe name to one
     // of the many items which may share the model or icon.
-    const char* sql = R"(
+    const bool roles = table_has_column("api_assets", "role");
+    std::string sql = R"(
         SELECT o.type,o.data_id,o.name,f.base_id,f.file_id,
             e.container='MODL' AND EXISTS (SELECT 1 FROM chunks c
-                WHERE c.base_id=f.base_id AND c.fourcc='GEOM')
+                WHERE c.base_id=f.base_id AND c.fourcc='GEOM'),
+    )";
+    sql += roles ? "a.role" : "''";
+    sql += R"(
         FROM api_objects o LEFT JOIN api_assets a USING(type,data_id)
         LEFT JOIN file_ids f USING(file_id) LEFT JOIN entries e USING(base_id)
-        ORDER BY o.type=66 DESC,o.type,o.data_id
+        ORDER BY
     )";
-    if (sqlite3_prepare_v2(g_db, sql, -1, &st, nullptr) == SQLITE_OK) {
+    if (roles) sql += "CASE WHEN a.role LIKE '%.%' THEN 2 WHEN a.role<>'' THEN 0 ELSE 1 END,";
+    sql += "o.type=66 DESC,o.type,o.data_id,7";
+    if (sqlite3_prepare_v2(g_db, sql.c_str(), -1, &st, nullptr) == SQLITE_OK) {
         while (sqlite3_step(st) == SQLITE_ROW) {
-            auto type = uint32_t(sqlite3_column_int64(st, 0));
-            auto id = uint32_t(sqlite3_column_int64(st, 1));
+            bool content = sqlite3_column_type(st, 0) == SQLITE_INTEGER;
+            auto type = content ? uint32_t(sqlite3_column_int64(st, 0)) : 0;
+            auto id = content ? uint32_t(sqlite3_column_int64(st, 1)) : 0;
             auto name = static_cast<const wchar_t*>(sqlite3_column_text16(st, 2));
             if (!name || !*name) continue;
-            catalog.names.try_emplace(ApiCatalog::key(type, id), name);
+            if (content) catalog.names.try_emplace(ApiCatalog::key(type, id), name);
             auto base = uint32_t(sqlite3_column_int64(st, 3));
-            if (base) catalog.labels.try_emplace(base, name);
+            if (base) {
+                auto [it, added] = catalog.labels.try_emplace(base, name);
+                auto role = static_cast<const wchar_t*>(sqlite3_column_text16(st, 6));
+                if (added && role && *role) it->second.append(L" [").append(role).append(L"]");
+            }
             if (type == 35 && sqlite3_column_int(st, 5))
                 catalog.item_models[id].push_back(uint32_t(sqlite3_column_int64(st, 4)));
         }
     }
     sqlite3_finalize(st);
     return catalog;
+}
+
+std::wstring api_references(uint32_t base_id) {
+    std::wstring result;
+    sqlite3_stmt* st = nullptr;
+    const char* sql = R"(
+        SELECT DISTINCT o.name || CASE WHEN a.role='' THEN '' ELSE ' [' || a.role || ']' END
+            || ' (' || o.endpoint || ' ' || o.data_id || ', file ' || a.file_id || ')'
+        FROM file_ids f JOIN api_assets a USING(file_id) JOIN api_objects o USING(type,data_id)
+        WHERE f.base_id=? ORDER BY 1
+    )";
+    if (g_db && sqlite3_prepare_v2(g_db, sql, -1, &st, nullptr) == SQLITE_OK) {
+        sqlite3_bind_int64(st, 1, base_id);
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            if (auto text = static_cast<const wchar_t*>(sqlite3_column_text16(st, 0)))
+                result.append(text).append(L"\r\n");
+        }
+    }
+    sqlite3_finalize(st);
+    return result;
+}
+
+DyeSlots default_dyes(uint32_t model_base, const std::wstring& race) {
+    DyeSlots slots{};
+    // Use the same first skin as the list. A race override replaces the
+    // entire array, including null slots. Never combine two skins' palettes.
+    const char* sql = R"(
+        WITH skin AS (
+            SELECT o.dyes FROM file_ids f CROSS JOIN api_assets a USING(file_id)
+            JOIN api_objects o USING(type,data_id)
+            WHERE f.base_id=?1 AND a.type=66 AND o.dyes IS NOT NULL
+            ORDER BY a.data_id LIMIT 1
+        ), shifts AS (
+            SELECT s.key AS slot, json_extract(c.dyes, '$.' || json_extract(s.value,'$.material')) AS dye
+            FROM skin, json_each(coalesce(json_extract(skin.dyes,'$.overrides.' || ?2),
+                                         json_extract(skin.dyes,'$.default'))) s
+            CROSS JOIN api_objects c ON c.type=9 AND c.data_id=json_extract(s.value,'$.color_id')
+            WHERE s.type='object' AND s.key BETWEEN 0 AND 3
+        )
+        SELECT slot, json_extract(dye,'$.brightness'), json_extract(dye,'$.contrast'),
+            json_extract(dye,'$.hue'), json_extract(dye,'$.saturation'), json_extract(dye,'$.lightness')
+        FROM shifts
+    )";
+    sqlite3_stmt* st = nullptr;
+    if (g_db && sqlite3_prepare_v2(g_db, sql, -1, &st, nullptr) == SQLITE_OK) {
+        sqlite3_bind_int64(st, 1, model_base);
+        sqlite3_bind_text16(st, 2, race.c_str(), -1, SQLITE_TRANSIENT);
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            bool valid = true;
+            for (int i = 1; i <= 5; ++i) {
+                int type = sqlite3_column_type(st, i);
+                valid &= type == SQLITE_FLOAT || type == SQLITE_INTEGER;
+            }
+            auto v = [&](int i) { return float(sqlite3_column_double(st, i)); };
+            if (valid) slots[sqlite3_column_int(st, 0)] = DyeShift{v(1), v(2), v(3), v(4), v(5)};
+        }
+    }
+    sqlite3_finalize(st);
+    return slots;
 }
 
 std::wstring dat_path() {
@@ -185,7 +255,10 @@ std::vector<uint32_t> query_base_ids(const std::string& type, const std::string&
     if (content.named_models || !content.api_name.empty()) {
         sql += " AND base_id IN (SELECT f.base_id FROM api_objects o JOIN api_assets a USING(type,data_id)"
                " JOIN file_ids f USING(file_id)";
-        if (!content.api_name.empty()) sql += " WHERE instr(lower(o.name),lower(?))>0";
+        if (!content.api_name.empty())
+            sql += table_has_column("api_assets", "role")
+                ? " WHERE instr(lower(o.name || ' ' || a.role),lower(?))>0"
+                : " WHERE instr(lower(o.name),lower(?))>0";
         sql += ")";
     }
     if (id_active) {

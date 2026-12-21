@@ -1,6 +1,7 @@
 #include "test_framework.h"
 
 #include "detail/equipment.h"
+#include "castlemist/db/index_db.h"
 #include "detail/particles.h"
 #include "castlemist/render/model_renderer.h"
 #include "detail/composite.h"
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 
 namespace view = castlemist::gw2bgfxview;
@@ -269,6 +271,27 @@ CM_TEST(model_textures, prop_surfaces) {
             }
         }
     }
+}
+
+CM_TEST(model_textures, standalone_armor_defaults) {
+    const char* path = std::getenv("GW2_TEST_BGFX_DAT");
+    const char* index = std::getenv("GW2_TEST_API_INDEX");
+    if (!path || !index || !view::available()) SKIP("set GW2_TEST_BGFX_DAT and GW2_TEST_API_INDEX");
+    Gw2Dat dat;
+    load_dat_file(dat, path);
+    std::string error;
+    if (auto tpl = std::getenv("GW2_TEST_TEMPLATE"))
+        CHECK(castlemist::tpl::load_from_file(tpl, error));
+    HiddenWindow window;
+    CHECK(window.hwnd && view::initialize(window.hwnd));
+    auto base = get_by_base_id(dat, 2723277);
+    CHECK(base && view::set_model(dat, base - 1, error));
+    auto raw = frame("armor-base");
+    CHECK(castlemist::db::open(std::filesystem::path(index).wstring(), error));
+    struct CloseIndex { ~CloseIndex() { castlemist::db::close(); } } close_index;
+    CHECK(view::set_model(dat, base - 1, error));
+    auto dyed = frame("armor-default");
+    CHECK(different(raw, dyed) > 1000);
 }
 
 CM_TEST(model_textures, standalone_archive_frames) {

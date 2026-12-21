@@ -17,6 +17,7 @@ struct Component {
     uint64_t token;
     uint32_t model, overlap, color, normal;
     uint8_t type, layout;
+    std::array<uint32_t, 4> dye_masks{};
 };
 
 struct Race {
@@ -119,6 +120,8 @@ inline Catalog readCatalog(const std::vector<uint8_t>& bytes) {
             auto f = files + j*103;
             Component entry{r.bytes().u64(f), r.fileref(f+18), r.fileref(f+26),
                             r.fileref(f+74), r.fileref(f+82), r.u8(f+8), r.u8(f+102)};
+            for (size_t k = 0; k < entry.dye_masks.size(); ++k)
+                entry.dye_masks[k] = r.fileref(f+34+8*k);
             if (entry.layout < out.layouts.size() && regionIndex(entry.type) >= 0)
                 race.files.push_back(entry);
         }
@@ -151,6 +154,6 @@ struct Atlas {
 std::shared_ptr<const Catalog> catalog(Gw2Dat& dat);
 const Component* findModel(Gw2Dat& dat, const Catalog& catalog, uint32_t base, int& race);
 Atlas assemble(Gw2Dat& dat, const Catalog& catalog, const Component& piece, int race,
-               int channel, uint32_t face = 0);
+               int channel, uint32_t face = 0, bool use_default_dyes = true);
 
 } // namespace castlemist::extract::composite

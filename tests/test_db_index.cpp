@@ -11,11 +11,13 @@
 #include "test_framework.h"
 
 #include "castlemist/db/index_db.h"
+#include "castlemist/db/api_import.h"
 
 #include "sqlite3.h"
 
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <string>
 
 namespace {
@@ -85,6 +87,71 @@ CM_TEST(index_db, starts_closed) {
     CHECK_FALSE(castlemist::db::is_open());
     CHECK_EQ(castlemist::db::entry_count(), size_t{0});
     CHECK(castlemist::db::types().empty());
+}
+
+CM_TEST(index_db, dump_links_keep_roles_string_ids_and_shared_names) {
+    using namespace castlemist::db;
+    TempDb fixture("api_roles");
+    fixture.exec(kSchema);
+    fixture.exec("INSERT INTO file_ids VALUES(1012003,101),(1012057,103),(706,102);");
+    const std::filesystem::path folder = fixture.path() + ".dump";
+    std::filesystem::create_directories(folder / "data");
+    std::ofstream(folder / "data/specializations.json") << R"([
+        {"id":1,"name":"Dueling","major_traits":[706],
+         "icon":"https://render.guildwars2.com/file/A/1012003.png",
+         "background":"https://render.guildwars2.com/file/B/1012057.png"}
+    ])";
+    std::ofstream(folder / "data/pvp__heroes.json") << R"([
+        {"id":"hero","name":"Another name","skins":[{"name":"Gold",
+         "icon":"https://render.guildwars2.com/file/A/1012003.png"}]}
+    ])";
+    std::ofstream(folder / "data/files.json") << R"(["map_icon"])";
+    std::string report;
+    bool ok = import_api(fixture.path(), folder, report);
+    std::filesystem::remove(folder / "data/specializations.json");
+    std::filesystem::remove(folder / "data/pvp__heroes.json");
+    std::filesystem::remove(folder / "data/files.json");
+    std::filesystem::remove(folder / "data");
+    std::filesystem::remove(folder);
+    CHECK(ok);
+    CHECK(open(fixture.wpath(), report));
+    auto catalog = load_api_catalog();
+    CHECK(catalog.names.empty());
+    CHECK_EQ(catalog.labels.size(), size_t{2});
+    CHECK(catalog.labels.at(101) == L"Dueling [icon]");
+    CHECK(catalog.labels.at(103) == L"Dueling [background]");
+    CHECK(api_references(101).find(L"Another name [skins.0.icon - Gold]") != std::wstring::npos);
+    ContentFilter filter;
+    auto results = [&]() { return query_base_ids("", "", filter, 0, false, false, 10); };
+    filter.api_name = L"Dueling";
+    CHECK(results() == (std::vector<uint32_t>{101,103}));
+    filter.api_name = L"Another name";
+    CHECK(results() == std::vector<uint32_t>{101});
+    filter.api_name = L"Dueling background";
+    CHECK(results() == std::vector<uint32_t>{103});
+}
+
+CM_TEST(index_db, armor_dyes_preserve_slot_order_and_race_overrides) {
+    using namespace castlemist::db;
+    TempDb fixture("dye_slots");
+    fixture.exec(kSchema);
+    fixture.exec(R"(
+        CREATE TABLE api_objects(type, data_id, dyes TEXT);
+        CREATE TABLE api_assets(type, data_id, file_id INTEGER);
+        INSERT INTO api_assets VALUES(66,11018,2440959);
+        INSERT INTO api_objects VALUES(66,11018,
+          '{"default":[null,null,null,{"color_id":385,"material":"cloth"}],
+            "overrides":{"HumanMale":[{"color_id":385,"material":"metal"}]}}'),
+          (9,385,'{"cloth":{"brightness":7,"contrast":1,"hue":210,"saturation":0.0625,"lightness":1.28906},
+                   "metal":{"brightness":5,"contrast":1.25,"hue":210,"saturation":0.0625,"lightness":1.5625}}');
+    )");
+    std::string err;
+    CHECK(open(fixture.wpath(), err));
+    auto slots = default_dyes(100, L"HumanFemale");
+    CHECK(!slots[0] && slots[3] && slots[3]->brightness == 7);
+    slots = default_dyes(100, L"HumanMale");
+    CHECK(slots[0] && slots[0]->brightness == 5 && !slots[3]);
+    CHECK(!default_dyes(999, L"HumanMale")[0]);
 }
 
 CM_TEST(index_db, opening_a_missing_file_reports_an_error) {

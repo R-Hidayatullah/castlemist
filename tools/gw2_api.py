@@ -10,7 +10,13 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
-ENDPOINTS = ("skins", "items", "outfits", "mounts/skins", "skills", "achievements", "maps")
+ENDPOINTS = (
+    "skins", "items", "outfits", "mounts/skins", "skills", "achievements", "maps",
+    "colors", "specializations", "traits", "professions", "achievements/categories",
+    "currencies", "finishers", "gliders", "guild/upgrades", "homestead/decorations",
+    "mailcarriers", "masteries", "minis", "novelties", "pets", "pvp/amulets",
+    "pvp/heroes", "pvp/ranks", "skiffs", "wvw/abilities", "wvw/objectives", "wvw/upgrades",
+)
 
 
 def fetch(endpoint, lang, ids=None):
@@ -60,7 +66,7 @@ def main():
     parser.add_argument("--index", type=Path, default=ROOT / "dumps/index/gw2_index.db")
     parser.add_argument("--indexer", type=Path, default=ROOT / "build/release/bin/gw2index.exe")
     parser.add_argument("--lang", default="en", choices=["en", "de", "fr", "es", "zh"])
-    parser.add_argument("--refresh", action="store_true", help="download and replace the seven JSON files first")
+    parser.add_argument("--refresh", action="store_true", help="download the supported public endpoints first")
     args = parser.parse_args()
     if not args.indexer.is_file() or not args.index.is_file():
         parser.error("Build gw2index and create the archive index first")

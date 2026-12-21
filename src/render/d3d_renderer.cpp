@@ -37,39 +37,42 @@ float g_pan_x = 0.0f;
 float g_pan_y = 0.0f;
 int g_rotation_quarters = 0; // 0-3, stored separately from the radians below for exact odd/even checks
 ImageView g_image_view = ImageView::Composite;
+COLORREF g_image_background = CLR_INVALID;
 
 struct ViewParams {
-    float zoom;
+    float scale_x;
+    float scale_y;
     float pan_x;
     float pan_y;
     float rotation; // radians
     float alpha_mode;
-    float pad[3];
+    float pad[2];
+    float background[4];
 };
 
 constexpr float kPi = 3.14159265358979323846f;
 
-// Fullscreen-quad shader: vertex positions/UVs are generated purely from
-// SV_VertexID, so no vertex buffer or input layout is needed at all. The
-// pixel shader remaps UVs by the zoom/pan constant buffer before sampling.
+// Map the entire pane into texture space so one background spans both
+// the margins and transparent pixels, anchored to the screen while panning.
 constexpr char kShaderSource[] = R"(
 cbuffer ViewParams : register(b0) {
-    float zoom;
-    float panX;
-    float panY;
+    float2 imageScale;
+    float2 offset;
     float rotation;
     float alphaMode;   // ImageView: 0 RGB, 1 composite, 2 opaque alpha mask
-    float3 _pad;
+    float2 _pad;
+    float4 background; // RGB plus a checkerboard flag
 };
 
 struct VSOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 
 VSOut VSMain(uint id : SV_VertexID) {
     float2 pos[4] = { float2(-1,-1), float2(-1,1), float2(1,-1), float2(1,1) };
-    float2 uv[4]  = { float2(0,1),   float2(0,0),  float2(1,1),  float2(1,0) };
     VSOut o;
     o.pos = float4(pos[id], 0.0, 1.0);
-    o.uv = uv[id];
+    float2 p = (pos[id] - offset) * float2(0.5, -0.5) / imageScale;
+    float s = sin(rotation), c = cos(rotation);
+    o.uv = 0.5 + float2(p.x * c - p.y * s, p.x * s + p.y * c);
     return o;
 }
 
@@ -77,22 +80,20 @@ Texture2D tex0 : register(t0);
 SamplerState samp0 : register(s0);
 
 float4 PSMain(VSOut input) : SV_TARGET {
-    float2 centered = input.uv - 0.5;
-    float s = sin(rotation);
-    float c = cos(rotation);
-    float2 rotated = float2(centered.x * c - centered.y * s, centered.x * s + centered.y * c);
-    float2 uv = 0.5 + rotated / max(zoom, 0.0001) + float2(panX, panY);
-    float4 texel = tex0.Sample(samp0, uv);
+    float3 bg = background.rgb;
+    if (background.w > 0.5) {
+        float2 cb = floor(input.pos.xy / 8.0);
+        bg = (fmod(cb.x + cb.y, 2.0) < 1.0) ? 0.62 : 0.40;
+    }
+    if (any(input.uv < 0.0) || any(input.uv > 1.0))
+        return float4(bg, 1.0);
+    float4 texel = tex0.SampleLevel(samp0, input.uv, 0);
     if (alphaMode < 0.5)
         return float4(texel.rgb, 1.0);
     // Show the stored opacity directly. Keep the output opaque even at alpha zero.
     if (alphaMode > 1.5)
         return float4(texel.aaa, 1.0);
-    // Composite mode preserves the original checkerboard preview.
-    float2 cb = floor(input.pos.xy / 8.0);
-    float chk = (fmod(cb.x + cb.y, 2.0) < 1.0) ? 0.62 : 0.40;
-    float3 rgb = lerp(float3(chk, chk, chk), texel.rgb, texel.a);
-    return float4(rgb, 1.0);
+    return float4(lerp(bg, texel.rgb, texel.a), 1.0);
 }
 )";
 
@@ -103,38 +104,6 @@ void create_render_target() {
         return;
     }
     g_device->CreateRenderTargetView(back_buffer.Get(), nullptr, &g_rtv);
-}
-
-D3D11_VIEWPORT compute_letterbox_viewport() {
-    float win_w = static_cast<float>(std::max(1, g_client_width));
-    float win_h = static_cast<float>(std::max(1, g_client_height));
-
-    // A 90/270 rotation swaps which texture dimension maps to the on-screen
-    // width vs. height, so the letterbox aspect ratio must swap with it.
-    bool rotated_sideways = (g_rotation_quarters % 2) != 0;
-    uint32_t effective_tex_w = rotated_sideways ? g_tex_height : g_tex_width;
-    uint32_t effective_tex_h = rotated_sideways ? g_tex_width : g_tex_height;
-    float tex_aspect = static_cast<float>(effective_tex_w) / static_cast<float>(std::max<uint32_t>(1, effective_tex_h));
-    float win_aspect = win_w / win_h;
-
-    float vp_w;
-    float vp_h;
-    if (win_aspect > tex_aspect) {
-        vp_h = win_h;
-        vp_w = vp_h * tex_aspect;
-    } else {
-        vp_w = win_w;
-        vp_h = vp_w / tex_aspect;
-    }
-
-    D3D11_VIEWPORT vp{};
-    vp.TopLeftX = (win_w - vp_w) * 0.5f;
-    vp.TopLeftY = (win_h - vp_h) * 0.5f;
-    vp.Width = vp_w;
-    vp.Height = vp_h;
-    vp.MinDepth = 0.0f;
-    vp.MaxDepth = 1.0f;
-    return vp;
 }
 
 bool create_device_and_swapchain(HWND hwnd) {
@@ -219,8 +188,16 @@ void upload_view_cbuffer() {
     }
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if (SUCCEEDED(g_context->Map(g_view_cbuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-        ViewParams params{g_zoom, g_pan_x, g_pan_y, static_cast<float>(g_rotation_quarters) * (kPi * 0.5f),
-                          g_video_texture ? 0.0f : static_cast<float>(g_image_view), {0.0f, 0.0f, 0.0f}};
+        const bool sideways = g_rotation_quarters % 2 != 0;
+        const float w = float(sideways ? g_tex_height : g_tex_width) / std::max(1, g_client_width);
+        const float h = float(sideways ? g_tex_width : g_tex_height) / std::max(1, g_client_height);
+        const float scale = g_zoom / std::max(w, h);
+        const COLORREF bg = g_video_texture ? RGB(26, 26, 31) : g_image_background;
+        ViewParams params{w * scale, h * scale, -2 * g_pan_x * g_zoom, 2 * g_pan_y * g_zoom,
+                          static_cast<float>(g_rotation_quarters) * (kPi * 0.5f),
+                          g_video_texture ? 0.0f : static_cast<float>(g_image_view), {},
+                          {GetRValue(bg) / 255.f, GetGValue(bg) / 255.f, GetBValue(bg) / 255.f,
+                           bg == CLR_INVALID ? 1.f : 0.f}};
         std::memcpy(mapped.pData, &params, sizeof(params));
         g_context->Unmap(g_view_cbuffer.Get(), 0);
     }
@@ -421,6 +398,10 @@ ImageView image_view() {
     return g_image_view;
 }
 
+void set_image_background(COLORREF color) {
+    g_image_background = color;
+}
+
 void render() {
     if (!g_context || !g_rtv || !g_swapchain) {
         return;
@@ -432,7 +413,7 @@ void render() {
     g_context->ClearRenderTargetView(g_rtv.Get(), background);
 
     if (g_has_texture && g_texture_view) {
-        D3D11_VIEWPORT viewport = compute_letterbox_viewport();
+        D3D11_VIEWPORT viewport{0, 0, float(g_client_width), float(g_client_height), 0, 1};
         g_context->RSSetViewports(1, &viewport);
 
         upload_view_cbuffer();
@@ -443,6 +424,7 @@ void render() {
         g_context->PSSetShader(g_pixel_shader.Get(), nullptr, 0);
 
         ID3D11Buffer* cbuffers[] = {g_view_cbuffer.Get()};
+        g_context->VSSetConstantBuffers(0, 1, cbuffers);
         g_context->PSSetConstantBuffers(0, 1, cbuffers);
 
         ID3D11ShaderResourceView* srvs[] = {g_texture_view.Get()};

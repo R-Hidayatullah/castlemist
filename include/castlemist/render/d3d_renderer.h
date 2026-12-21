@@ -33,9 +33,8 @@ void clear_texture();
 bool begin_video(uint32_t width, uint32_t height);
 void update_video(const uint8_t* bgra, uint32_t pitch);
 
-/// Adjusts the sampled UV rectangle: uv' = 0.5 + (uv - 0.5) / zoom + pan.
-/// zoom > 1 magnifies; pan is in UV units (same units regardless of zoom), so
-/// panning feels consistent to the mouse whether zoomed in or out.
+/// Scale from aspect-preserving fit. Pan uses fractions of the unzoomed pane
+/// along screen axes so a drag follows the pointer even after rotation.
 void set_view(float zoom, float pan_x, float pan_y);
 
 /// Back to zoom=1, pan=(0,0) -- i.e. today's default letterboxed fit. Leaves
@@ -51,6 +50,10 @@ void set_rotation(int quarter_turns);
 enum class ImageView { RGB, Composite, Alpha };
 void set_image_view(ImageView view);
 ImageView image_view();
+
+/// Background for the still-image pane and transparent pixels in Composite.
+/// CLR_INVALID selects the checkerboard.
+void set_image_background(COLORREF color);
 
 void render();
 

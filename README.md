@@ -40,6 +40,11 @@ the archive header, the raw MFT record, and -- when an index has been built --
 what `gw2index` recorded for that entry, including whether its compression flag
 told the truth.
 
+Use **Background...** in the texture toolbar to choose a checkerboard,
+black, white or a custom color. **Composite** shows the background through
+transparent pixels. **RGB** and **Alpha mask** display the raw channels.
+The preview keeps the background and custom swatches until you close the app.
+
 ## Find models by name
 
 Open the current Gw2.dat index. Choose **File > Import GW2 API dump** and
@@ -50,12 +55,21 @@ Select **API models - named meshes**, search for **Astralaria** or **Snow
 Garden Sword**, then select a row to preview it. An empty search with this
 filter lists all matched meshes. Numbers still search base IDs or file IDs.
 Shared models can match several names. The table prefers the skin name.
+The details panel lists all **API references** with endpoint, public ID and
+file ID. Search for **Dueling** to see both **Dueling [icon]** and
+**Dueling [background]**, or **Dueling background** to narrow the results.
 
-The import replaces its own SQLite tables in one transaction. It reads
-skins, items, outfits, mount skins, achievements, skills and maps when
-present. It uses type and public ID to find cntc references. Items also
-inherit their default skin's models. Icons identify textures. Some
-appearances have no direct mesh reference.
+The importer scans the dump's JSON files for GW2 render URLs, including
+nested fields. It matches public IDs to cntc references only for endpoints
+with known content types. Items also inherit their default skin's models.
+Files without a verified link stay unnamed. Importing replaces the API
+tables in one transaction.
+
+Include **skins/all_skins.json** (or **data/skins.json**) and
+**data/colors.json** for armor previews. The preview applies the skin's
+default dyes through its composite texture masks, including race overrides.
+An explicit character color takes priority. Missing masks or color data
+leave those areas in their original texture colors.
 
 With Python 3 and a release build, run the first command to import an existing
 dump or the second to download and import fresh data under `dumps/gw2_data`.

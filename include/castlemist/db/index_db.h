@@ -5,7 +5,9 @@
 // Lets the browser navigate/filter a huge .dat by pre-computed type/container/
 // chunk metadata without re-scanning. Preview still extracts from the .dat.
 
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <functional>
 #include <string>
 #include <vector>
@@ -28,6 +30,13 @@ struct ApiCatalog {
     static uint64_t key(uint32_t type, uint32_t id) { return (uint64_t(type) << 32) | id; }
 };
 ApiCatalog load_api_catalog(); // empty on indexes without an API import
+std::wstring api_references(uint32_t base_id);
+
+struct DyeShift {
+    float brightness, contrast, hue, saturation, lightness;
+};
+using DyeSlots = std::array<std::optional<DyeShift>, 4>;
+DyeSlots default_dyes(uint32_t model_base, const std::wstring& race);
 
 
 std::vector<std::string> types();       // distinct entries.type,      sorted
