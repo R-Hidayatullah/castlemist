@@ -130,6 +130,58 @@ int different(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b) {
 }
 } // namespace
 
+CM_TEST(model_textures, prop_surfaces) {
+    const char* path = std::getenv("GW2_TEST_BGFX_DAT");
+    if (!path || !view::available()) SKIP("set GW2_TEST_BGFX_DAT for D3D11 archive test");
+    Gw2Dat dat;
+    load_dat_file(dat, path);
+    std::string error;
+    if (auto tpl = std::getenv("GW2_TEST_TEMPLATE"))
+        CHECK(castlemist::tpl::load_from_file(tpl, error));
+    HiddenWindow window;
+    CHECK(window.hwnd && view::initialize(window.hwnd));
+    // Stable file IDs for the cylinder, display case, pine, stonework,
+    // branches and dock. Both preview paths should keep only detail meshes.
+    struct Prop { uint32_t file; int meshes; };
+    for (auto [file, meshes] : {Prop{3769964, 3}, {1011217, 4}, {73947, 2},
+                                {3637603, 3}, {2598334, 2}, {909434, 3}}) {
+        auto base = get_by_base_id(dat, file);
+        if (!base) SKIP("prop model not present");
+        CHECK(view::set_model(dat, base - 1, error));
+        auto entry = extract_entry(dat, base - 1);
+        CHECK(entry.model);
+        CHECK_EQ(int(entry.model->meshes.size()), meshes);
+        CHECK_EQ(view::base_draw_count(), meshes);
+        if (file == 3769964) view::set_rotation_trim(0, 90, 0);
+        else view::set_rotation_trim(180, 0, 0);
+        if (file == 909434) view::orbit(-0.52f, 1.08f);
+        view::zoom(file == 909434 ? 0.64f : 0.75f);
+        auto name = std::to_string(file);
+        auto pixels = frame(name.c_str());
+        if (file == 73947) {
+            // Exclude the clear colour and the all-black vegetation failure.
+            CHECK(std::count_if(pixels.begin(), pixels.end(), [&](uint32_t pixel) {
+                return ((pixel ^ pixels.front()) & 0xffffff) && (pixel & 0x00ffff00);
+            }) > 1000);
+        }
+        if (file == 1011217 || file == 3769964) {
+            int pane = file == 1011217 ? 2 : 1;
+            view::set_base_draw_visible(pane, false);
+            auto open = frame((name + "Open").c_str());
+            CHECK(different(pixels, open) > 500);
+            view::set_base_draw_visible(pane, true);
+            if (file == 1011217) {
+                // Hiding the rack behind the closed glass must affect the image.
+                view::set_base_draw_visible(1, false);
+                CHECK(different(pixels, frame("emptyCase")) > 5000);
+            } else {
+                // The middle of the cylinder should transmit the dark background.
+                CHECK(((pixels[320 * 640 + 320] >> 8) & 255) < 128);
+            }
+        }
+    }
+}
+
 CM_TEST(model_textures, standalone_archive_frames) {
     const char* path = std::getenv("GW2_TEST_BGFX_DAT");
     if (!path || !view::available()) SKIP("set GW2_TEST_BGFX_DAT for D3D11 archive test");

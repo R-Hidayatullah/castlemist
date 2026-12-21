@@ -1720,14 +1720,20 @@ private:
         return idx;
     }
 
-    // Some props include a separate baked distance mesh in the same
-    // GEOM array as the detailed surfaces. It has its own LOD0 indices.
+    // Baked distance meshes have their own LOD0 indices. GEOM uses flag 1
+    // for e.g. the dock's LOD and foliage LODPlane, and 4 for LOD/LOD01
+    // replacements. Require the name too, ignoring only the numeric suffix.
     bool isLodProxy(const std::string& type, size_t start) {
         size_t off; json field;
-        if (!fieldOffset(type, "flags", off, field) || !(rd32(start + off) & 4u)) return false;
-        static const uint64_t lod = tokenizeBoneName("lod");
-        return (fieldOffset(type, "meshName", off, field) && rd64(start + off) == lod) ||
-               (fieldOffset(type, "visBone", off, field) && rd64(start + off) == lod);
+        if (!fieldOffset(type, "flags", off, field) || !(rd32(start + off) & (1u | 4u))) return false;
+        for (const auto* name : {"meshName", "visBone"}) {
+            if (!fieldOffset(type, name, off, field)) continue;
+            const auto token = rd64(start + off) & 0x0fffffffffffffffull;
+            static const auto lod = tokenizeBoneName("lod");
+            static const auto plane = tokenizeBoneName("lodplane");
+            if (token == lod || token == plane) return true;
+        }
+        return false;
     }
 
     GeosetRaw parseGeosetRaw(const std::string& meshType, size_t s) {

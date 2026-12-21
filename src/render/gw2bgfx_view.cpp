@@ -119,6 +119,8 @@ struct Vec4 {
 };
 
 constexpr uint32_t kAssetSamplerFlags = BGFX_SAMPLER_MIN_ANISOTROPIC | BGFX_SAMPLER_MAG_ANISOTROPIC;
+constexpr bgfx::ViewId kOpaqueView = 0;
+constexpr bgfx::ViewId kPreviewView = 1;
 
 /// Reset flags for the surface. Deliberately NOT `BGFX_RESET_VSYNC`.
 ///
@@ -157,6 +159,8 @@ const std::map<std::string, Vec4> kEngineUniforms = {
     // Sylvari PS 96 (AMAT 808176) weights glow by saturate(1 - x).
     // Equipment preview uses daylight here.
     {"TimeOfDay", {{1.0f, 0.0f, 0.0f, 0.0f}}},
+    // Vegetation doubles this per-instance tint (RGB for leaves, W for bark).
+    {"ModelColor", {{0.5f, 0.5f, 0.5f, 0.5f}}},
     // Shadowing off: zero here plus a white gSs15 collapses the chain to
     // "fully lit", the right answer with no shadow-caster pass.
     {"WorldToShadowA", {{0, 0, 0, 0}}},
@@ -237,6 +241,7 @@ struct Draw {
     bool visible = true;
     uint64_t visBone = 0;
     bool particles = false;
+    bool samplesScene = false;
     uint32_t sortLayer = 0, sortOrder = 0;
     std::map<uint32_t, std::optional<Vec4>> matConsts;
     size_t meshIndex = 0;
@@ -276,7 +281,7 @@ struct Draw {
     /// It is the majority case on armour: on model 291977, four of nine geosets
     /// are rigid and only five carry a vertex skin feed.
     ///
-    /// The client draws these with vertex-shader variant 0, which declares no
+    /// The client draws these with a rigid vertex shader, which declares no
     /// `grbones` at all (BgfxDraw_MeshDrawLoop @ 0x140AB2CA0 picks variant 1
     /// only when the mesh flags carry BOTH 0x2 and 0x4). It still animates them,
     /// because every surface carries its OWN transform -- the draw context takes
@@ -338,6 +343,7 @@ struct State {
     bgfx::TextureHandle texWhite = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle texCube = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle texFarDepth = BGFX_INVALID_HANDLE;
+    bgfx::FrameBufferHandle opaqueScene = BGFX_INVALID_HANDLE;
     bool usesFarDepth = false;
     float encodedFarDepth = 0;
     /// bgfx dedupes uniforms by name internally, but the host still needs a
@@ -621,9 +627,10 @@ bool initialize(HWND target_window) {
         g.status = "bgfx::init failed (see stderr)";
         return false;
     }
-    bgfx::setViewMode(0, bgfx::ViewMode::Sequential);
-    bgfx::setViewClear(0, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x20242bff, 1.0f, 0);
-    bgfx::setViewRect(0, 0, 0, uint16_t(g.width), uint16_t(g.height));
+    for (auto view : {kOpaqueView, kPreviewView}) {
+        bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
+        bgfx::setViewClear(view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x20242bff, 1.0f, 0);
+    }
 
     // Shared stand-ins for engine globals we have no offline source for. White
     // at gSs15 means "unshadowed"; the reflection cube is neutral grey, not
@@ -658,6 +665,8 @@ void shutdown() {
     if (bgfx::isValid(g.texWhite)) bgfx::destroy(g.texWhite);
     if (bgfx::isValid(g.texCube)) bgfx::destroy(g.texCube);
     if (bgfx::isValid(g.texFarDepth)) bgfx::destroy(g.texFarDepth);
+    if (bgfx::isValid(g.opaqueScene)) bgfx::destroy(g.opaqueScene);
+    g.opaqueScene = BGFX_INVALID_HANDLE;
     g.texWhite = BGFX_INVALID_HANDLE;
     g.texCube = BGFX_INVALID_HANDLE;
     g.texFarDepth = BGFX_INVALID_HANDLE;
@@ -800,6 +809,12 @@ void resolveRig(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
     }
 }
 
+bool hasDetailedGeometry(const std::vector<mdl::GeosetRaw>& geosets) {
+    return std::any_of(geosets.begin(), geosets.end(), [](const auto& gs) {
+        return !gs.lodProxy && !gs.indices.empty() && !gs.vertexBytes.empty();
+    });
+}
+
 bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                 const std::vector<mdl::GeosetRaw>& geosets, const mdl::Skeleton& rig,
                 Part& part, std::string& error) {
@@ -911,9 +926,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                   e.texCoordRect[2], e.texCoordRect[3]);
         }
     }
-    const bool detailed = std::any_of(geosets.begin(), geosets.end(), [](const auto& gs) {
-        return !gs.lodProxy && !gs.indices.empty() && !gs.vertexBytes.empty();
-    });
+    const bool detailed = hasDetailedGeometry(geosets);
     for (size_t mesh = 0; mesh < geosets.size() + clouds.size(); ++mesh) {
         const bool particle = mesh >= geosets.size();
         const auto& gs = particle ? clouds[mesh - geosets.size()] : geosets[mesh];
@@ -988,7 +1001,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
             }
         }
         // An unresolvable rig means the palette would be all identity, so ask
-        // for the plain variant instead and let the geometry draw in bind pose
+        // for a rigid variant instead and let the geometry draw in bind pose
         // rather than binding a skinned shader to a palette that says nothing.
         const auto missing = std::count(boneSlots.begin(), boneSlots.end(), -1);
         const bool resolved = size_t(missing) < boneSlots.size();
@@ -1009,13 +1022,10 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
         if (!skinned)
             for (int bi : boneSlots)
                 if (bi >= 0) { rigidBone = bi; break; }
-        // The skinned feed is the one the draw loop reaches via bits 0x2|0x4
-        // (weights + indices) -- variant 1, the ONLY variant whose vertex shader
-        // declares `grbones`. Passing 0x80 here asked for variant 2, which does
-        // not read the palette at all: the mesh would have drawn in bind pose no
-        // matter how correct the uploaded matrices were. See GrVsVariant.
-        const uint32_t variant =
-            vsVariantFromMeshFlags(skinned ? (GR_FVF_WEIGHTS | GR_FVF_GROUP) : 0u, 0u, false);
+        // Preserve the packed tangent-frame bit on rigid draws. Variant 2
+        // unpacks normal/tangent/bitangent as 2 * input.zyx - 1. Variant 0
+        // expects signed float vectors. A usable skin still takes precedence.
+        const uint32_t variant = vsVariantFromMeshFlags(gs.fvf, skinned ? 0u : 2u, false);
 
         // Pass 0 is the one that paints; later passes need a depth prepass we
         // do not run.
@@ -1115,10 +1125,14 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                                 g.usesFarDepth = true;
                                 flags = BGFX_SAMPLER_POINT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
                             }
+                        } else if (screenSpace && s.textureIndex == 36 && slot == 14) {
+                            // Resolved at submit time, after the opaque view is set up.
+                            d.samplesScene = true;
                         } else if (s.textureIndex == 33 || slot == 13) {
                             h = g.texCube;
                         }
                         trace("  %s slot %u global %u %s sampler 0x%X\n", stage, slot, s.textureIndex,
+                              d.samplesScene && slot == 14 ? "opaque scene" :
                               h.idx == g.texCube.idx ? "gray cube" :
                               h.idx == g.texFarDepth.idx ? "far depth" : "white 2D", flags);
                     }
@@ -1217,8 +1231,8 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
     return true;
 }
 
-// The forward preview draws opaque surfaces before blended overlays. Keep
-// file order for ties, including a weapon's layered effects.
+// Refractive shaders composite the opaque scene themselves and can have
+// blending disabled. Draw them after solids and before blended overlays.
 void orderDraws() {
     g.ordered.clear();
     g.timeDependent = false;
@@ -1238,7 +1252,8 @@ void orderDraws() {
     if (g.body) append(*g.body);
     for (auto& [slot, part] : g.parts) append(*part);
     auto key = [](const Draw& d) {
-        return std::tuple{(d.state & BGFX_STATE_BLEND_MASK) != 0, d.sortLayer, d.sortOrder};
+        const int pass = (d.state & BGFX_STATE_BLEND_MASK) ? 2 : d.samplesScene ? 1 : 0;
+        return std::tuple{pass, d.sortLayer, d.sortOrder};
     };
     std::stable_sort(g.ordered.begin(), g.ordered.end(), [&](auto a, auto b) {
         return key(*a.second) < key(*b.second);
@@ -1425,11 +1440,14 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
             }
         }
     }
-    for (const auto& gs : geosets)
+    const bool detailed = hasDetailedGeometry(geosets);
+    for (const auto& gs : geosets) {
+        if (detailed && gs.lodProxy) continue;
         for (int i = 0; i < 3; ++i) {
             lo[i] = std::min(lo[i], gs.minB[i]);
             hi[i] = std::max(hi[i], gs.maxB[i]);
         }
+    }
     g.centreModel[0] = (lo[0] + hi[0]) * 0.5f;
     g.centreModel[1] = (lo[1] + hi[1]) * 0.5f;
     g.centreModel[2] = (lo[2] + hi[2]) * 0.5f;
@@ -1706,6 +1724,30 @@ bool bindParticles(const render::ParticleSystem& fx, uint32_t material, const fl
     bgfx::setVertexBuffer(0, &buffer);
     return true;
 }
+// Slot 14 needs a snapshot that cannot include the glass itself. Both
+// attachments follow the backbuffer through resizes. Only the colour is read.
+bool prepareOpaqueScene() {
+    if (!bgfx::isValid(g.opaqueScene)) {
+        const bgfx::TextureHandle targets[] = {
+            bgfx::createTexture2D(bgfx::BackbufferRatio::Equal, false, 1,
+                                  bgfx::TextureFormat::BGRA8, BGFX_TEXTURE_RT),
+            bgfx::createTexture2D(bgfx::BackbufferRatio::Equal, false, 1,
+                                  bgfx::TextureFormat::D24S8, BGFX_TEXTURE_RT_WRITE_ONLY)
+        };
+        if (bgfx::isValid(targets[0]) && bgfx::isValid(targets[1]))
+            g.opaqueScene = bgfx::createFrameBuffer(2, targets, true);
+        if (!bgfx::isValid(g.opaqueScene)) {
+            for (auto target : targets)
+                if (bgfx::isValid(target)) bgfx::destroy(target);
+            trace(" opaque scene unavailable, skipping refraction\n");
+            return false;
+        }
+    }
+    bgfx::setViewFrameBuffer(kOpaqueView, g.opaqueScene);
+    bgfx::setViewRect(kOpaqueView, 0, 0, uint16_t(g.width), uint16_t(g.height));
+    bgfx::touch(kOpaqueView);
+    return true;
+}
 } // namespace
 
 void render() {
@@ -1716,8 +1758,8 @@ void render() {
         bgfx::reset((uint32_t)g.width, (uint32_t)g.height, kResetFlags);
         g.sizeDirty = false;
     }
-    bgfx::setViewRect(0, 0, 0, uint16_t(g.width), uint16_t(g.height));
-    bgfx::touch(0);
+    bgfx::setViewRect(kPreviewView, 0, 0, uint16_t(g.width), uint16_t(g.height));
+    bgfx::touch(kPreviewView);
 
     if (g.ordered.empty()) { g.trace.reset(); bgfx::frame(); return; }
 
@@ -1836,10 +1878,13 @@ void render() {
         if (g.body) advanceParticles(*g.body, dt, phase);
         for (auto& [slot, part] : g.parts) advanceParticles(*part, dt, phase);
     }
+    const bool captureScene = std::any_of(g.ordered.begin(), g.ordered.end(), [](const auto& pair) {
+        return pair.second->visible && pair.second->samplesScene;
+    }) && prepareOpaqueScene();
     std::vector<float> palette;
     for (const auto& [part, draw] : g.ordered) {
         const Draw& d = *draw;
-        if (!d.visible) continue;
+        if (!d.visible || (d.samplesScene && !captureScene)) continue;
         if (!d.particles && !part->overrides.shown(uint32_t(d.meshIndex), d.visBone, activeVisibility(*part), phase))
             continue;
         const bool attached = part->socket >= 0;
@@ -1868,9 +1913,9 @@ void render() {
         bx::mtxTranspose(drawWorldT, dw);
         bx::mtxTranspose(drawWorldViewT, dwv);
         const uint64_t state = g.forceTwoSided ? d.stateTwoSided : d.state;
-        trace(" submit view 0 mesh %zu material %u state 0x%016llX write mask 0x%llX"
+        trace(" submit view %u mesh %zu material %u state 0x%016llX write mask 0x%llX"
               " depth test 0x%llX blend 0x%llX equation 0x%llX\n",
-              d.meshIndex, d.materialIndex, (unsigned long long)state,
+              kPreviewView, d.meshIndex, d.materialIndex, (unsigned long long)state,
               (unsigned long long)(state & BGFX_STATE_WRITE_MASK),
               (unsigned long long)(state & BGFX_STATE_DEPTH_TEST_MASK),
               (unsigned long long)(state & BGFX_STATE_BLEND_MASK),
@@ -1966,15 +2011,21 @@ void render() {
         };
         setAll("VS", d.vsU);
         setAll("PS", d.psU);
-        for (const auto& binding : d.textures)
-            bgfx::setTexture(binding.slot, binding.sampler, binding.texture, binding.flags);
+        for (const auto& binding : d.textures) {
+            auto texture = d.samplesScene && binding.slot == 14
+                         ? bgfx::getTexture(g.opaqueScene) : binding.texture;
+            bgfx::setTexture(binding.slot, binding.sampler, texture, binding.flags);
+        }
 
         if (!d.particles) {
             bgfx::setVertexBuffer(0, d.vb);
             bgfx::setIndexBuffer(d.ib, 0, d.indexCount);
         }
         bgfx::setState(state);
-        bgfx::submit(0, d.program, 0, BGFX_DISCARD_ALL);
+        // Reuse the complete draw, including its bone palette, in both views.
+        if (captureScene && !d.samplesScene && !(state & BGFX_STATE_BLEND_MASK))
+            bgfx::submit(kOpaqueView, d.program, 0, BGFX_DISCARD_NONE);
+        bgfx::submit(kPreviewView, d.program, 0, BGFX_DISCARD_ALL);
     }
 
     bgfx::frame();
