@@ -2,6 +2,7 @@
 /// @brief AMSP sound scripts resolved into playable clips.
 
 #include "internal.h"
+#include "castlemist/core/packfile.h"
 
 #include <cstring>
 #include <unordered_map>
@@ -66,6 +67,45 @@ std::vector<uint32_t> parse_amsp_sound_ids(const std::vector<uint8_t>& d) {
         }
     }
     return ids;
+}
+
+// Collect links only. A single model may reference hundreds of cues, and the
+// preview only needs to decode the one the user chooses. Scripts can refer to
+// shared banks (ScriptRefDataV31) or form cycles.
+std::vector<uint32_t> model_sound_files(Gw2Dat& dat, uint32_t script) {
+    std::vector<uint32_t> pending{script}, sounds;
+    std::set<uint32_t> visited{script}, seen;
+    auto add = [&](uint32_t id) {
+        if (id && get_by_base_id(dat, id) && seen.insert(id).second) sounds.push_back(id);
+    };
+    for (size_t i = 0; i < pending.size() && sounds.size() < 512; ++i) {
+        auto base = get_by_base_id(dat, pending[i]);
+        if (!base || base > dat.mft_data_list.size()) continue;
+        try {
+            auto bytes = decompress_by_index(dat, base - 1);
+            if (core::is_packfile(bytes, "ASND") || core::is_packfile(bytes, "ABNK") ||
+                starts_with_magic(bytes, "asnd")) {
+                add(pending[i]);
+                continue;
+            }
+            core::PackfileReader r;
+            size_t root;
+            if (!core::is_packfile(bytes, "AMSP") || !core::open_chunk(bytes, "AMSP", r, root) ||
+                r.pointer_size() != 8 || root < 16 || r.u16(root - 8) != 33) continue;
+            for (auto id : parse_amsp_sound_ids(bytes)) {
+                add(id);
+                if (sounds.size() == 512) break;
+            }
+            size_t refs = 0;
+            auto n = r.array(root + 56, refs);
+            if (!refs || n > 4096 || !r.bytes().has(refs, size_t(n) * 16)) continue;
+            for (uint32_t k = 0; k < n && pending.size() < 16; ++k) {
+                auto id = r.fileref(refs + k * 16 + 8);
+                if (id && visited.insert(id).second) pending.push_back(id);
+            }
+        } catch (const std::exception&) { /* optional script unavailable */ }
+    }
+    return sounds;
 }
 
 // Load the AMSP's referenced ASND sounds into result.audio_clips. Returns true if any

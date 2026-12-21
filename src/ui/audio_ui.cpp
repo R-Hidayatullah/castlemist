@@ -14,6 +14,39 @@
 
 namespace castlemist::ui {
 
+void populate_model_sounds(const ModelPreview& model) {
+    auto combo = g_app->hwnd_model_sound;
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(
+        model.soundFiles.empty() ? L"No linked sound" : L"Sound off"));
+    for (auto file : model.soundFiles) {
+        auto name = L"Sound " + std::to_wstring(file);
+        auto row = SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+        if (row >= 0) SendMessageW(combo, CB_SETITEMDATA, row, file);
+    }
+    SendMessageW(combo, CB_SETCURSEL, 0, 0);
+    EnableWindow(combo, !model.soundFiles.empty());
+}
+
+void play_model_sound() {
+    snd::stop_effect();
+    auto combo = g_app->hwnd_model_sound;
+    auto row = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+    if (row <= 0 || !render::show_effects()) return;
+    auto file = uint32_t(SendMessageW(combo, CB_GETITEMDATA, row, 0));
+    auto& dat = g_app->data_gw2;
+    auto base = get_by_base_id(dat, file);
+    try {
+        if (base && base <= dat.mft_data_list.size()) {
+            auto entry = extract_entry(dat, base - 1);
+            for (const auto& cue : entry.audio_clips)
+                if (snd::play_effect(cue.data.data(), cue.data.size())) return;
+        }
+    } catch (const std::exception&) { /* Show the same error for unreadable cues. */ }
+    SendMessageW(combo, CB_SETCURSEL, 0, 0);
+    SetWindowTextW(g_app->hwnd_status_label, L"Could not play this model sound. Check the audio device or try another cue.");
+}
+
 ExtractedEntry& active_audio_entry() {
     if (g_app->has_loaded_entry && g_app->current_entry.kind == PreviewKind::Content && g_app->content_sub_loaded)
         return g_app->content_sub;

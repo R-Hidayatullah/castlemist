@@ -24,6 +24,13 @@ ClipInfo probe(const uint8_t* data, size_t size);
 /// playback first. Returns false if the audio could not be decoded.
 bool play(const uint8_t* data, size_t size);
 
+// A looping model cue uses its own voice. Gain is local to this preview.
+bool play_effect(const uint8_t* data, size_t size);
+void stop_effect();
+bool effect_playing();
+void set_effect_volume(int percent);
+int effect_volume();
+
 /// Stop playback and release the audio device.
 void stop();
 

@@ -14,7 +14,10 @@ extern "C" int stb_vorbis_decode_memory(const unsigned char* mem, int len,
 
 #include <windows.h>
 #include <mmsystem.h>
+#include <xaudio2.h>
+#include <algorithm>
 #include <atomic>
+#include <memory>
 #include <vector>
 
 namespace castlemist::snd {
@@ -86,7 +89,68 @@ bool decode_clip(const uint8_t* data, size_t size, std::vector<int16_t>& pcm,
     return false;
 }
 
+// Keep the decoded samples alive until DestroyVoice has released them.
+// Loading XAudio2 only on demand leaves ordinary waveOut playback available
+// on systems without the optional effect backend.
+struct EffectVoice {
+    HMODULE module = nullptr;
+    IXAudio2* engine = nullptr;
+    IXAudio2MasteringVoice* output = nullptr;
+    IXAudio2SourceVoice* source = nullptr;
+    std::vector<int16_t> samples;
+    bool initializedCOM = false;
+
+    ~EffectVoice() {
+        if (source) source->DestroyVoice();
+        if (output) output->DestroyVoice();
+        if (engine) engine->Release();
+        if (module) FreeLibrary(module);
+        if (initializedCOM) CoUninitialize();
+    }
+
+    bool start(const uint8_t* data, size_t size, float gain) {
+        unsigned channels = 0, rate = 0;
+        double seconds = 0;
+        if (!decode_clip(data, size, samples, channels, rate, seconds) ||
+            samples.size() > XAUDIO2_MAX_BUFFER_BYTES / sizeof(int16_t)) return false;
+        initializedCOM = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+        module = LoadLibraryExW(L"xaudio2_9.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!module) module = LoadLibraryExW(L"xaudio2_8.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!module) return false;
+        auto create = reinterpret_cast<decltype(&XAudio2Create)>(GetProcAddress(module, "XAudio2Create"));
+        if (!create || FAILED(create(&engine, 0, XAUDIO2_DEFAULT_PROCESSOR)) ||
+            FAILED(engine->CreateMasteringVoice(&output))) return false;
+        WAVEFORMATEX fmt{WAVE_FORMAT_PCM, WORD(channels), rate, rate * channels * 2, WORD(channels * 2), 16, 0};
+        if (FAILED(engine->CreateSourceVoice(&source, &fmt))) return false;
+        XAUDIO2_BUFFER buffer{};
+        buffer.pAudioData = reinterpret_cast<const BYTE*>(samples.data());
+        buffer.AudioBytes = UINT32(samples.size() * sizeof(int16_t));
+        buffer.LoopCount = XAUDIO2_LOOP_INFINITE;
+        return SUCCEEDED(source->SetVolume(gain)) && SUCCEEDED(source->SubmitSourceBuffer(&buffer)) &&
+               SUCCEEDED(source->Start());
+    }
+};
+
+std::unique_ptr<EffectVoice> effect;
+int effectVolume = 35;
 } // namespace
+
+bool play_effect(const uint8_t* data, size_t size) {
+    stop_effect();
+    if (!data || !size) return false;
+    auto voice = std::make_unique<EffectVoice>();
+    if (!voice->start(data, size, effectVolume / 100.0f)) return false;
+    effect = std::move(voice);
+    return true;
+}
+
+void stop_effect() { effect.reset(); }
+bool effect_playing() { return effect != nullptr; }
+int effect_volume() { return effectVolume; }
+void set_effect_volume(int percent) {
+    effectVolume = std::clamp(percent, 0, 100);
+    if (effect) effect->source->SetVolume(effectVolume / 100.0f);
+}
 
 ClipInfo probe(const uint8_t* data, size_t size) {
     ClipInfo info;
@@ -167,6 +231,7 @@ bool seek(double seconds) {
 }
 
 void stop() {
+    stop_effect();
     close_device();
     g_done.store(true);
 }

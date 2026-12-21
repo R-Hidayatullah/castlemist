@@ -43,7 +43,7 @@ struct ParticleSystem {
     uint32_t rng = 0x1234567u;
 
     void init(const ModelPreview& model);
-    void update(float dt, float radius);
+    void advance(float dt, float radius, const model::Visibility& visibility, float phase);
     Sprite sprite(const FxParticle& p) const;
 
     template<class Mesh>
@@ -70,6 +70,7 @@ struct ParticleSystem {
     }
 
 private:
+    void update(float dt, float radius, const model::Visibility& visibility, float phase);
     void spawn(int emitter, float radius);
     Vec3 surfacePoint();
     float fxRand01() { // xorshift, deterministic

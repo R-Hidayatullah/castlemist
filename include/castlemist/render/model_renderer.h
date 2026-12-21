@@ -180,6 +180,8 @@ void set_gizmo_hover(int axis);   // -1 = none; drives handle highlight
 /// model has effects, the host should keep pumping render() (WM_TIMER) so the
 /// animation advances. Toggle hides/clears them.
 void set_show_effects(bool on);
+void set_animation_speed(float multiplier);
+float animation_speed();
 bool show_effects();
 bool has_effects();   // true if the current model carries any clouds/lights
 void effect_stats(int& clouds, int& emitters, int& lights, int& live); // debug counts

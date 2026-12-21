@@ -42,6 +42,8 @@ void clear_model() {
     g_has_skeleton = false;
     g_joints.clear();
     g_clips.clear();
+    g_visibility = {};
+    g_effect_time = 0;
     g_clip_index = -1;
     g_anim_time = 0.0f;
     g_anim_playing = false;
@@ -66,9 +68,11 @@ void set_model(const ModelPreview& model) {
     std::vector<uint32_t> indices;
     std::vector<uint32_t> lod0idx;   // LOD0 triangles only (for the cloth sim)
     int meshOrdinal = 0;
+    g_visibility = model.visibility;
     for (const auto& m : model.meshes) {
         uint32_t voff = static_cast<uint32_t>(verts.size());
         SubMesh s;
+        s.visBone = m.visBone;
         s.matIndex = m.materialIndex;
         s.hasSkin = m.hasSkin;
         // Submesh centroid (model space), for the game-shader transparent sort.

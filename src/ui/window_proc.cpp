@@ -643,6 +643,22 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         g_app->hwnd_anim_play =
             CreateWindowExW(0, L"BUTTON", L"Play", WS_CHILD | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 0, 0, hwnd,
                              reinterpret_cast<HMENU>(ID_ANIM_PLAY), g_hinstance, nullptr);
+        g_app->hwnd_model_speed = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | CBS_DROPDOWNLIST,
+            0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(ID_MODEL_SPEED), g_hinstance, nullptr);
+        for (int percent : {10, 25, 50, 75, 100, 125, 150, 200, 300, 400}) {
+            auto label = L"Speed " + std::to_wstring(percent) + L"%";
+            auto row = SendMessageW(g_app->hwnd_model_speed, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+            SendMessageW(g_app->hwnd_model_speed, CB_SETITEMDATA, row, percent);
+            if (percent == 100) SendMessageW(g_app->hwnd_model_speed, CB_SETCURSEL, row, 0);
+        }
+        g_app->hwnd_model_sound = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL,
+            0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(ID_MODEL_SOUND), g_hinstance, nullptr);
+        g_app->hwnd_model_volume_label = CreateWindowExW(0, L"STATIC", L"Volume 35%", WS_CHILD,
+            0, 0, 0, 0, hwnd, nullptr, g_hinstance, nullptr);
+        g_app->hwnd_model_volume = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | TBS_HORZ | TBS_NOTICKS,
+            0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(ID_MODEL_VOLUME), g_hinstance, nullptr);
+        SendMessageW(g_app->hwnd_model_volume, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
+        SendMessageW(g_app->hwnd_model_volume, TBM_SETPOS, TRUE, castlemist::snd::effect_volume());
         // Texture resolution: full-res (default, checked) vs the reduced half-size
         // sibling. Toggling reloads the current model with the chosen resolution.
         g_app->hwnd_tex_fullres =
@@ -1016,6 +1032,12 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         }
         return 0;
     case WM_HSCROLL:
+        if (g_app && reinterpret_cast<HWND>(lparam) == g_app->hwnd_model_volume) {
+            int volume = int(SendMessageW(g_app->hwnd_model_volume, TBM_GETPOS, 0, 0));
+            castlemist::snd::set_effect_volume(volume);
+            SetWindowTextW(g_app->hwnd_model_volume_label, (L"Volume " + std::to_wstring(volume) + L"%").c_str());
+            return 0;
+        }
         // Light-intensity trackbar: rescale the reconstruction environment light.
         if (g_app && reinterpret_cast<HWND>(lparam) == g_app->hwnd_light_slider) {
             int pos = static_cast<int>(SendMessageW(g_app->hwnd_light_slider, TBM_GETPOS, 0, 0));
@@ -1397,6 +1419,16 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         case ID_STRUCT_CONTAINER_COMBO:
             if (HIWORD(wparam) == CBN_SELCHANGE) on_struct_container_changed();
             return 0;
+        case ID_MODEL_SPEED:
+            if (HIWORD(wparam) == CBN_SELCHANGE) {
+                HWND speed = g_app->hwnd_model_speed;
+                auto row = SendMessageW(speed, CB_GETCURSEL, 0, 0);
+                if (row >= 0) castlemist::render::set_animation_speed(SendMessageW(speed, CB_GETITEMDATA, row, 0) / 100.0f);
+            }
+            return 0;
+        case ID_MODEL_SOUND:
+            if (HIWORD(wparam) == CBN_SELCHANGE) play_model_sound();
+            return 0;
         case ID_ANIM_COMBO:
             if (HIWORD(wparam) == CBN_SELCHANGE) {
                 int sel = static_cast<int>(SendMessageW(g_app->hwnd_anim_combo, CB_GETCURSEL, 0, 0));
@@ -1435,11 +1467,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             castlemist::render::set_playing(playing);
             if (castlemist::gw2bgfxview::character_race() < 0)
                 castlemist::gw2bgfxview::set_playing(playing);
-            if (playing) {
-                SetTimer(g_app->hwnd_main, TIMER_ANIM, 16, nullptr); // ~60 fps
-            } else {
-                KillTimer(g_app->hwnd_main, TIMER_ANIM);
-            }
+            update_model_timer();
             InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
             if (g_app->hwnd_model_bgfx != nullptr)
                 InvalidateRect(g_app->hwnd_model_bgfx, nullptr, FALSE);
@@ -1551,10 +1579,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             if (g_app->hwnd_model_bgfx)
                 InvalidateRect(g_app->hwnd_model_bgfx, nullptr, FALSE);
             // Start/stop the repaint timer so idle effects keep (or stop) animating.
-            if (on && castlemist::render::has_effects())
-                SetTimer(g_app->hwnd_main, TIMER_ANIM, 16, nullptr);
-            else if (!castlemist::render::is_playing())
-                KillTimer(g_app->hwnd_main, TIMER_ANIM);
+            update_model_timer();
+            play_model_sound();
             InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
             return 0;
         }
@@ -1564,10 +1590,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             on = castlemist::render::cloth_enabled();  // build may have failed -> reflect real state
             SendMessageW(g_app->hwnd_cloth_toggle, BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
             // Keep repainting while the sim runs so the cloth animates continuously.
-            if (on)
-                SetTimer(g_app->hwnd_main, TIMER_ANIM, 16, nullptr);
-            else if (!castlemist::render::is_playing() && !(castlemist::render::has_effects() && castlemist::render::show_effects()))
-                KillTimer(g_app->hwnd_main, TIMER_ANIM);
+            update_model_timer();
             InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
             return 0;
         }

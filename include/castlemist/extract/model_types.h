@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "castlemist/native/granny_anim.hpp"
+#include "castlemist/native/model_visibility.h"
 
 /// @defgroup extract extract -- MFT entry to previewable payload
 /// @brief Sniffs a decompressed .dat entry and builds whatever the UI can show.
@@ -180,6 +181,7 @@ struct GameMaterial {
 
 /// @brief One drawable submesh: vertices, LOD index sets and its material slot.
 struct ModelMeshCPU {
+    uint64_t visBone = 0;
     std::vector<GVertex> vertices;                 ///< Shared vertex buffer for every LOD.
     std::vector<uint32_t> indices;                 ///< LOD0 (full detail).
     std::vector<std::vector<uint32_t>> lodIndices; ///< LOD1..N, indexing the same vertices.
@@ -228,6 +230,7 @@ struct ParticleFlipbookCPU {
 /// Range-valued fields are `{base, span}` pairs: the sampled value is
 /// `base + rand01() * span`, matching `GrCloud.cpp`.
 struct ParticleEmitterCPU {
+    uint64_t visBone = 0;
     float spawnPeriod = 0;              ///< Seconds between spawn groups.
     float spawnProbability = 1;         ///< Chance a due spawn actually fires.
     float spawnGroupSize[2] = {1, 0};   ///< Particles per spawn `{base, span}`.
@@ -323,6 +326,8 @@ struct ClothPieceCPU {
 /// Produced entirely on a background thread; the renderer uploads it on the UI
 /// thread. A `ModelPreview` is also the unit of a map scene's model list.
 struct ModelPreview {
+    castlemist::model::VisibilityBank visibility;
+    std::vector<uint32_t> soundFiles;   ///< Playable file IDs from the linked sound script.
     std::vector<ModelMeshCPU> meshes;         ///< Submeshes.
     std::vector<ModelMaterialCPU> materials;  ///< Materials, indexed by ModelMeshCPU::materialIndex.
     std::vector<ModelTextureCPU> textures;    ///< Deduped decoded textures.

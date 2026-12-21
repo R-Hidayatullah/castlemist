@@ -14,6 +14,12 @@ namespace castlemist::render {
 
 static ParticleSystem simulation;
 static std::vector<EffectLightCPU> lights;
+static float playbackSpeed = 1;
+
+void set_animation_speed(float multiplier) {
+    playbackSpeed = std::isfinite(multiplier) ? std::clamp(multiplier, 0.1f, 4.0f) : 1.0f;
+}
+float animation_speed() { return playbackSpeed; }
 
 void set_show_effects(bool on) { g_show_effects = on; if (!on) simulation.particles.clear(); }
 bool show_effects() { return g_show_effects; }
@@ -41,7 +47,9 @@ void capture_effects(const ModelPreview& model) {
     simulation.addSurface(model.meshes);
 }
 
-void update_particles(float dt) { simulation.update(dt, g_radius); }
+void update_particles(float dt) {
+    simulation.advance(dt, g_radius, g_visibility.select(g_clip_index), visibility_phase());
+}
 bool effects_present() { return !simulation.clouds.empty() || !lights.empty(); }
 
 void ParticleSystem::init(const ModelPreview& model) {
@@ -154,16 +162,24 @@ void ParticleSystem::spawn(int emIdx, float radius) {
     particles.push_back(p);
 }
 
-void ParticleSystem::update(float dt, float radius) {
+void ParticleSystem::advance(float dt, float radius, const model::Visibility& visibility, float phase) {
+    if (!visibility.tracks.empty())
+        std::erase_if(particles, [&](const auto& p) { return !visibility.shown(emitters[p.emitter].visBone, phase); });
+    // The speed multiplier can produce several integration steps per frame.
+    // Keep the whole interval so high speeds work on slower machines too.
+    for (dt = std::min(dt, 0.4f); dt > 0; dt -= 1.0f / 30)
+        update(std::min(dt, 1.0f / 30), radius, visibility, phase);
+}
+
+void ParticleSystem::update(float dt, float radius, const model::Visibility& visibility, float phase) {
     if (!g_show_effects || dt <= 0 || clouds.empty()) { if (!particles.empty() && !g_show_effects) particles.clear(); return; }
-    dt = std::min(dt, 0.05f); // clamp big frame gaps (paused/minimized)
     time += dt;
     const size_t kMaxParticles = 6000;
     // spawn per emitter that a cloud references
     for (int ei = 0; ei < (int)emitters.size(); ++ei) {
         if (emitterCloud[ei] < 0) continue;
         const ParticleEmitterCPU& e = emitters[ei];
-        if (e.spawnPeriod <= 1e-5f) continue;
+        if (e.spawnPeriod <= 1e-5f || !visibility.shown(e.visBone, phase)) continue;
         if (fxIsDistortion(e)) continue; // heat-haze/refraction field -> not renderable additively
         accum[ei] += dt;
         int guard = 0;

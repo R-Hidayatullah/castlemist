@@ -21,6 +21,8 @@ void render_content_sub() {
                             e.preview_pitch, e.preview_pixels.data());
     } else if (e.kind == PreviewKind::Model && e.model) {
         castlemist::render::set_model(*e.model);
+        populate_model_sounds(*e.model);
+        update_model_timer();
         castlemist::render::set_mode(castlemist::render::RenderMode::Full);
         castlemist::render::set_show_skeleton(false);
         castlemist::texpanel::set_model(g_app->hwnd_tex_info, e.model.get());

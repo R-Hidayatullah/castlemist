@@ -76,9 +76,7 @@ void render_game(ID3D11Buffer* vbUse) {
     // to be needed to make anything visible at all.
     g_game_vals["ScreenDims"] =
         std::vector<float>{1.0f / std::max(1, g_w), 1.0f / std::max(1, g_h), (float)g_w, (float)g_h};
-    // Wall-clock time for animated material effects (scrolling lava/energy, etc.).
-    double tsec = g_qpc_freq.QuadPart ? double(now_qpc() - g_qpc_start.QuadPart) / g_qpc_freq.QuadPart : 0.0;
-    float tf = static_cast<float>(tsec);
+    float tf = static_cast<float>(g_effect_time);
     g_game_vals["Time"] = std::vector<float>{tf, tf, tf, tf};
 
     for (auto& g : g_game_mats) {
@@ -99,7 +97,8 @@ void render_game(ID3D11Buffer* vbUse) {
     {
         std::vector<const SubMesh*> fallback;
         for (const auto& s : g_subs)
-            if (s.matIndex >= g_game_mats.size() || !g_game_mats[s.matIndex].ok) fallback.push_back(&s);
+            if (mesh_visible(s) && (s.matIndex >= g_game_mats.size() || !g_game_mats[s.matIndex].ok))
+                fallback.push_back(&s);
         if (!fallback.empty() && g_vs && g_ps && g_il) {
             UINT rstride = sizeof(GVertex), roff = 0;
             ID3D11Buffer* rvbs[] = {vbUse};
@@ -186,7 +185,7 @@ void render_game(ID3D11Buffer* vbUse) {
     // Opaque first, each with its own effect's write mask (see make_opaque_blend_state).
     g_ctx->OMSetDepthStencilState(g_dss.Get(), 0);
     for (const auto& s : g_subs) {
-        if (s.matIndex >= g_game_mats.size()) continue;
+        if (!mesh_visible(s) || s.matIndex >= g_game_mats.size()) continue;
         const GameMatGPU& gm = g_game_mats[s.matIndex];
         if (!gm.ok || gm.blend) continue;
         g_ctx->OMSetBlendState(gm.opaqueBlend ? gm.opaqueBlend.Get() : g_blendOpaque.Get(), bf, 0xffffffff);
@@ -196,7 +195,7 @@ void render_game(ID3D11Buffer* vbUse) {
     // Translucent back-to-front (blend from the AMAT bgfx state), depth read-only.
     std::vector<const SubMesh*> tsubs;
     for (const auto& s : g_subs)
-        if (s.matIndex < g_game_mats.size() && g_game_mats[s.matIndex].ok && g_game_mats[s.matIndex].blend)
+        if (mesh_visible(s) && s.matIndex < g_game_mats.size() && g_game_mats[s.matIndex].ok && g_game_mats[s.matIndex].blend)
             tsubs.push_back(&s);
     if (!tsubs.empty()) {
         auto worldZ = [&](const SubMesh* s) {
@@ -240,7 +239,7 @@ void render() {
         // Real clips wrap at their duration.
         float dur = g_clips[g_clip_index].duration;
         if (dur > 1e-4f) {
-            g_anim_time += static_cast<float>(dt);
+            g_anim_time += static_cast<float>(dt) * animation_speed();
             if (g_anim_time > dur) g_anim_time = std::fmod(g_anim_time, dur);
         }
         rebuild_skel_lines();
@@ -255,6 +254,8 @@ void render() {
         if (g_fx_qpc_init && g_qpc_freq.QuadPart)
             fdt = static_cast<float>(double(now.QuadPart - g_fx_qpc_last.QuadPart) / g_qpc_freq.QuadPart);
         g_fx_qpc_last = now; g_fx_qpc_init = true;
+        fdt = std::min(fdt, 0.1f) * animation_speed();
+        g_effect_time += fdt;
         update_particles(fdt);
     }
 
@@ -396,6 +397,7 @@ void render() {
 
         std::vector<EffectDraw> effectDraws;
         for (const auto& s : g_subs) {
+            if (!mesh_visible(s)) continue;
             // File-driven cloth: hide the static submesh a cloth piece replaces
             // (its animated proxy is drawn by render_cloth_proxy instead).
             if (g_cloth_file_active && s.matIndex < g_cloth_hide_mat.size() && g_cloth_hide_mat[s.matIndex]) continue;

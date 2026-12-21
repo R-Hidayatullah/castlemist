@@ -158,6 +158,16 @@ void layout_children(int client_w, int client_h) {
         ShowWindow(g_app->hwnd_character, character || (show_model && !show_map && !content_mode) ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_anim_combo, show_anim ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_anim_play, show_anim ? SW_SHOW : SW_HIDE);
+    const bool modelControls = show_model && !show_map;
+    const bool soundAvailable = modelControls && se.model && !se.model->soundFiles.empty();
+    ShowWindow(g_app->hwnd_model_speed, (modelControls || character) ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_model_sound, modelControls ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_model_volume, soundAvailable ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_model_volume_label, soundAvailable ? SW_SHOW : SW_HIDE);
+    if (!soundAvailable && snd::effect_playing()) {
+        snd::stop_effect();
+        SendMessageW(g_app->hwnd_model_sound, CB_SETCURSEL, 0, 0);
+    }
     ShowWindow(g_app->hwnd_tex_fullres, (show_model && !show_map) ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_light_toggle, (show_model && !show_map) ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_effects_toggle, (show_model && !show_map) ? SW_SHOW : SW_HIDE);
@@ -315,6 +325,7 @@ void layout_children(int client_w, int client_h) {
             tb.push_back({g_app->hwnd_model_reset, kButtonW, kButtonH, 0});
             if (character) {
                 tb.push_back({g_app->hwnd_mode_gw2bgfx, 116, kButtonH, 0});
+                tb.push_back({g_app->hwnd_model_speed, 112, comboH, 0});
             } else if (show_map) {
                 tb.push_back({g_app->hwnd_show_map, kButtonW, kButtonH, 0});
                 tb.push_back({g_app->hwnd_layer_prop, kButtonW, kButtonH, 0});
@@ -337,6 +348,12 @@ void layout_children(int client_w, int client_h) {
                 if (castlemist::texpanel::row_count(g_app->hwnd_tex_info) > 0)
                     tb.push_back({g_app->hwnd_tex_panel, 74, kButtonH, 0});
                 tb.push_back({g_app->hwnd_effects_toggle, 76, kButtonH, 0});
+                tb.push_back({g_app->hwnd_model_speed, 112, comboH, 0});
+                tb.push_back({g_app->hwnd_model_sound, 142, comboH, 0});
+                if (soundAvailable) {
+                    tb.push_back({g_app->hwnd_model_volume_label, 86, kButtonH, 3});
+                    tb.push_back({g_app->hwnd_model_volume, 112, kButtonH, 0});
+                }
                 if (castlemist::render::has_cloth()) tb.push_back({g_app->hwnd_cloth_toggle, 60, kButtonH, 0});
                 tb.push_back({g_app->hwnd_light_label, 34, kButtonH, 4});
                 tb.push_back({g_app->hwnd_light_slider, 130, kButtonH, 0});

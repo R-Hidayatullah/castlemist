@@ -166,6 +166,7 @@ void render_light_prepass(ID3D11Buffer* vbUse) {
     // write the normal/depth buffer -- they SAMPLE the light buffer of the opaque
     // surface behind them. Writing them here just corrupts the light with z-fight.
     for (const auto& s : g_subs) {
+        if (!mesh_visible(s)) continue;
         if (s.matIndex < g_game_mats.size() && g_game_mats[s.matIndex].ok && g_game_mats[s.matIndex].blend)
             continue;
         // Bind this submesh's albedo so PSNrm can run the game's alpha cutout, which

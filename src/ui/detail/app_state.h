@@ -168,6 +168,9 @@ constexpr UINT_PTR ID_MODE_SHADER = 2039;
 /// independent view; the Direct3D 11 renderer keeps its own modes above).
 constexpr UINT_PTR ID_MODE_GW2BGFX = 2131;
 constexpr UINT_PTR ID_CHARACTER = 2135;
+constexpr UINT_PTR ID_MODEL_SPEED = 2136;
+constexpr UINT_PTR ID_MODEL_SOUND = 2137;
+constexpr UINT_PTR ID_MODEL_VOLUME = 2138;
 constexpr UINT_PTR ID_ANIM_COMBO = 2050;
 constexpr UINT_PTR ID_ANIM_PLAY = 2051;
 constexpr UINT_PTR ID_LAYER_PROP = 2052;
@@ -380,6 +383,10 @@ struct AppState {
     HWND hwnd_skel_toggle = nullptr;
     HWND hwnd_anim_combo = nullptr;
     HWND hwnd_anim_play = nullptr;
+    HWND hwnd_model_speed = nullptr;
+    HWND hwnd_model_sound = nullptr;
+    HWND hwnd_model_volume = nullptr;
+    HWND hwnd_model_volume_label = nullptr;
     HWND hwnd_tex_fullres = nullptr;
     HWND hwnd_light_toggle = nullptr;
     HWND hwnd_effects_toggle = nullptr;
@@ -549,6 +556,9 @@ ExtractedEntry& active_audio_entry();
 int audio_selected_index();
 size_t populate_strs_table(const std::vector<uint8_t>& bytes, long long base);
 void update_audio_info(int sel);
+void populate_model_sounds(const ModelPreview& model);
+void play_model_sound();
+void update_model_timer();
 void update_audio_seek_ui(bool reset);
 
 // ---- video_ui.cpp -- the Bink transport, subtitles and cinematic clips

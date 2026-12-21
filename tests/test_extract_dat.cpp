@@ -391,6 +391,27 @@ CM_TEST(dat, full_textures_follow_file_ids_and_distance_meshes_stay_out_of_lod_z
     CHECK(m.emitters[0].flipbook.present);
     CHECK(m.emitters[0].boneJoint >= 0);
     CHECK(m.emitters[0].boneJoint != m.emitters[1].boneJoint);
+    CHECK(m.soundFiles.empty());
+    const auto& rest = m.visibility.rest;
+    CHECK_FALSE(rest.shown(castlemist::model::tokenizeBoneName("UpgradePots")));
+    CHECK_FALSE(rest.shown(castlemist::model::tokenizeBoneName("NewPots")));
+    CHECK(rest.shown(castlemist::model::tokenizeBoneName("OldPots")));
+    CHECK(rest.shown(m.emitters[0].visBone));
+    CHECK_EQ(std::count_if(m.meshes.begin(), m.meshes.end(), [&](const auto& mesh) {
+        return rest.shown(mesh.visBone);
+    }), 4);
+}
+
+CM_TEST(dat, model_sounds_follow_the_linked_script) {
+    if (!ensure_template()) SKIP("no gw2_packfile.json struct template");
+    auto base = get_by_base_id(shared_dat(), 24071);
+    if (!base) SKIP("model with sound script not available");
+    auto e = extract_base(base);
+    CHECK(e.model);
+    const auto& ids = e.model->soundFiles;
+    CHECK(std::find(ids.begin(), ids.end(), 24042u) != ids.end());
+    auto sound = extract_base(get_by_base_id(shared_dat(), 24042));
+    CHECK(!sound.audio_clips.empty());
 }
 
 CM_TEST(dat, model_materials_can_use_standalone_dds_textures) {

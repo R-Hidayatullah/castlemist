@@ -151,8 +151,18 @@ CM_TEST(model_textures, standalone_archive_frames) {
         auto pixels = frame(std::to_string(file).c_str());
         if (file == 2192199) {
             CHECK(view::uses_shader_time());
+            CHECK_FALSE(view::is_playing());
+            Sleep(90);
+            auto later = frame("idleFire");
+            CHECK(different(pixels, later) > 25);
             castlemist::render::set_show_effects(false);
             auto off = frame("noEffects");
+            for (int i = 0; i < view::animation_count(); ++i) {
+                view::set_animation(i);
+                auto variant = frame(("forge" + std::to_string(i)).c_str());
+                std::printf("Furnace %s, %d pixels changed\n", view::animation_name(i), different(off, variant));
+            }
+            view::set_animation(-1);
             castlemist::render::set_show_effects(true);
             CHECK(different(pixels, off) > 100);
             view::orbit(0.25f, -0.12f);

@@ -29,6 +29,8 @@
 
 namespace castlemist::extract {
 
+std::vector<uint32_t> model_sound_files(Gw2Dat& dat, uint32_t script);
+
 // ---------------------------------------------------------------- threading --
 
 /// @brief Run `fn(0..n-1)` across a small worker pool.

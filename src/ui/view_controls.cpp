@@ -11,6 +11,14 @@
 
 namespace castlemist::ui {
 
+// Pausing a clip must leave the independent particle and cloth clocks running.
+void update_model_timer() {
+    const bool active = render::is_playing() || render::cloth_enabled() ||
+                        (render::show_effects() && render::has_effects());
+    if (active) SetTimer(g_app->hwnd_main, TIMER_ANIM, 16, nullptr);
+    else KillTimer(g_app->hwnd_main, TIMER_ANIM);
+}
+
 void set_export_enabled(bool enabled) {
     if (g_file_menu == nullptr) {
         return;

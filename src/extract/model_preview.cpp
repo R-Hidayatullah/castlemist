@@ -39,6 +39,7 @@ void copy_effects(const model::CloudSystem& fx, const model::Skeleton& rig, Mode
     }
     for (const auto& e : fx.emitters) {
         ParticleEmitterCPU em;
+        em.visBone = e.bone;
         em.spawnPeriod = e.spawnPeriod; em.spawnProbability = e.spawnProbability;
         copy2(e.spawnGroupSize, em.spawnGroupSize); copy2(e.spawnRadius, em.spawnRadius); copy2(e.lifetime, em.lifetime);
         em.spawnShape = e.spawnShape; em.drag = e.drag;
@@ -254,6 +255,7 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
     for (const auto& src : model.meshes) {
         if (detailed && src.lodProxy) continue;
         ModelMeshCPU mesh;
+        mesh.visBone = src.visBone;
         mesh.materialIndex = src.materialIndex;
         mesh.fvf = src.fvf;
         mesh.vertexCount = src.vertexCount;
@@ -362,12 +364,16 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
         return load_modl_bytes_by_fileid(dat, fileId);
     });
 
+    out->visibility.rest = model.restVisibility();
+    if (want_game && base_id && model.soundScript)
+        out->soundFiles = model_sound_files(dat, model.soundScript);
     for (const auto& c : model.anim.clips) {
         out->animationTokens.push_back(c.token);
         if (!c.rawGranny.empty()) {
             castlemist::granny::Anim clip = castlemist::granny::parse(c.rawGranny.data(), c.rawGranny.size(), c.ptrSize);
             if (clip.valid) {
                 out->animClips.push_back(std::move(clip));
+                out->visibility.clips.push_back(c.visibility);
                 out->animClipBank.push_back(c.bankFileId);
             }
         }

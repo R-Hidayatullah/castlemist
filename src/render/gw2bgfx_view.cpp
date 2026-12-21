@@ -234,6 +234,7 @@ struct Draw {
     std::vector<BgfxBlobUniform> vsU, psU;
     std::vector<TextureBinding> textures;
     bool visible = true;
+    uint64_t visBone = 0;
     bool particles = false;
     uint32_t sortLayer = 0, sortOrder = 0;
     std::map<uint32_t, std::optional<Vec4>> matConsts;
@@ -292,7 +293,8 @@ struct Draw {
 struct Part {
     Equipment item;
     render::ParticleSystem effects;
-    uint64_t lastEffectTick = 0;
+    mdl::VisibilityBank visibility;
+    bool effectsStarted = false;
     std::vector<Draw> draws;
     std::map<std::pair<uint32_t, bool>, bgfx::TextureHandle> texByFileId;
     bgfx::TextureHandle atlas[3] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
@@ -404,6 +406,8 @@ struct State {
     std::unordered_map<std::string, int> trackByName;
     int clipIndex = -1;   ///< -1 = bind pose.
     float animTime = 0.0f;
+    double effectTime = 0;
+    uint64_t lastEffectTick = 0;
     bool playing = false;
     /// Frame clock for `playing`. bgfx has no per-frame delta of its own here.
     uint64_t lastTickMs = 0;
@@ -483,6 +487,8 @@ void destroyDraws() {
     g.skel = mdl::Skeleton{};
     g.clips.clear();
     g.clipBank.clear();
+    g.effectTime = 0;
+    g.lastEffectTick = 0;
     g.trackByName.clear();
     g.pose.clear();
     g.clipIndex = -1;
@@ -1039,6 +1045,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
         }
 
         Draw d;
+        d.visBone = gs.visBone;
         d.meshIndex = mesh;
         d.sortLayer = mat->sortLayer;
         d.sortOrder = mat->sortOrder;
@@ -1384,6 +1391,8 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
     // MODL typically carries one static zeropose and names the files holding
     // its actual locomotion in ModelFileAnimationBank.imports; skipping them is
     // why a character used to load with a rig and nothing to play.
+    auto body = std::make_unique<Part>();
+    body->visibility.rest = model.restVisibility();
     if (!g.skel.bones.empty()) {
         mdl::resolveAnimImports(model, tpl, [&](uint32_t fileId) {
             std::vector<uint8_t> bytes;
@@ -1397,6 +1406,7 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
                 castlemist::granny::parse(c.rawGranny.data(), c.rawGranny.size(), c.ptrSize);
             if (a.valid) {
                 g.clips.push_back(std::move(a));
+                body->visibility.clips.push_back(c.visibility);
                 g.clipBank.push_back(c.bankFileId);
             }
         }
@@ -1435,7 +1445,6 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
     g.distMul = 3.0f;
     buildWorld();
 
-    auto body = std::make_unique<Part>();
     if (race < 0) {
         bool composite = false, glow = false;
         for (const auto& mat : model.materials)
@@ -1535,6 +1544,7 @@ bool equip(Gw2Dat& dat, Slot slot, const Equipment& item, std::string& error) {
         auto geosets = ex.extractGeosetsRaw();
         if (geosets.empty()) { error = "This file has no model geometry."; return false; }
         resolveRig(dat, *tpl, model, part->rig, part->bones);
+        part->visibility.rest = model.restVisibility();
         if (detail::socket_slot(slot) || !item.socket.empty()) {
             part->socket = item.socket.empty() ? detail::socket_bone(g.poseBones, slot, false)
                                                : detail::find_bone(g.poseBones, item.socket);
@@ -1554,6 +1564,7 @@ bool equip(Gw2Dat& dat, Slot slot, const Equipment& item, std::string& error) {
                 auto clip = granny::parse(c.rawGranny.data(), c.rawGranny.size(), c.ptrSize);
                 if (!clip.valid || !clip.name.starts_with(slot == Slot::Back ? "Stowed" : "Drawn")) continue;
                 part->clip = std::move(clip);
+                part->visibility.rest = c.visibility;
                 part->tracks = granny::trackIndexByName(part->clip);
                 break;
             }
@@ -1636,20 +1647,20 @@ void set_base_draw_visible(int draw, bool visible) {
 }
 
 namespace {
-void advanceParticles(Part& part, uint64_t now) {
+const mdl::Visibility& activeVisibility(const Part& part) {
+    return part.visibility.select(&part == g.body.get() ? g.clipIndex : -1);
+}
+
+void advanceParticles(Part& part, float dt, float phase) {
     if (part.effects.clouds.empty()) return;
     if (!render::show_effects()) {
         part.effects.particles.clear();
-        part.lastEffectTick = 0;
+        part.effectsStarted = false;
         return;
     }
-    if (!part.lastEffectTick) {
-        // Show a running emitter on the first frame, including still previews.
-        for (int i = 0; i < 12; ++i) part.effects.update(1.0f / 30, g.radius);
-    } else {
-        part.effects.update(float(now - part.lastEffectTick) * 0.001f, g.radius);
-    }
-    part.lastEffectTick = now;
+    // Warm up once so a still preview already shows a live emitter.
+    part.effects.advance(part.effectsStarted ? dt : 0.4f, g.radius, activeVisibility(part), phase);
+    part.effectsStarted = true;
 }
 
 bool bindParticles(const render::ParticleSystem& fx, uint32_t material, const float* world) {
@@ -1708,7 +1719,12 @@ void render() {
     const float width = float(g.width), height = float(g.height);
     // The screen-space UVs refer to this render viewport.
     const float screenDims[4] = {1.0f / width, 1.0f / height, width, height};
-    const float time = float(GetTickCount64() % 100000) * 0.001f;
+    const auto now = GetTickCount64();
+    const float dt = g.lastEffectTick ? std::min(0.1f, float(now - g.lastEffectTick) * 0.001f)
+                                       * render::animation_speed() : 0;
+    g.lastEffectTick = now;
+    g.effectTime += dt;
+    const float time = static_cast<float>(g.effectTime);
     trace(" frame viewport %dx%d time %.3f\n", g.width, g.height, time);
 
     // The camera does not move: it sits back along -Z with a plain +Y up, and
@@ -1770,12 +1786,12 @@ void render() {
     // slot must upload `world`, NOT identity.
     // ------------------------------------------------------------------
     const bool posed = (g.clipIndex >= 0 && g.clipIndex < (int)g.clips.size() && !g.poseBones.empty());
+    float phase = 0;
     if (posed) {
         const castlemist::granny::Anim& clip = g.clips[g.clipIndex];
         if (g.playing) {
-            const uint64_t now = GetTickCount64();
             if (g.lastTickMs != 0 && now > g.lastTickMs)
-                g.animTime += float(now - g.lastTickMs) * 0.001f;
+                g.animTime += float(now - g.lastTickMs) * 0.001f * render::animation_speed();
             g.lastTickMs = now;
         }
         // Wrap rather than clamp, so a clip loops instead of freezing on its
@@ -1785,6 +1801,7 @@ void render() {
         if (clip.duration > 1e-6f) {
             t = std::fmod(t, clip.duration);
             if (t < 0.0f) t += clip.duration;
+            phase = t / clip.duration;
         }
         castlemist::granny::composePose(g.poseBones, &clip, t, g.pose, &g.trackByName);
     }
@@ -1811,14 +1828,13 @@ void render() {
     }
 
     if (g.hasParticles) {
-        auto now = GetTickCount64();
-        if (g.body) advanceParticles(*g.body, now);
-        for (auto& [slot, part] : g.parts) advanceParticles(*part, now);
+        if (g.body) advanceParticles(*g.body, dt, phase);
+        for (auto& [slot, part] : g.parts) advanceParticles(*part, dt, phase);
     }
     std::vector<float> palette;
     for (const auto& [part, draw] : g.ordered) {
         const Draw& d = *draw;
-        if (!d.visible) continue;
+        if (!d.visible || !activeVisibility(*part).shown(d.visBone, phase)) continue;
         const bool attached = part->socket >= 0;
         const float* world = attached ? part->world : g.world;
         const auto& pose = attached ? part->pose : g.pose;

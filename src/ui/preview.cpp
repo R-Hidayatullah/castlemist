@@ -222,6 +222,7 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
         g_app->bgfx_model_loaded = false;
         if (g_app->current_entry.model) {
             castlemist::render::set_model(*g_app->current_entry.model);
+            populate_model_sounds(*g_app->current_entry.model);
             // set_model hands the surface to the model but leaves any loaded map
             // standing behind it. "Fly" is a map-only view, so fall back to a
             // model mode; the map (and the fly camera where it left off) come
@@ -279,8 +280,7 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
             // Baked particle/light effects run on their own spawn timers, so keep
             // repainting the model surface even when no animation is playing --
             // that's what makes an idle weapon's fire keep blazing.
-            if (castlemist::render::has_effects() && castlemist::render::show_effects())
-                SetTimer(g_app->hwnd_main, TIMER_ANIM, 16, nullptr);
+            update_model_timer();
         } else {
             castlemist::render::clear_model();
             SetWindowTextW(g_app->hwnd_text_preview,
@@ -438,6 +438,8 @@ void on_entry_selected(uint32_t mft_index) {
     // so nothing stale lingers while the new entry decodes in the background;
     // the WM_APP_EXTRACT_DONE handler refills them once it's ready.
     stop_video(); // the Bink stream reads out of the buffer we're about to free
+    snd::stop_effect();
+    KillTimer(g_app->hwnd_main, TIMER_ANIM);
     close_character_dialog();
     g_app->current_entry = ExtractedEntry{};
     g_app->has_loaded_entry = false;

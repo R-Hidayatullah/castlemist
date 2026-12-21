@@ -15,6 +15,8 @@
 #ifndef GW2MODEL_HPP
 #define GW2MODEL_HPP
 
+#include "model_visibility.h"
+
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -43,6 +45,7 @@ struct Vertex {
 
 struct Mesh {
     bool lodProxy = false;
+    uint64_t visBone = 0;
     uint32_t fvf = 0;
     uint32_t vertexCount = 0;
     uint32_t materialIndex = 0;
@@ -157,6 +160,7 @@ struct Skeleton {
 // the chunk version and the per-clip token so a UI can list/select clips and a
 // future decoder can fill in the curves.
 struct AnimClip {
+    Visibility visibility;
     uint64_t token = 0;               // token64 name hash of the clip
     float moveSpeed = 0;              // ModelAnimationData.moveSpeed (if present)
     // Raw serialized Granny animation blob (self-relative pointers unresolved)
@@ -300,12 +304,23 @@ struct ClothPiece {
 };
 
 struct Model {
+    uint32_t soundScript = 0;
     std::vector<Mesh> meshes;
     std::vector<Material> materials;
     Skeleton skeleton;
     AnimInfo anim;
     CloudSystem effects;
     std::vector<ClothPiece> clothPieces;   // ModelFileData.clothData
+
+    Visibility restVisibility() const {
+        // Bind pose has no selected animation. Prefer an authored active
+        // state, then the model's zero pose. Ignore imported locomotion.
+        for (const auto token : {tokenizeBoneName("On"), tokenizeBoneName("ZeroPose")})
+            for (const auto& clip : anim.clips)
+                if (!clip.bankFileId && clip.token == token && !clip.visibility.tracks.empty())
+                    return clip.visibility;
+        return {};
+    }
 };
 
 // --- AMAT (bgfx shader package) extraction ---
@@ -466,6 +481,7 @@ struct AmatTree {
 /// ::Vertex.
 struct GeosetRaw {
     bool lodProxy = false;
+    uint64_t visBone = 0;
     uint32_t fvf = 0;
     uint32_t vertexCount = 0;
     uint32_t materialIndex = 0;
@@ -1715,6 +1731,7 @@ private:
         GeosetRaw g;
         g.lodProxy = isLodProxy(meshType, s);
         size_t off; json fj;
+        if (fieldOffset(meshType, "visBone", off, fj)) g.visBone = rd64(s + off);
         if (fieldOffset(meshType, "materialIndex", off, fj)) g.materialIndex = rd32(s + off);
         if (fieldOffset(meshType, "minBound", off, fj)) for (int i=0;i<3;++i) g.minB[i]=rdf(s+off+4*i);
         if (fieldOffset(meshType, "maxBound", off, fj)) for (int i=0;i<3;++i) g.maxB[i]=rdf(s+off+4*i);
@@ -1964,6 +1981,7 @@ private:
         Mesh mesh;
         mesh.lodProxy = isLodProxy(meshType, s);
         size_t off; json fj;
+        if (fieldOffset(meshType, "visBone", off, fj)) mesh.visBone = rd64(s + off);
         if (fieldOffset(meshType, "materialIndex", off, fj)) mesh.materialIndex = rd32(s + off);
         if (fieldOffset(meshType, "minBound", off, fj)) for (int i=0;i<3;++i) mesh.minB[i]=rdf(s+off+4*i);
         if (fieldOffset(meshType, "maxBound", off, fj)) for (int i=0;i<3;++i) mesh.maxB[i]=rdf(s+off+4*i);
@@ -2300,6 +2318,8 @@ private:
         std::string root; uint16_t ver = 0;
         size_t modl = findChunk("MODL", &root, &ver);
         if (!modl || root.empty()) return;
+        size_t sound; json field;
+        if (fOff(root, "soundScript", modl, sound, field)) out.soundScript = decodeFilenameAt(sound);
         parseCloudData(root, modl, out);
         parseLightData(root, modl, out);
     }
@@ -2621,6 +2641,29 @@ private:
     }
 
     // ---- embedded animation bank ----
+    void parseVisibility(size_t field, const json& descriptor, Visibility& visibility) {
+        if (!descriptor.contains("element") || !descriptor["element"].is_object()) return;
+        auto type = descriptor["element"].value("struct", std::string());
+        size_t bone, keys; json f;
+        if (type.empty() || !fieldOffset(type, "boneToken", bone, f) ||
+            !fieldOffset(type, "keys", keys, f)) return;
+        const int stride = typeSize(type);
+        uint32_t count = 0;
+        size_t base = arrayAt(field, count);
+        if (!base || base >= n_ || stride <= 0 || count > 4096 || count > (n_ - base) / stride) return;
+        for (uint32_t i = 0; i < count; ++i) {
+            size_t track = base + size_t(i) * stride;
+            auto token = rd64(track + bone);
+            uint32_t samples = 0;
+            size_t start = arrayAt(track + keys, samples);
+            if (!token || !start || start >= n_ || !samples || samples > 65536 ||
+                samples > (n_ - start) / 4) continue;
+            auto& values = visibility.tracks[token];
+            values.resize(samples);
+            for (size_t k = 0; k < samples; ++k) values[k] = rdf(start + k * 4);
+        }
+    }
+
     void parseAnim(Model& out) {
         std::string root; uint16_t ver = 0;
         size_t anim = findChunk("ANIM", &root, &ver);
@@ -2659,6 +2702,7 @@ private:
             if (!clipType.empty()) {
                 if (fieldOffset(clipType, "token", o, f)) c.token = rd64(clip + o);
                 if (fieldOffset(clipType, "moveSpeed", o, f)) c.moveSpeed = rdf(clip + o);
+                if (fieldOffset(clipType, "visTrackData", o, f)) parseVisibility(clip + o, f, c.visibility);
                 // data (PackGrannyAnimationType*) -> raw granny blob + fixup table
                 if (fieldOffset(clipType, "data", o, f)) {
                     std::string gt = f.value("type", std::string());
