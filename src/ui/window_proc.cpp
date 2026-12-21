@@ -281,7 +281,7 @@ LRESULT CALLBACK BgfxWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         if (g_app != nullptr) {
             float t[3];
             castlemist::gw2bgfxview::rotation_trim(t);
-            castlemist::gw2bgfxview::set_rotation_trim(t[0] == 0.0f ? 180.0f : 0.0f, t[1], t[2]);
+            castlemist::gw2bgfxview::set_rotation_trim(t[0] < 180.0f ? t[0] + 180.0f : t[0] - 180.0f, t[1], t[2]);
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
@@ -699,9 +699,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         g_app->hwnd_cloth_toggle =
             CreateWindowExW(0, L"BUTTON", L"Cloth", WS_CHILD | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 0, 0, hwnd,
                              reinterpret_cast<HMENU>(ID_CLOTH_TOGGLE), g_hinstance, nullptr);
-        // Model light-intensity slider (Full/Plain reconstruction): 0.0 .. 3.0, so a
-        // dark model can be lifted / a bright one dimmed. The multi-directional env
-        // light keeps every orientation readable; this scales its overall level.
+        // Scale the preview lights in Full, Plain and Game 1:1 from 0 to 3.
         g_app->hwnd_light_label =
             CreateWindowExW(0, L"STATIC", L"Light", WS_CHILD | SS_LEFT, 0, 0, 0, 0, hwnd, nullptr, g_hinstance,
                             nullptr);
@@ -1055,11 +1053,12 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             SetWindowTextW(g_app->hwnd_model_volume_label, (L"Volume " + std::to_wstring(volume) + L"%").c_str());
             return 0;
         }
-        // Light-intensity trackbar: rescale the reconstruction environment light.
+        // Both previews use the same light intensity.
         if (g_app && reinterpret_cast<HWND>(lparam) == g_app->hwnd_light_slider) {
             int pos = static_cast<int>(SendMessageW(g_app->hwnd_light_slider, TBM_GETPOS, 0, 0));
             castlemist::render::set_light_intensity(pos / 100.0f);
             InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
+            if (g_app->hwnd_model_bgfx) InvalidateRect(g_app->hwnd_model_bgfx, nullptr, FALSE);
             return 0;
         }
         // Headlight angle trackbar: swing the camera-relative light behind..over.

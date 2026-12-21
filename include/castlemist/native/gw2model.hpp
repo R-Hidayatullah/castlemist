@@ -45,6 +45,7 @@ struct Vertex {
 
 struct Mesh {
     uint32_t sourceIndex = 0; // original GEOM slot, before filtering proxies or bad meshes
+    uint64_t meshName = 0;
     bool lodProxy = false;
     uint64_t visBone = 0;
     uint32_t fvf = 0;
@@ -64,6 +65,33 @@ struct Mesh {
     std::vector<int> boneBindingSkelIndex; // boneBindings[k] -> skeleton bone index (-1 = unresolved)
     bool hasSkin = false;                 // FVF carries blend weights + indices
 };
+
+// A rigid detail can have one null binding even though its enclosing prop
+// is animated (TraySnack / TraySnck inside Tray). Preserve the raw table.
+// Only inherit an unambiguous, named, rigid parent of the same material.
+template<class M>
+uint64_t bindingToken(const M& mesh, size_t slot, const std::vector<M>& meshes) {
+    const auto token = mesh.boneBindings[slot];
+    if (token || mesh.boneBindings.size() != 1 || (mesh.fvf & 6) || !mesh.meshName) return token;
+    uint64_t parent = 0;
+    for (const auto& other : meshes) {
+        const auto name = other.meshName;
+        if (!name || name >> 60 || other.lodProxy || (other.fvf & 6) ||
+            other.materialIndex != mesh.materialIndex || other.boneBindings.size() != 1 ||
+            other.boneBindings.front() != name) continue;
+        // Token64 stores the first letter in the low five bits.
+        uint64_t mask = 31;
+        while (mask < name) mask = (mask << 5) | 31;
+        if ((mesh.meshName & mask) != name || mesh.meshName == name) continue;
+        bool inside = true;
+        for (int k = 0; k < 3; ++k)
+            inside &= other.minB[k] <= mesh.minB[k] && mesh.maxB[k] <= other.maxB[k];
+        if (!inside) continue;
+        if (parent && parent != name) return 0;
+        parent = name;
+    }
+    return parent;
+}
 
 // GW2 bone-name -> token64 (reverse of engine sub_140E3B5E0, ModelBones.cpp).
 // The engine tokenizes a bone name by 5-bit-packing its letters (a-z/A-Z -> 1..26,
@@ -320,6 +348,13 @@ struct Model {
             for (const auto& clip : anim.clips)
                 if (!clip.bankFileId && clip.token == token && !clip.visibility.tracks.empty())
                     return clip.visibility;
+        // A shield at rest can have a separate combat shell and splash
+        // emitters. Keep the stowed visibility until a clip is selected.
+        for (const auto& bone : skeleton.bones)
+            if (bone.name == "actionpoint:ShieldGrip")
+                for (const auto& clip : anim.clips)
+                    if (!clip.bankFileId && clip.token == tokenizeBoneName("StowedA"))
+                        return clip.visibility;
         return {};
     }
 };
@@ -482,6 +517,7 @@ struct AmatTree {
 /// ::Vertex.
 struct GeosetRaw {
     uint32_t sourceIndex = 0;
+    uint64_t meshName = 0;
     bool lodProxy = false;
     uint64_t visBone = 0;
     uint32_t fvf = 0;
@@ -1740,6 +1776,7 @@ private:
         GeosetRaw g;
         g.lodProxy = isLodProxy(meshType, s);
         size_t off; json fj;
+        if (fieldOffset(meshType, "meshName", off, fj)) g.meshName = rd64(s + off);
         if (fieldOffset(meshType, "visBone", off, fj)) g.visBone = rd64(s + off);
         if (fieldOffset(meshType, "materialIndex", off, fj)) g.materialIndex = rd32(s + off);
         if (fieldOffset(meshType, "minBound", off, fj)) for (int i=0;i<3;++i) g.minB[i]=rdf(s+off+4*i);
@@ -1991,6 +2028,7 @@ private:
         Mesh mesh;
         mesh.lodProxy = isLodProxy(meshType, s);
         size_t off; json fj;
+        if (fieldOffset(meshType, "meshName", off, fj)) mesh.meshName = rd64(s + off);
         if (fieldOffset(meshType, "visBone", off, fj)) mesh.visBone = rd64(s + off);
         if (fieldOffset(meshType, "materialIndex", off, fj)) mesh.materialIndex = rd32(s + off);
         if (fieldOffset(meshType, "minBound", off, fj)) for (int i=0;i<3;++i) mesh.minB[i]=rdf(s+off+4*i);
@@ -2835,7 +2873,7 @@ private:
         for (auto& mesh : out.meshes) {
             mesh.boneBindingSkelIndex.assign(mesh.boneBindings.size(), -1);
             for (size_t k = 0; k < mesh.boneBindings.size(); ++k) {
-                auto it = tokMap.find(mesh.boneBindings[k]);
+                auto it = tokMap.find(bindingToken(mesh, k, out.meshes));
                 if (it != tokMap.end()) mesh.boneBindingSkelIndex[k] = it->second;
             }
         }

@@ -241,6 +241,8 @@ struct Draw {
     bool visible = true;
     uint64_t visBone = 0;
     bool particles = false;
+    bool particleNoise = false;
+    bool unmaskedBacklight = false;
     bool samplesScene = false;
     uint32_t sortLayer = 0, sortOrder = 0;
     std::map<uint32_t, std::optional<Vec4>> matConsts;
@@ -304,6 +306,7 @@ struct Part {
     bool effectsStarted = false;
     std::vector<Draw> draws;
     std::map<std::pair<uint32_t, bool>, bgfx::TextureHandle> texByFileId;
+    std::vector<uint16_t> whiteTextures;
     bgfx::TextureHandle atlas[3] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
     // Rebuild skin tones from original pixels even after repeated changes.
     std::vector<uint8_t> diffuse;
@@ -561,6 +564,45 @@ bgfx::TextureHandle uploadRgba(int width, int height, bool mipped, uint64_t flag
     return handle;
 }
 
+// Standalone models have no map reflection probe. Approximate a studio
+// using the preview's key and backlight. Metals sample (rgb / a)^2 from
+// this cube, while skin also samples raw RGB in the roughest mips.
+bgfx::TextureHandle studioReflections() {
+    constexpr uint16_t size = 64;
+    auto cube = bgfx::createTextureCube(size, true, 1, bgfx::TextureFormat::RGBA8);
+    if (!bgfx::isValid(cube)) return cube;
+    const auto& key = kEngineUniforms.at("shSun");
+    const auto& rim = kEngineUniforms.at("BacklightDirection");
+    const auto& colour = kEngineUniforms.at("shSunColor");
+    const float peak = std::max({colour.v[0], colour.v[1], colour.v[2]});
+    for (uint8_t face = 0; face < 6; ++face) {
+        uint8_t mip = 0;
+        for (uint16_t n = size; n; n /= 2, ++mip) {
+            const auto* data = bgfx::alloc(4 * n * n);
+            auto* dst = data->data;
+            const float sharpness = float(n) / size;
+            for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
+                const float u = (2*x + 1.0f) / n - 1, v = (2*y + 1.0f) / n - 1;
+                const render::Vec3 faces[] = {{1,-v,-u}, {-1,-v,u}, {u,1,v},
+                                              {u,-1,-v}, {u,-v,1}, {-u,-v,-1}};
+                const auto dir = render::norm(faces[face]);
+                auto reflection = [&](const Vec4& light) {
+                    float d = render::dot(dir, {light.v[0], light.v[1], light.v[2]});
+                    return sharpness * std::pow(std::max(0.0f, d), 48.0f * sharpness);
+                };
+                const float direct = reflection(key), back = reflection(rim);
+                const float fill = 0.25f + sharpness * (0.15f + 0.25f * dir.y);
+                const float scale = std::max(1.0f, fill + direct * peak + back);
+                for (int c = 0; c < 3; ++c)
+                    *dst++ = uint8_t(255 * (fill + direct * colour.v[c] + back) / scale);
+                *dst++ = uint8_t(255 / scale);
+            }
+            bgfx::updateTextureCube(cube, 0, face, mip, 0, 0, n, n, data);
+        }
+    }
+    return cube;
+}
+
 /// Model -> render space. GW2 authors Z-up; the view is Y-up. Doing the change
 /// of basis once, in the world matrix, hands the shader geometry already in the
 /// renderer's space.
@@ -632,20 +674,13 @@ bool initialize(HWND target_window) {
         bgfx::setViewClear(view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x20242bff, 1.0f, 0);
     }
 
-    // Shared stand-ins for engine globals we have no offline source for. White
-    // at gSs15 means "unshadowed"; the reflection cube is neutral grey, not
-    // white, or every metal becomes a mirror.
+    // White at gSs15 means unshadowed.
     {
         const bgfx::Memory* mem = bgfx::alloc(4);
         mem->data[0] = mem->data[1] = mem->data[2] = 255; mem->data[3] = 255;
         g.texWhite = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0, mem);
 
-        const bgfx::Memory* cube = bgfx::alloc(6 * 4);
-        for (int f = 0; f < 6; ++f) {
-            cube->data[f * 4 + 0] = cube->data[f * 4 + 1] = cube->data[f * 4 + 2] = 64;
-            cube->data[f * 4 + 3] = 255;
-        }
-        g.texCube = bgfx::createTextureCube(1, false, 1, bgfx::TextureFormat::RGBA8, 0, cube);
+        g.texCube = studioReflections();
     }
 
     bx::mtxIdentity(g.rot);
@@ -861,6 +896,8 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                 const auto& t = source.texture;
                 auto im = castlemist::atex::decode(t, 0);
                 if (im.width > 0 && im.height > 0) {
+                    const bool white = im.width <= 4 && im.height <= 4 && !tint &&
+                        std::all_of(im.rgba.begin(), im.rgba.end(), [](uint8_t v) { return v == 255; });
                     h = uploadRgba(im.width, im.height, true, kAssetSamplerFlags,
                                    [&](size_t level, int width, int height) {
                         if (level == 0) {
@@ -873,6 +910,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                         return mip.width == width && mip.height == height
                                    ? std::move(mip.rgba) : std::vector<uint8_t>{};
                     });
+                    if (white && bgfx::isValid(h)) part.whiteTextures.push_back(h.idx);
                     if (diffuse && bgfx::isValid(h)) part.colorable = true;
                 }
                 trace("  texture file %u row %zu ATEX %s %dx%d stored mips %zu linear RGBA8\n",
@@ -919,9 +957,9 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
         }
         if (g.trace) for (size_t i = 0; i < std::min<size_t>(fx.emitters.size(), 4); ++i) {
             auto& e = fx.emitters[i];
-            auto o = part.effects.origins[i];
+            const auto* o = part.effects.attachments[i].pos;
             trace(" emitter %zu joint %d at %g,%g,%g transform %g,%g,%g size %g,%g UV %g,%g,%g,%g\n",
-                  i, e.boneJoint, o.x, o.y, o.z, e.transform[3], e.transform[7], e.transform[11],
+                  i, e.boneJoint, o[0], o[1], o[2], e.transform[3], e.transform[7], e.transform[11],
                   e.scaleInitial[0][0], e.scaleInitial[1][0], e.texCoordRect[0], e.texCoordRect[1],
                   e.texCoordRect[2], e.texCoordRect[3]);
         }
@@ -996,7 +1034,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
         if (!rig.bones.empty() && !gs.boneBindings.empty()) {
             boneSlots.assign(gs.boneBindings.size(), -1);
             for (size_t k = 0; k < gs.boneBindings.size(); ++k) {
-                auto it = tokMap.find(gs.boneBindings[k]);
+                auto it = tokMap.find(mdl::bindingToken(gs, k, geosets));
                 if (it != tokMap.end()) boneSlots[k] = it->second;
             }
         }
@@ -1115,6 +1153,12 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                         }
                         trace("  %s slot %u material index %u file %u%s sampler 0x%X\n", stage, slot,
                               s.textureIndex, fileId, h.idx == g.texWhite.idx ? " (white stand-in)" : "", flags);
+                        // Skin shaders multiply the backlight by the green
+                        // channel of the last mask (after specular or glow).
+                        if (stage[0] == 'P' && (slot == 3 || slot == 4) &&
+                            s.textureIndex + 1 == mat->textures.size() && hasUniform("BacklightColor"))
+                            d.unmaskedBacklight = h.idx == g.texWhite.idx ||
+                                std::find(part.whiteTextures.begin(), part.whiteTextures.end(), h.idx) != part.whiteTextures.end();
                     } else {
                         if (screenSpace && s.textureIndex == 35 && slot == 12) {
                             if (!bgfx::isValid(g.texFarDepth))
@@ -1133,7 +1177,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                         }
                         trace("  %s slot %u global %u %s sampler 0x%X\n", stage, slot, s.textureIndex,
                               d.samplesScene && slot == 14 ? "opaque scene" :
-                              h.idx == g.texCube.idx ? "gray cube" :
+                              h.idx == g.texCube.idx ? "studio cube" :
                               h.idx == g.texFarDepth.idx ? "far depth" : "white 2D", flags);
                     }
                 }
@@ -1202,6 +1246,9 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                 continue;
             }
             d.particles = true;
+            d.particleNoise = hasUniform("scalep") && hasUniform("scaleb") &&
+                              std::any_of(d.vsU.begin(), d.vsU.end(),
+                                         [](const auto& u) { return u.name == "TexTransform3A"; });
             part.draws.push_back(std::move(d));
             continue;
         }
@@ -1390,6 +1437,7 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
     int root = detail::find_bone(g.poseBones, "bone:root");
     g.rotTrim[0] = head >= 0 && root >= 0 && g.pose[head].pos[2] < g.pose[root].pos[2]
                        ? 180.0f : 0.0f;
+    g.rotTrim[1] = g.rotTrim[2] = 0;
 
     // Decode the embedded clips. `ptrSize` is per clip and must be passed
     // through: a 64-bit packfile's blob reads Duration out of the Name
@@ -1451,6 +1499,18 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
     g.centreModel[0] = (lo[0] + hi[0]) * 0.5f;
     g.centreModel[1] = (lo[1] + hi[1]) * 0.5f;
     g.centreModel[2] = (lo[2] + hi[2]) * 0.5f;
+    // Standalone shields and thin blades authored along -Y otherwise
+    // open edge-on. Face their +X side toward the camera, tip at the top.
+    const int tip = detail::find_bone(g.poseBones, "actionpoint:FXTip");
+    const int grip = detail::find_bone(g.poseBones, "actionpoint:RGripHand");
+    const bool blade = tip >= 0 && grip >= 0 && g.pose[tip].pos[1] < lo[1] + (hi[1]-lo[1])*0.1f &&
+                       hi[0]-lo[0] < hi[2]-lo[2] && hi[2]-lo[2] < hi[1]-lo[1];
+    const bool shield = detail::find_bone(g.poseBones, "actionpoint:ShieldGrip") >= 0 &&
+                        detail::find_bone(g.poseBones, "actionpoint:CStowBack") >= 0;
+    if (race < 0 && root < 0 && (blade || shield)) {
+        g.rotTrim[0] = 90;
+        g.rotTrim[2] = -90;
+    }
     g.radius = 0.0f;
     for (int i = 0; i < 3; ++i) g.radius = std::max(g.radius, (hi[i] - lo[i]) * 0.5f);
     if (!(g.radius > 0.0f)) g.radius = 1.0f;
@@ -1681,23 +1741,31 @@ void advanceParticles(Part& part, float dt, float phase) {
         part.effectsStarted = false;
         return;
     }
-    // Warm up once so a still preview already shows a live emitter.
-    part.effects.advance(part.effectsStarted ? dt : 0.4f, g.radius, activeVisibility(part), phase);
+    part.effects.setPose(part.socket >= 0 ? part.pose : g.pose);
+    // Pre-roll in bounded steps so slower emitters appear on first paint.
+    if (!part.effectsStarted)
+        for (int i = 0; i < 3; ++i) part.effects.advance(0.4f, g.radius, activeVisibility(part), phase);
+    else
+        part.effects.advance(dt, g.radius, activeVisibility(part), phase);
     part.effectsStarted = true;
 }
 
-bool bindParticles(const render::ParticleSystem& fx, uint32_t material, const float* world) {
-    // The plane shaders consume POSITION, COLOR0 and TEXCOORD0. Corners
-    // face the camera in world space, also when mounted on a moving socket.
-    struct Vertex { float x, y, z, r, g, b, a, u, v; };
+bool bindParticles(const render::ParticleSystem& fx, const Draw& draw, const float* world) {
+    // Some AMAT planes light a facing normal. Others interpolate two
+    // atlas frames or use the extra UV channels for scrolling noise.
+    struct Vertex { float x, y, z, nx, ny, nz, r, g, b, a, u, v, u1, v1, u2, v2, u3, v3; };
     bgfx::VertexLayout layout;
     layout.begin()
         .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
         .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord1, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord2, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord3, 2, bgfx::AttribType::Float)
         .end();
     auto matches = [&](const auto& p) {
-        return p.material == int(material) && fx.emitters[p.emitter].hasPlane;
+        return p.material == int(draw.materialIndex) && fx.emitters[p.emitter].hasPlane;
     };
     auto count = uint32_t(std::count_if(fx.particles.begin(), fx.particles.end(), matches));
     if (!count) return false;
@@ -1709,11 +1777,23 @@ bool bindParticles(const render::ParticleSystem& fx, uint32_t material, const fl
     for (const auto& p : fx.particles) {
         if (!matches(p)) continue;
         auto q = fx.sprite(p);
+        // The scrolling noise plane uses the scale as a radius. UV0 still
+        // covers just one cell of its flame mask.
+        if (draw.particleNoise) { q.sx *= 2; q.sy *= 2; }
         auto center = bx::mul(bx::Vec3(q.center.x, q.center.y, q.center.z), world);
         float c = std::cos(q.rotation), s = std::sin(q.rotation);
         auto corner = [&](float x, float y, float u, float v) {
-            return Vertex{center.x + c*x - s*y, center.y + s*x + c*y, center.z,
-                          q.rgba[0], q.rgba[1], q.rgba[2], q.rgba[3], u, v};
+            Vertex vertex{center.x + c*x - s*y, center.y + s*x + c*y, center.z, 0, 0, -1,
+                          q.rgba[0], q.rgba[1], q.rgba[2], q.rgba[3], u, v,
+                          u + (q.nextU - q.u0), v + (q.nextV - q.v0), q.blend, 0, 0, 0};
+            if (draw.particleNoise) {
+                vertex.u1 = p.frameSeed;
+                vertex.v1 = 1 - p.frameSeed;
+                vertex.u2 = p.frameSeed;
+                vertex.u3 = p.frameSeed;
+                vertex.v3 = p.age;
+            }
+            return vertex;
         };
         auto a = corner(-q.sx, -q.sy, q.u0, q.v1), b = corner(q.sx, -q.sy, q.u1, q.v1);
         auto d = corner(q.sx, q.sy, q.u1, q.v0), e = corner(-q.sx, q.sy, q.u0, q.v0);
@@ -1853,7 +1933,7 @@ void render() {
         castlemist::granny::composePose(g.poseBones, &clip, t, g.pose, &g.trackByName);
     }
 
-    if (!posed && !g.parts.empty()) granny::composePose(g.poseBones, nullptr, 0, g.pose);
+    if (!posed && (!g.parts.empty() || g.hasParticles)) granny::composePose(g.poseBones, nullptr, 0, g.pose);
     for (auto& [slot, p] : g.parts) {
         if (p->socket < 0) continue;
         float socket[16], inverseGrip[16];
@@ -1867,6 +1947,8 @@ void render() {
                 bx::mtxInverse(inverseGrip, animatedGrip);
                 grip = inverseGrip;
             }
+        } else if (p->pose.empty() && !p->effects.emitters.empty()) {
+            granny::composePose(p->bones, nullptr, 0, p->pose);
         }
         detail::socket_matrix(grip, g.pose[p->socket], socket);
         bx::mtxMul(p->world, socket, g.world);
@@ -1904,7 +1986,7 @@ void render() {
         };
         float dw[16], dwv[16], drawWorldT[16], drawWorldViewT[16];
         if (d.particles) {
-            if (!render::show_effects() || !bindParticles(part->effects, d.materialIndex, world)) continue;
+            if (!render::show_effects() || !bindParticles(part->effects, d, world)) continue;
             bx::mtxIdentity(dw);
         } else {
             surfaceMatrix(d.rigidBone, dw);
@@ -1996,11 +2078,27 @@ void render() {
                 }
                 const auto mc = d.matConsts.find(u.constantToken);
                 if (u.type() == 2 && u.num <= 1 && mc != d.matConsts.end() && mc->second) {
+                    // With a solid white mask the offline reflection cube
+                    // fills the whole surface. Limit just this gain to unity
+                    // so values such as 10 don't clip all the skin detail.
+                    if (d.unmaskedBacklight && u.name == "blint" && mc->second->v[0] > 1) {
+                        Vec4 value = *mc->second;
+                        value.v[0] = 1;
+                        setVec4(value.v, "preview backlight");
+                        continue;
+                    }
                     setVec4(mc->second->v, "material");
                     continue;
                 }
                 auto eg = kEngineUniforms.find(u.name);
-                if (eg != kEngineUniforms.end()) { setVec4(eg->second.v, "engine default"); continue; }
+                if (eg != kEngineUniforms.end()) {
+                    Vec4 value = eg->second;
+                    if (u.name == "shRed" || u.name == "shGreen" || u.name == "shBlue" ||
+                        u.name == "shSunColor" || u.name == "BacklightColor")
+                        for (float& v : value.v) v *= render::light_intensity();
+                    setVec4(value.v, "engine default");
+                    continue;
+                }
                 // bgfx uniforms persist across submissions. A missing value
                 // must never inherit a different skin's constants.
                 static constexpr float zero[255 * 16]{};

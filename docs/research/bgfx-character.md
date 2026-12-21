@@ -118,13 +118,27 @@ row can occur anywhere. The referenced texture remains usable when the
 extra level is absent. Composite blits always use full-size source pixels.
 
 The detail view omits flagged `lod` proxy geometry when the model also
-contains regular meshes. **Effects** animates textured plane emitters
-using the model's materials, attachment positions and sprite sheet frames.
-The simulation approximates the game. Heat distortion and mesh particles
-are unsupported in this pass.
+contains regular meshes. **Effects** transforms new particles by the
+emitter and its current joint, including nonuniform scale. Plane shaders
+receive a facing normal, colour and up to four texture coordinates. Some
+shaders interpolate between sprite frames. Scrolling fire materials use
+the extra coordinates for noise and age. The simulation approximates
+local bubble clouds, plane sizes and noise inputs. Heat distortion and
+mesh particles are unsupported in this pass.
+
+The following file IDs exercise the standalone preview in **Game 1:1**.
+
+| File ID | What to check |
+| --- | --- |
+| 2212721 | Royal Flame Sword opens upright. Fire spreads along the blade. `StowedA` hides it. |
+| 1601555 | Shooshadoo uses stowed visibility at rest. Play `stoweda02` to see the quaggan peek over the rim around 0.8 s. `DrawnA` enables the combat splash. |
+| 17797 | Check skin detail at the default light level, then adjust **Light**. The preview limits excessive backlight gain when the shader's mask is solid white. |
+| 17582, 17576 | Look down at the tray during `ugmidle` and `ugmfidget`. Both snack meshes have a null joint binding. A rigid detail can inherit a unique enclosing prop's joint when the material matches and the prop name is a prefix of the detail name. |
 
 The shader binaries are original. The host supplies an offline scene.
-The environment cube, shadow map and screen depth are neutral substitutes.
+A studio reflection cube approximates the key and back lights at several
+roughness levels. It cannot reproduce the reflections of a specific map.
+The shadow map and screen depth are neutral substitutes.
 Runtime dye transforms, cut masks, automatic equipment hiding, face and
 body morphs, cloth, particles and full scene compositing are incomplete.
 Mesh overlaps and skin patterns can differ from the client. Some wardrobe
@@ -147,8 +161,10 @@ build/release/bin/cm_test_render.exe model_textures
 The last two variables are optional. Readbacks are 640 by 640 BGRA.
 The test checks pixel changes for weapon attachment, animation, removal,
 skin maps, independent piece and skin color resets and each playable rig.
-The second test covers the furnace with effects on and off and three
-standalone pieces that use composite textures.
+The second group covers the furnace with effects on and off, three
+standalone pieces that use composite textures and the five models above.
+The tray checks compare the screen positions of the isolated food and
+plate at two times in both clips on each model.
 The trace records selected VS and PS
 indices, state, sampler flags, composite sources and uniform values.
 Use [the probe](../../tools/viewer/gw2bgfx/probe.cpp) with `--fileid`

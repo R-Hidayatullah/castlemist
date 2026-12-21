@@ -30,19 +30,10 @@ static std::vector<castlemist::granny::PoseBone> pose_bones() {
 }
 
 // Poses the skeleton at the current clip + time into per-bone world transforms.
-// clip -1 = bind pose: reuse the InverseWorld-derived positions with identity
-// linear part (the skin palette then resolves to identity). Otherwise the shared
-// Granny composition walks the hierarchy, sampling each bone's track by name and
-// falling back to its bind local transform when the clip does not drive it.
+// Even in bind pose emitters need the joint's full rotation and scale.
 void compute_world(std::vector<BoneXform>& out) {
-    const auto& J = g_joints;
     const bool posed = (g_clip_index >= 0 && g_clip_index < static_cast<int>(g_clips.size()));
-    if (!posed) {
-        out.assign(J.size(), BoneXform{});
-        for (size_t i = 0; i < J.size(); ++i) std::memcpy(out[i].pos, J[i].pos, sizeof out[i].pos);
-        return;
-    }
-    castlemist::granny::composePose(pose_bones(), &g_clips[g_clip_index], g_anim_time, out);
+    granny::composePose(pose_bones(), posed ? &g_clips[g_clip_index] : nullptr, g_anim_time, out);
 }
 
 // Uploads the bone matrix palette (register b1). Each entry = InverseWorld(bind,
@@ -51,10 +42,13 @@ void compute_world(std::vector<BoneXform>& out) {
 void update_bone_palette() {
     if (!g_bonePalette || g_bone_cap == 0) return;
     std::vector<BoneXform> W;
-    compute_world(W);
-    std::vector<castlemist::granny::PoseBone> pb = pose_bones();
     int n = std::min<int>(static_cast<int>(g_joints.size()), static_cast<int>(g_bone_cap));
     bool posed = (g_clip_index >= 0 && g_clip_index < static_cast<int>(g_clips.size()));
+    std::vector<granny::PoseBone> pb;
+    if (posed) {
+        pb = pose_bones();
+        granny::composePose(pb, &g_clips[g_clip_index], g_anim_time, W);
+    }
     std::vector<float> pal(static_cast<size_t>(g_bone_cap) * 16, 0.0f);
     for (int b = 0; b < static_cast<int>(g_bone_cap); ++b) {
         float* m = pal.data() + b * 16;

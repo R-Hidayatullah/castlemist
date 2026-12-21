@@ -112,7 +112,7 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
                     for (auto& mesh : model.meshes) {
                         mesh.boneBindingSkelIndex.assign(mesh.boneBindings.size(), -1);
                         for (size_t k = 0; k < mesh.boneBindings.size(); ++k) {
-                            auto it = tokMap.find(mesh.boneBindings[k]);
+                            auto it = tokMap.find(model::bindingToken(mesh, k, model.meshes));
                             if (it != tokMap.end()) mesh.boneBindingSkelIndex[k] = it->second;
                         }
                     }

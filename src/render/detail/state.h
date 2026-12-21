@@ -24,6 +24,8 @@
 
 #include "detail/math.h"
 
+namespace castlemist::granny { struct PoseXform; }
+
 namespace castlemist::render {
 
 using Microsoft::WRL::ComPtr;
@@ -451,7 +453,7 @@ inline void main_camera(Vec3& eye, Mat4& view, Mat4& proj) {
 }
 
 inline bool                            g_show_effects = true;
-inline float                           g_fxIntensity = 0.55f; // additive moderation (GW2_FXINTENSITY)
+inline float                           g_fxIntensity = 0; // GW2_FXINTENSITY override, 0 uses the pass default
 inline Vec3                            g_fxWindDir{0.94f, 0.33f, 0.10f}; // model-space wind (GW2 Z-up); GW2_WINDDIR
 inline float                           g_fxWindGust = 1.0f;   // gust strength scale (GW2_WIND)
 inline LARGE_INTEGER                   g_fx_qpc_last{};
@@ -510,6 +512,7 @@ bool upload_scene_model(const ModelPreview& model, SceneModelGPU& out);
 
 // skeleton.cpp
 void build_skeleton(const ModelPreview& model);
+void compute_world(std::vector<granny::PoseXform>& out);
 void rebuild_skel_lines();
 void update_bone_palette();
 bool cpu_skin_into(ID3D11Buffer* dst);

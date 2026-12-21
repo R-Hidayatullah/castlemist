@@ -48,6 +48,11 @@ void capture_effects(const ModelPreview& model) {
 }
 
 void update_particles(float dt) {
+    if (!simulation.emitters.empty() && g_show_effects && !g_joints.empty()) {
+        std::vector<granny::PoseXform> pose;
+        compute_world(pose);
+        simulation.setPose(pose);
+    }
     simulation.advance(dt, g_radius, g_visibility.select(g_clip_index), visibility_phase());
 }
 bool effects_present() { return !simulation.clouds.empty() || !lights.empty(); }
@@ -57,21 +62,26 @@ void ParticleSystem::init(const ModelPreview& model) {
     clouds = model.clouds;
     emitters = model.emitters;
     emitterCloud.assign(emitters.size(), -1);
-    origins.assign(emitters.size(), Vec3{0, 0, 0});
+    attachments.resize(emitters.size());
     for (size_t ci = 0; ci < clouds.size(); ++ci) {
         const auto& c = clouds[ci];
         for (auto ei : c.emitterIndices) {
             if (ei >= emitters.size()) continue;
             emitterCloud[ei] = int(ci);
-            int joint = emitters[ei].boneJoint;
+            int& joint = emitters[ei].boneJoint;
             if (joint < 0) joint = c.boneJoint;
-            if (joint >= 0 && joint < int(model.joints.size())) {
-                const auto* p = model.joints[joint].pos;
-                origins[ei] = {p[0], p[1], p[2]};
-            }
+            if (joint >= 0 && joint < int(model.joints.size()))
+                std::copy_n(model.joints[joint].pos, 3, attachments[ei].pos);
         }
     }
     accum.assign(emitters.size(), 0.0f);
+}
+
+void ParticleSystem::setPose(std::span<const granny::PoseXform> pose) {
+    for (size_t i = 0; i < emitters.size(); ++i) {
+        const int joint = emitters[i].boneJoint;
+        if (joint >= 0 && size_t(joint) < pose.size()) attachments[i] = pose[joint];
+    }
 }
 
 // GW2 refraction/heat-haze emitters store a flat surface normal (~0,0,1) as their
@@ -100,11 +110,14 @@ Vec3 ParticleSystem::surfacePoint() {
              tr.a.z + u*(tr.b.z-tr.a.z) + v*(tr.c.z-tr.a.z) };
 }
 
-// Transform a direction/point by the emitter's ModelMatrix43 (3 rows of float4).
-Vec3 fxXformDir(const float m[12], Vec3 d) {
-    return { d.x*m[0] + d.y*m[4] + d.z*m[8],
-             d.x*m[1] + d.y*m[5] + d.z*m[9],
-             d.x*m[2] + d.y*m[6] + d.z*m[10] };
+// ModelMatrix43 has three float4 rows. Granny stores the same linear
+// transform without the translation column.
+static Vec3 transformVector(const float* m, int stride, Vec3 v) {
+    auto row = [&](int i) {
+        const float* r = m + i * stride;
+        return r[0]*v.x + r[1]*v.y + r[2]*v.z;
+    };
+    return {row(0), row(1), row(2)};
 }
 
 void ParticleSystem::spawn(int emIdx, float radius) {
@@ -113,7 +126,15 @@ void ParticleSystem::spawn(int emIdx, float radius) {
     FxParticle p;
     p.emitter = emIdx;
     p.material = (cloud >= 0) ? (int)clouds[cloud].materialIndex : -1;
-    Vec3 origin = origins[emIdx];
+    const auto& joint = attachments[emIdx];
+    auto toModel = [&](Vec3 v) {
+        if (e.hasTransform) v = transformVector(e.transform, 4, v);
+        return transformVector(joint.lin, 3, v);
+    };
+    // The local cloud variant (e.g. aquarium bubbles) carries its drift and
+    // spawn volume in the small emitter's axes, including their scale.
+    const bool localCloud = localVolume(e);
+    const bool surface = usesSurface(e) && !triangles.empty();
 
     // Position from spawnShape (mirrors sub_140ACA4B0). {base,span} radius pairs.
     Vec3 pos{0, 0, 0};
@@ -123,21 +144,39 @@ void ParticleSystem::spawn(int emIdx, float radius) {
         case 1: { float a = fxRand01()*6.2831853f; pos = {std::cos(a)*r, std::sin(a)*r, 0}; } break;             // disc
         case 2: pos = {fxRandSym()*r, 0, 0}; break;                                                              // line
         case 3: pos = {fxRandSym()*r, fxRandSym()*r, fxRandSym()*r}; break;                                      // box
-        case 4: case 5: pos = surfacePoint(); break;                                                           // mesh surface
+        case 4: case 5:
+            if (surface) pos = surfacePoint();
+            else if (localCloud) {
+                const Vec3 dir = norm({fxRandSym(), fxRandSym(), fxRandSym()});
+                pos = {dir.x*r, dir.y*r, dir.z*r};
+            }
+            break;
         default: pos = {0, 0, 0}; break;                                                                        // point
     }
-    // emitter transform translation (row 3 = m[3],m[7],m[11] are the .w of each row)
-    if (e.hasTransform) { pos.x += e.transform[3]; pos.y += e.transform[7]; pos.z += e.transform[11]; }
-    p.pos = {origin.x + pos.x, origin.y + pos.y, origin.z + pos.z};
+    // Surface points are already in model coordinates. For a local spawn
+    // the non-uniform joint scale defines the shape (e.g. a long blade).
+    if (!surface) {
+        pos = toModel(pos);
+        Vec3 offset{};
+        if (e.hasTransform)
+            offset = transformVector(joint.lin, 3, {e.transform[3], e.transform[7], e.transform[11]});
+        pos = {pos.x + offset.x + joint.pos[0], pos.y + offset.y + joint.pos[1], pos.z + offset.z + joint.pos[2]};
+    }
+    p.pos = pos;
 
     // Velocity dir (normalized) * speed, then rotate by the emitter transform.
     Vec3 dir = norm({fxSample(e.velocity[0]), fxSample(e.velocity[1]), fxSample(e.velocity[2])});
     float speed = fxSample(e.velocity[3]);
-    if (e.hasTransform) dir = fxXformDir(e.transform, dir);
+    dir = norm(toModel(dir));
     p.vel = {dir.x * speed, dir.y * speed, dir.z * speed};
     // Cloud-level constant drift (the sand's base movement) + an initial wind kick
     // along the environment wind direction (data-driven magnitude spawnWindSpeed).
-    if (cloud >= 0) { p.vel.x += clouds[cloud].velocity[0]; p.vel.y += clouds[cloud].velocity[1]; p.vel.z += clouds[cloud].velocity[2]; }
+    auto addCloud = [&](Vec3& value, const float* vector) {
+        Vec3 v{vector[0], vector[1], vector[2]};
+        if (localCloud) v = toModel(v);
+        value.x += v.x; value.y += v.y; value.z += v.z;
+    };
+    if (cloud >= 0) addCloud(p.vel, clouds[cloud].velocity);
     if (e.windInfluence > 0 || e.spawnWindSpeed[0] != 0 || e.spawnWindSpeed[1] != 0) {
         float ws = std::clamp(fxSample(e.spawnWindSpeed), -radius, radius) * e.windInfluence / 255.0f;
         p.vel.x += g_fxWindDir.x * ws; p.vel.y += g_fxWindDir.y * ws; p.vel.z += g_fxWindDir.z * ws;
@@ -145,18 +184,26 @@ void ParticleSystem::spawn(int emIdx, float radius) {
     // Acceleration dir * magnitude + the cloud's constant accel (gravity).
     Vec3 adir = norm({fxSample(e.acceleration[0]), fxSample(e.acceleration[1]), fxSample(e.acceleration[2])});
     float amag = fxSample(e.acceleration[3]);
-    if (e.hasTransform) adir = fxXformDir(e.transform, adir);
+    adir = norm(toModel(adir));
     p.acc = {adir.x * amag, adir.y * amag, adir.z * amag};
-    if (cloud >= 0) { p.acc.x += clouds[cloud].acceleration[0]; p.acc.y += clouds[cloud].acceleration[1]; p.acc.z += clouds[cloud].acceleration[2]; }
+    if (cloud >= 0) addCloud(p.acc, clouds[cloud].acceleration);
 
     p.life = std::max(0.05f, fxSample(e.lifetime));
     p.age = 0;
     for (int k = 0; k < 4; ++k) { p.c0[k] = e.colorBegin[0][k] + fxRand01()*e.colorBegin[1][k]; p.c1[k] = e.colorEnd[0][k] + fxRand01()*e.colorEnd[1][k]; }
-    // Plane size is the full extent. The second range is the aspect
-    // multiplier, normally one for a square frame on a sprite sheet.
+    // A separate height rate denotes two animated extents. Treating the
+    // height as an aspect there turned a 20 x 7 splash into a 20 x 140 strip.
     p.sx = 0.5f * std::max(0.05f, fxSample(e.scaleInitial[0]));
-    float aspect = fxSample(e.scaleInitial[1]);
-    p.sy = p.sx * (aspect > 0 ? aspect : 1.0f);
+    const float height = fxSample(e.scaleInitial[1]);
+    p.dx = 0.5f * fxSample(e.scaleChange[0]);
+    if (e.scaleChange[1][0] || e.scaleChange[1][1]) {
+        p.sy = 0.5f * height;
+        p.dy = 0.5f * fxSample(e.scaleChange[1]);
+    } else {
+        const float aspect = height > 0 ? height : 1.0f;
+        p.sy = p.sx * aspect;
+        p.dy = p.dx * aspect;
+    }
     p.rot = fxSample(e.rotationInitial); p.rotVel = fxSample(e.rotationChange);
     p.frameSeed = fxRand01();
     particles.push_back(p);
@@ -209,6 +256,7 @@ void ParticleSystem::update(float dt, float radius, const model::Visibility& vis
         float drag = std::clamp(1.0f - e.drag * dt, 0.0f, 1.0f);
         p.vel.x *= drag; p.vel.y *= drag; p.vel.z *= drag;
         p.pos.x += p.vel.x * dt; p.pos.y += p.vel.y * dt; p.pos.z += p.vel.z * dt;
+        p.rotVel *= std::clamp(1.0f - e.rotationDrag * dt, 0.0f, 1.0f);
         p.rot += p.rotVel * dt;
         ++i;
     }
@@ -228,7 +276,7 @@ float fxEvalCurve(const std::vector<std::pair<float,float>>& keys, float t, floa
     return keys.back().second;
 }
 
-Sprite ParticleSystem::sprite(const FxParticle& p) const {
+Sprite ParticleSystem::sprite(const FxParticle& p, float defaultIntensity) const {
     const ParticleEmitterCPU& e = emitters[p.emitter];
     float t = p.age / p.life;
     // Opacity: use the emitter curve if present, else a bell (fade in ~15%,
@@ -236,10 +284,12 @@ Sprite ParticleSystem::sprite(const FxParticle& p) const {
     float env = (t < 0.15f) ? (t / 0.15f) : (1.0f - t) / 0.85f;
     float op = e.opacityCurve.empty() ? env : fxEvalCurve(e.opacityCurve, t, 1.0f);
     float sc = fxEvalCurve(e.scaleCurve, t, 1.0f);
-    // color lerp begin->end across life
+    // Some planes hold the hot start colour through much of their life.
+    const float begin = e.colorFalloff[0], end = e.colorFalloff[1];
+    const float fade = end > begin ? std::clamp((t - begin) / (end - begin), 0.0f, 1.0f) : t;
     float col[4];
-    for (int k = 0; k < 4; ++k) col[k] = p.c0[k] + (p.c1[k] - p.c0[k]) * t;
-    col[3] *= std::clamp(op, 0.0f, 1.0f) * g_fxIntensity;
+    for (int k = 0; k < 4; ++k) col[k] = p.c0[k] + (p.c1[k] - p.c0[k]) * fade;
+    col[3] *= std::clamp(op, 0.0f, 1.0f) * (g_fxIntensity > 0 ? g_fxIntensity : defaultIntensity);
     // UV: start from the emitter's texCoordRect -- its assigned sub-rectangle of
     // the (usually shared, atlas) particle texture. Sampling the full [0,1] here
     // instead was THE bug that made effects look like fireworks: every billboard
@@ -249,19 +299,26 @@ Sprite ParticleSystem::sprite(const FxParticle& p) const {
     float ru0 = e.texCoordRect[0], rv0 = e.texCoordRect[1], ru1 = e.texCoordRect[2], rv1 = e.texCoordRect[3];
     if (ru1 <= ru0 || rv1 <= rv0) { ru0 = 0; rv0 = 0; ru1 = 1; rv1 = 1; }
     float u0 = ru0, v0 = rv0, u1 = ru1, v1 = rv1;
+    float nextU = u0, nextV = v0, blend = 0;
     // Flipbook: subdivide the emitter's rect into columns x rows cells and step
     // the animation frame within THAT rect (not the whole texture).
     if (e.flipbook.present && e.flipbook.count > 0 && e.flipbook.columns > 0 && e.flipbook.rows > 0) {
         int total = e.flipbook.count;
-        int frame;
-        if (e.flipbook.fps > 0.01f) frame = (int)(p.age * e.flipbook.fps + p.frameSeed * total);
-        else frame = (int)(t * total);
-        frame = (e.flipbook.start + frame % total) % (e.flipbook.columns * e.flipbook.rows);
+        const bool loop = e.flipbook.fps > 0.01f;
+        const float cursor = loop ? p.age * e.flipbook.fps + p.frameSeed * total : t * total;
+        const int index = int(cursor) % total;
+        const int cells = e.flipbook.columns * e.flipbook.rows;
+        const int frame = (e.flipbook.start + index) % cells;
+        const int next = (e.flipbook.start + (loop ? (index+1)%total : std::min(index+1,total-1))) % cells;
+        blend = cursor - std::floor(cursor);
         int col_ = frame % e.flipbook.columns, row_ = frame / e.flipbook.columns;
         float fw = (ru1 - ru0) / e.flipbook.columns, fh = (rv1 - rv0) / e.flipbook.rows;
         u0 = ru0 + col_ * fw; u1 = u0 + fw; v0 = rv0 + row_ * fh; v1 = v0 + fh;
+        nextU = ru0 + (next % e.flipbook.columns) * fw;
+        nextV = rv0 + (next / e.flipbook.columns) * fh;
     }
-    return {p.pos, p.sx * sc, p.sy * sc, p.rot, u0, v0, u1, v1,
+    return {p.pos, std::max(0.0f, p.sx + p.dx*p.age) * sc, std::max(0.0f, p.sy + p.dy*p.age) * sc,
+            p.rot, u0, v0, u1, v1, nextU, nextV, blend,
             {col[0], col[1], col[2], col[3]}, p.material};
 }
 
@@ -308,7 +365,7 @@ void render_particles(const Mat4& mvp) {
             if (curMat != -2) spans.push_back({curMat, spanStart, (UINT)vtx.size() - spanStart});
             curMat = p.material; spanStart = (UINT)vtx.size();
         }
-        auto q = simulation.sprite(p);
+        auto q = simulation.sprite(p, 0.55f); // moderate the fallback ONE/ONE pass
         emitQuad(q.center, q.sx, q.sy, q.rotation, q.rgba, q.material, q.u0, q.v0, q.u1, q.v1);
     }
     if (curMat != -2) spans.push_back({curMat, spanStart, (UINT)vtx.size() - spanStart});

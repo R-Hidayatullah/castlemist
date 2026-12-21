@@ -25,8 +25,8 @@ CM_TEST(model_textures, particle_joint_and_flipbook_start_are_respected) {
     model.emitters[0].flipbook = {true, 4, 4, 8, 8, 0};
     castlemist::render::ParticleSystem fx;
     fx.init(model);
-    CHECK_EQ(fx.origins[0].x, 42.0f);
-    CHECK_EQ(fx.origins[1].x, 0.0f);
+    CHECK_EQ(fx.attachments[0].pos[0], 42.0f);
+    CHECK_EQ(fx.attachments[1].pos[0], 0.0f);
     castlemist::render::FxParticle p{};
     p.age = 0.25f;
     auto sprite = fx.sprite(p);
@@ -34,6 +34,95 @@ CM_TEST(model_textures, particle_joint_and_flipbook_start_are_respected) {
     CHECK_EQ(sprite.v0, 0.5f);
     CHECK_EQ(sprite.u1, 0.75f);
     CHECK_EQ(sprite.v1, 0.75f);
+    CHECK_EQ(sprite.nextU, 0.75f);
+    CHECK_EQ(sprite.nextV, 0.5f);
+    p.age = 0.9375f;
+    sprite = fx.sprite(p);
+    CHECK_EQ(sprite.blend, 0.5f);
+    CHECK_EQ(sprite.nextU, sprite.u0);
+    CHECK_EQ(sprite.nextV, sprite.v0);
+}
+
+CM_TEST(model_textures, particles_follow_the_emitter_basis_and_animate_both_extents) {
+    ModelPreview model;
+    model.clouds.resize(1);
+    model.clouds[0].emitterIndices = {0};
+    model.emitters.resize(1);
+    auto& emitter = model.emitters.front();
+    emitter.boneJoint = 0;
+    emitter.spawnShape = 2;
+    emitter.spawnRadius[0] = 4;
+    emitter.spawnPeriod = 0.01f;
+    emitter.velocity[0][0] = -1;
+    emitter.velocity[3][0] = 5;
+    emitter.scaleInitial[0][0] = 20;
+    emitter.scaleInitial[1][0] = 7;
+    emitter.scaleChange[0][0] = -15;
+    emitter.scaleChange[1][0] = 5;
+    castlemist::render::ParticleSystem fx;
+    fx.init(model);
+    castlemist::granny::PoseXform joint{{0,0,1, 3.9f,0,0, 0,1,0}, {10,20,30}};
+    fx.setPose({&joint, 1});
+    fx.advance(0.2f, 30, {}, 0);
+    CHECK(fx.particles.size() > 10);
+    bool stretched = false;
+    for (const auto& p : fx.particles) {
+        CHECK_NEAR(p.pos.x, 10, 1e-5);
+        CHECK_NEAR(p.pos.z, 30, 1e-5);
+        CHECK_NEAR(p.vel.y, -5, 1e-5);
+        stretched |= std::abs(p.pos.y - 20) > 6;
+        auto sprite = fx.sprite(p);
+        CHECK_NEAR(2 * sprite.sx, 20 - 15*p.age, 1e-5);
+        CHECK_NEAR(2 * sprite.sy, 7 + 5*p.age, 1e-5);
+    }
+    CHECK(stretched);
+}
+
+CM_TEST(model_textures, local_bubbles_rise_in_scaled_joint_space) {
+    ModelPreview model;
+    model.clouds.resize(1);
+    model.clouds[0].emitterIndices = {0};
+    model.clouds[0].velocity[2] = -40;
+    model.emitters.resize(1);
+    auto& e = model.emitters.front();
+    e.boneJoint = 0;
+    e.spawnRadius[1] = 23;
+    e.spawnShape = 4;
+    e.emitterFlags = 0xd00;
+    e.spawnPeriod = 0.01f;
+    castlemist::render::ParticleSystem fx;
+    fx.init(model);
+    castlemist::granny::PoseXform joint{{0.1f,0,0, 0,0,0.1f, 0,-0.1f,0}, {3,8,-4}};
+    fx.setPose({&joint, 1});
+    fx.advance(0.1f, 30, {}, 0);
+    CHECK(!fx.particles.empty());
+    for (const auto& p : fx.particles) {
+        CHECK_NEAR(p.vel.y, -4, 1e-5);
+        CHECK_NEAR(p.vel.z, 0, 1e-5);
+        CHECK(std::abs(p.pos.x - 3) < 2.31f);
+        CHECK(std::abs(p.pos.y - 8) < 2.71f);
+        CHECK(std::abs(p.pos.z + 4) < 2.31f);
+    }
+}
+
+CM_TEST(model_textures, surface_emission_does_not_add_the_joint_position_twice) {
+    ModelPreview model;
+    model.clouds.resize(1);
+    model.clouds[0].emitterIndices = {0};
+    model.joints.resize(1);
+    model.joints[0].pos[2] = 100;
+    model.emitters.resize(1);
+    auto& e = model.emitters.front();
+    e.boneJoint = 0;
+    e.spawnShape = 4;
+    e.spawnPeriod = 0.01f;
+    castlemist::render::ParticleSystem fx;
+    fx.init(model);
+    fx.triangles.push_back({{0,0,5}, {1,0,5}, {0,1,5}, 0.5f});
+    fx.area = 0.5f;
+    fx.advance(0.05f, 1, {}, 0);
+    CHECK(!fx.particles.empty());
+    for (const auto& p : fx.particles) CHECK_EQ(p.pos.z, 5.0f);
 }
 
 CM_TEST(character, color_preview_preserves_alpha_and_source_detail) {
@@ -368,6 +457,116 @@ CM_TEST(character, archive_shaders_render_equipped_and_animated_frames) {
             view::set_animation(1);
             view::set_anim_time(0.5f);
             frame("styled");
+        }
+    }
+}
+
+CM_TEST(model_textures, weapon_effects_lighting_and_trays) {
+    const char* path = std::getenv("GW2_TEST_BGFX_DAT");
+    if (!path || !view::available()) SKIP("set GW2_TEST_BGFX_DAT for D3D11 archive test");
+    Gw2Dat dat;
+    load_dat_file(dat, path);
+    std::string error;
+    if (auto tpl = std::getenv("GW2_TEST_TEMPLATE"))
+        CHECK(castlemist::tpl::load_from_file(tpl, error));
+    HiddenWindow window;
+    CHECK(window.hwnd && view::initialize(window.hwnd));
+    for (uint32_t file : {2212721, 1601555, 17797, 17582, 17576}) {
+        auto base = get_by_base_id(dat, file);
+        if (!base) SKIP("model not present");
+        CHECK(view::set_model(dat, base - 1, error));
+        const std::string name = std::to_string(file);
+        view::zoom(0.72f);
+        auto select = [](std::string_view prefix) {
+            for (int i = 0; i < view::animation_count(); ++i) {
+                if (!std::string_view(view::animation_name(i)).starts_with(prefix)) continue;
+                view::set_animation(i);
+                return true;
+            }
+            return false;
+        };
+        auto pixels = frame(name.c_str());
+        if (file == 2212721) {
+            CHECK(view::uses_shader_time());
+            Sleep(90);
+            auto later = frame("flameLater");
+            castlemist::render::set_show_effects(false);
+            auto off = frame("flameOff");
+            castlemist::render::set_show_effects(true);
+            CHECK(different(pixels, later) > 500);
+            // Check the fire outside the blade, excluding animated fissures.
+            int fire = 0;
+            for (size_t i = 0; i < pixels.size(); ++i)
+                if (off[i] == off.front() && ((pixels[i] >> 16) & 255) > 100) ++fire;
+            CHECK(fire > 100);
+            frame("flameResumed");
+            CHECK(select("StowedA"));
+            auto stowed = frame("flameStowed");
+            for (size_t i = 0; i < pixels.size(); ++i)
+                if (off[i] == off.front()) CHECK_EQ(stowed[i], off.front());
+        } else if (file == 1601555) {
+            // Rest hides the combat splash. It used to span the viewport.
+            for (int x = 0; x < 640; ++x) {
+                CHECK_EQ(pixels[x], pixels.front());
+                CHECK_EQ(pixels[639 * 640 + x], pixels.front());
+            }
+            CHECK(select("stoweda02"));
+            view::set_anim_time(0.8f);
+            CHECK(different(pixels, frame("shooshadooPeek")) > 1000);
+            CHECK(select("DrawnA"));
+            auto drawn = frame("shooshadooDrawn");
+            CHECK(different(pixels, drawn) > 1000);
+            for (int x = 0; x < 640; ++x) {
+                CHECK_EQ(drawn[x], pixels.front());
+                CHECK_EQ(drawn[639 * 640 + x], pixels.front());
+            }
+        } else if (file == 17797) {
+            CHECK(std::count_if(pixels.begin(), pixels.end(), [](uint32_t pixel) {
+                return (pixel & 0xffffffu) == 0xffffffu;
+            }) < 1000);
+            const float previous = castlemist::render::light_intensity();
+            castlemist::render::set_light_intensity(0.5f);
+            auto dim = frame("dimmer");
+            castlemist::render::set_light_intensity(previous);
+            CHECK(different(pixels, dim) > 5000);
+        } else {
+            auto entry = extract_entry(dat, base - 1);
+            CHECK(entry.model && entry.model->meshes.size() >= 2);
+            for (int i : {0, 1}) {
+                const auto& mesh = entry.model->meshes[i];
+                CHECK(mesh.hasSkin && !mesh.vertices.empty());
+                CHECK_EQ(entry.model->joints.at(mesh.vertices.front().bidx[0]).name, std::string("Tray"));
+            }
+            // Isolate both rigid draws. Their projected centres must travel
+            // together, including in the external animation bank.
+            for (const char* clip : {"ugmidle", "ugmfidget"}) {
+                CHECK(select(clip));
+                for (float time : {1.2f, 4.5f}) {
+                    view::set_anim_time(time);
+                    if (time == 1.2f) frame((name + clip).c_str());
+                    auto centre = [&](int draw) {
+                        for (int i = 0; i < view::base_draw_count(); ++i)
+                            view::set_base_draw_visible(i, i == draw);
+                        auto isolated = frame(draw ? "tray" : "snacks");
+                        int x = 0, y = 0, n = 0;
+                        for (int i = 0; i < int(isolated.size()); ++i)
+                            if (isolated[i] != isolated[0]) { x += i % 640; y += i / 640; ++n; }
+                        CHECK(n > 5);
+                        return std::pair{x / n, y / n};
+                    };
+                    auto food = centre(0), tray = centre(1);
+                    CHECK(std::abs(food.first - tray.first) < 15);
+                    CHECK(std::abs(food.second - tray.second) < 15);
+                    for (int i = 0; i < view::base_draw_count(); ++i) view::set_base_draw_visible(i, true);
+                }
+            }
+            if (std::getenv("GW2_TEST_FRAME_PREFIX")) {
+                CHECK(select(file == 17582 ? "ugmidle" : "ugmfidget"));
+                view::set_anim_time(1.2f);
+                view::orbit(0.1f, 0.85f);
+                view::zoom(0.65f);
+                frame((name + "trayAbove").c_str());
+            }
         }
     }
 }

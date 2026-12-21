@@ -15,6 +15,36 @@ using castlemist::model::amatRemapEffectToken;
 using castlemist::model::decodeToken23;
 using castlemist::model::kAmatDefaultEffectToken;
 
+CM_TEST(model, null_rigid_binding_requires_a_matching_enclosing_prop) {
+    using namespace castlemist::model;
+    std::vector<GeosetRaw> meshes(2);
+    auto& child = meshes[0];
+    auto& tray = meshes[1];
+    tray.meshName = tokenizeBoneName("Tray");
+    tray.boneBindings = {tray.meshName};
+    tray.maxB[0] = 2;
+    child.maxB[0] = 1;
+    child.boneBindings = {0};
+    for (const char* name : {"TraySnack", "TraySnck"}) {
+        child.meshName = tokenizeBoneName(name);
+        CHECK_EQ(bindingToken(child, 0, meshes), tray.meshName);
+    }
+    child.maxB[0] = 3;
+    CHECK_EQ(bindingToken(child, 0, meshes), 0u);
+    child.maxB[0] = 1;
+    child.materialIndex = 1;
+    CHECK_EQ(bindingToken(child, 0, meshes), 0u);
+    child.materialIndex = 0;
+    child.fvf = 0x10087;
+    CHECK_EQ(bindingToken(child, 0, meshes), 0u);
+    child.fvf = 0x10081;
+    child.meshName = tokenizeBoneName("Other");
+    CHECK_EQ(bindingToken(child, 0, meshes), 0u);
+    child.meshName = tokenizeBoneName("TraySnack");
+    child.boneBindings = {123};
+    CHECK_EQ(bindingToken(child, 0, meshes), 123u);
+}
+
 // GW2 packs short lowercase names into a token32 base-23 (no j/q/z) with a
 // 0x30000000 bias -- `Token::Decode`, sub_140E3B360. These three are read
 // straight out of AMAT 19896's techniques[].quality, so they pin the decoder to
