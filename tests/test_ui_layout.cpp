@@ -12,12 +12,62 @@
 
 #include "detail/app_state.h"
 #include "detail/character_lookup.h"
+#include "castlemist/native/gw2model.hpp"
 
 #include <map>
 #include <string>
 #include <vector>
 
 using namespace castlemist::ui;
+
+CM_TEST(model_variants, groups_meshes_by_visible_parts_and_maps_clips_back_to_the_same_row) {
+    ModelPreview model;
+    for (auto name : {"bone:oldOven", "bone:newOven", "oldPots", "newPots", "upgradePots"}) {
+        model.joints.emplace_back().name = name;
+        model.meshes.emplace_back().visBone = castlemist::model::tokenizeBoneName(name);
+    }
+    model.meshes.push_back(model.meshes.front()); // multiple materials on one oven
+    model.meshes.emplace_back(); // untagged geometry is shared
+    auto hide = [&](std::initializer_list<int> parts) {
+        castlemist::model::Visibility vis;
+        for (int i : parts) vis.tracks[model.meshes[i].visBone] = {0};
+        return vis;
+    };
+    auto& bank = model.visibility;
+    bank.rest = hide({1, 3, 4});
+    bank.clips = {bank.rest, bank.rest, hide({0, 1, 2, 3, 4}), hide({1, 2, 3}), hide({0, 3, 4}), hide({0, 2, 4})};
+    bank.clips[3].tracks[model.meshes[1].visBone] = {0, 0}; // repeated keys are still static
+    model.animClips.resize(bank.clips.size());
+    model.animClipBank.resize(bank.clips.size());
+    const auto rows = model_variants(model);
+    CHECK_EQ(rows.size(), 4u);
+    CHECK_EQ(rows[0].label, std::wstring(L"Old oven + old pots"));
+    CHECK((rows[0].clips == std::vector<int>{-1, 0, 1}));
+    CHECK_EQ(rows[3].label, std::wstring(L"New oven + new pots"));
+    for (int row = 1; row < 4; ++row)
+        CHECK(rows[row].clips == std::vector<int>{row + 2});
+    for (const auto& row : rows) {
+        const auto& state = bank.select(row.clips.front());
+        auto shown = [&](int i) { return state.shown(model.meshes[i].visBone); };
+        CHECK(shown(0) != shown(1));
+        CHECK_EQ(shown(2) + shown(3) + shown(4), 1);
+    }
+}
+
+CM_TEST(model_variants, ignores_imports_animated_visibility_and_effect_only_changes) {
+    ModelPreview model;
+    model.meshes.emplace_back().visBone = 1;
+    model.meshes.emplace_back().visBone = 2;
+    model.visibility.rest.tracks[2] = {0};
+    model.visibility.clips.resize(3);
+    model.visibility.clips[0].tracks[1] = {0};
+    model.visibility.clips[1].tracks[2] = {0, 1};
+    model.visibility.clips[2] = model.visibility.rest;
+    model.visibility.clips[2].tracks[3] = {0};
+    model.animClips.resize(3);
+    model.animClipBank = {123, 0, 0};
+    CHECK(model_variants(model).empty());
+}
 
 CM_TEST(character, lookup_accepts_skin_links_and_strict_numeric_ids) {
     for (const auto& [text, id] : std::vector<std::pair<std::wstring, uint32_t>>{
@@ -81,6 +131,7 @@ const Id kIds[] = {
     {"ID_MODE_SHADER", ID_MODE_SHADER},
     {"ID_MODE_GW2BGFX", ID_MODE_GW2BGFX},
     {"ID_CHARACTER", ID_CHARACTER},
+    {"ID_MODEL_VARIANT", ID_MODEL_VARIANT},
     {"ID_ANIM_COMBO", ID_ANIM_COMBO},
     {"ID_ANIM_PLAY", ID_ANIM_PLAY},
     {"ID_LAYER_PROP", ID_LAYER_PROP},

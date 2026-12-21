@@ -158,6 +158,9 @@ void layout_children(int client_w, int client_h) {
         ShowWindow(g_app->hwnd_character, character || (show_model && !show_map && !content_mode) ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_anim_combo, show_anim ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_anim_play, show_anim ? SW_SHOW : SW_HIDE);
+    const bool show_variant = show_model && se.model && (use_bgfx || !render::scene_shown()) &&
+                              SendMessageW(g_app->hwnd_model_variant, CB_GETCOUNT, 0, 0) > 1;
+    ShowWindow(g_app->hwnd_model_variant, show_variant ? SW_SHOW : SW_HIDE);
     const bool modelControls = show_model && !show_map;
     const bool soundAvailable = modelControls && se.model && !se.model->soundFiles.empty();
     ShowWindow(g_app->hwnd_model_speed, (modelControls || character) ? SW_SHOW : SW_HIDE);
@@ -323,6 +326,7 @@ void layout_children(int client_w, int client_h) {
             if (g_app->hwnd_character && !show_map && !content_mode)
                 tb.push_back({g_app->hwnd_character, 90, kButtonH, 0});
             tb.push_back({g_app->hwnd_model_reset, kButtonW, kButtonH, 0});
+            if (show_variant) tb.push_back({g_app->hwnd_model_variant, 260, comboH, 0});
             if (character) {
                 tb.push_back({g_app->hwnd_mode_gw2bgfx, 116, kButtonH, 0});
                 tb.push_back({g_app->hwnd_model_speed, 112, comboH, 0});

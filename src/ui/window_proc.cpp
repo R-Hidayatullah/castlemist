@@ -181,8 +181,10 @@ void sync_bgfx_view() {
     if (!g_app->has_loaded_entry) return;
 
     std::string error;
-    // mft_index is the archive row; the view wants exactly that (baseId - 1).
-    if (!castlemist::gw2bgfxview::set_model(g_app->data_gw2, g_app->current_mft_index, error)) {
+    // A content preview's clips belong to its referenced model, not the cntc row.
+    const auto row = g_app->current_entry.kind == PreviewKind::Content && g_app->content_sub_loaded
+                         ? g_app->content_sub_mft_index : g_app->current_mft_index;
+    if (!castlemist::gw2bgfxview::set_model(g_app->data_gw2, row, error)) {
         SetWindowTextW(g_app->hwnd_text_preview, castlemist::core::from_ascii(error).c_str());
     } else {
         castlemist::gw2bgfxview::set_animation(castlemist::render::current_animation());
@@ -636,7 +638,11 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         g_app->hwnd_skel_toggle =
             CreateWindowExW(0, L"BUTTON", L"Skeleton", WS_CHILD | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 0, 0, hwnd,
                              reinterpret_cast<HMENU>(ID_MODE_SKEL), g_hinstance, nullptr);
-        // Animation clip selector + play/pause (populated per model).
+        // Model variants, animation clips and playback.
+        g_app->hwnd_model_variant =
+            CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL, 0, 0, 0, 0, hwnd,
+                             reinterpret_cast<HMENU>(ID_MODEL_VARIANT), g_hinstance, nullptr);
+        SendMessageW(g_app->hwnd_model_variant, CB_SETCUEBANNER, 0, reinterpret_cast<LPARAM>(L"Choose variant"));
         g_app->hwnd_anim_combo =
             CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL, 0, 0, 0, 0, hwnd,
                              reinterpret_cast<HMENU>(ID_ANIM_COMBO), g_hinstance, nullptr);
@@ -1373,11 +1379,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             bool on = SendMessageW(g_app->hwnd_show_map, BM_GETCHECK, 0, 0) == BST_CHECKED;
             castlemist::render::set_scene_shown(on);
             update_fly_timer();
+            relayout();
             InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
             return 0;
         }
         case ID_MODE_FLY:
             set_model_mode(castlemist::render::RenderMode::MapFly);
+            relayout();
             return 0;
         case ID_LAYER_ZONE: {
             bool on = SendMessageW(g_app->hwnd_layer_zone, BM_GETCHECK, 0, 0) == BST_CHECKED;
@@ -1429,25 +1437,24 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         case ID_MODEL_SOUND:
             if (HIWORD(wparam) == CBN_SELCHANGE) play_model_sound();
             return 0;
+        case ID_MODEL_VARIANT:
+            if (HIWORD(wparam) == CBN_SELCHANGE) {
+                HWND combo = g_app->hwnd_model_variant;
+                auto row = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+                if (row != CB_ERR)
+                    select_model_animation(int(SendMessageW(combo, CB_GETITEMDATA, row, 0)) - 1);
+            }
+            return 0;
         case ID_ANIM_COMBO:
             if (HIWORD(wparam) == CBN_SELCHANGE) {
                 int sel = static_cast<int>(SendMessageW(g_app->hwnd_anim_combo, CB_GETCURSEL, 0, 0));
-                castlemist::render::set_animation(sel - 1); // item 0 = bind pose (-1), 1..nclips = clips
-                // The "Game 1:1" surface decodes the same clips in the same order
-                // (both filter to the valid ones, in file order), so the one index
-                // means the same clip in both views -- which is what makes them
-                // comparable frame by frame.
-                if (castlemist::gw2bgfxview::character_race() < 0)
-                    castlemist::gw2bgfxview::set_animation(sel - 1);
+                select_model_animation(sel - 1);
                 // Selecting the rig implies the user wants to see it.
                 if (castlemist::render::has_skeleton() && !g_app->show_skeleton) {
                     g_app->show_skeleton = true;
                     SendMessageW(g_app->hwnd_skel_toggle, BM_SETCHECK, BST_CHECKED, 0);
                     castlemist::render::set_show_skeleton(true);
                 }
-                InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
-                if (g_app->hwnd_model_bgfx != nullptr)
-                    InvalidateRect(g_app->hwnd_model_bgfx, nullptr, FALSE);
             }
             return 0;
         case ID_ANIM_PLAY: {
@@ -1457,12 +1464,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             // static zeropose, so there's nothing to auto-play there.
             if (playing && castlemist::render::current_animation() == -1) {
                 int motion = castlemist::render::first_motion_animation();
-                if (motion >= 0) {
-                    SendMessageW(g_app->hwnd_anim_combo, CB_SETCURSEL, motion + 1, 0); // item0 = bind
-                    castlemist::render::set_animation(motion);
-                    if (castlemist::gw2bgfxview::character_race() < 0)
-                        castlemist::gw2bgfxview::set_animation(motion);
-                }
+                if (motion >= 0) select_model_animation(motion);
             }
             castlemist::render::set_playing(playing);
             if (castlemist::gw2bgfxview::character_race() < 0)

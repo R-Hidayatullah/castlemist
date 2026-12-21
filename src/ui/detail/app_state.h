@@ -171,6 +171,7 @@ constexpr UINT_PTR ID_CHARACTER = 2135;
 constexpr UINT_PTR ID_MODEL_SPEED = 2136;
 constexpr UINT_PTR ID_MODEL_SOUND = 2137;
 constexpr UINT_PTR ID_MODEL_VOLUME = 2138;
+constexpr UINT_PTR ID_MODEL_VARIANT = 2139;
 constexpr UINT_PTR ID_ANIM_COMBO = 2050;
 constexpr UINT_PTR ID_ANIM_PLAY = 2051;
 constexpr UINT_PTR ID_LAYER_PROP = 2052;
@@ -325,6 +326,7 @@ struct AppState {
     int content_sort_col[3] = {-1, -1, -1};
     bool content_sort_asc[3] = {true, true, true};
     ExtractedEntry content_sub;       // the asset currently selected in the content list
+    uint32_t content_sub_mft_index = 0;
     bool content_sub_loaded = false;  // content_sub holds a valid loaded asset
     HWND hwnd_info = nullptr;
     // Bottom of the right-hand column: the per-submesh texture panel, with its own
@@ -382,6 +384,7 @@ struct AppState {
     HWND hwnd_model_reset = nullptr;
     HWND hwnd_skel_toggle = nullptr;
     HWND hwnd_anim_combo = nullptr;
+    HWND hwnd_model_variant = nullptr;
     HWND hwnd_anim_play = nullptr;
     HWND hwnd_model_speed = nullptr;
     HWND hwnd_model_sound = nullptr;
@@ -547,6 +550,13 @@ void update_fly_timer();
 /// Refreshes the fly HUD overlay (position, speed, draw calls, frame time).
 void update_fly_hud();
 void set_gizmo_mode_ui(castlemist::render::GizmoMode m);
+struct ModelVariant {
+    std::wstring label;
+    std::vector<int> clips; // equivalent mesh states, including -1 for bind pose
+};
+std::vector<ModelVariant> model_variants(const ModelPreview& model);
+void populate_animation_controls(const ModelPreview& model);
+void select_model_animation(int clip);
 int lod_target_submesh();
 void refresh_lod_controls();
 void populate_lod_controls();

@@ -21,6 +21,8 @@ void render_content_sub() {
                             e.preview_pitch, e.preview_pixels.data());
     } else if (e.kind == PreviewKind::Model && e.model) {
         castlemist::render::set_model(*e.model);
+        g_app->bgfx_model_loaded = false;
+        populate_animation_controls(*e.model);
         populate_model_sounds(*e.model);
         update_model_timer();
         castlemist::render::set_mode(castlemist::render::RenderMode::Full);
@@ -76,6 +78,7 @@ void load_content_asset_fid(uint32_t fid) {
     } else {
         try {
             g_app->content_sub = extract_entry(g_app->data_gw2, base - 1);
+            g_app->content_sub_mft_index = base - 1;
             g_app->content_sub_loaded = true;
             render_content_sub();
         } catch (const std::exception&) {

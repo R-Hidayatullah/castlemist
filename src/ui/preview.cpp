@@ -12,7 +12,6 @@
 
 #include "castlemist/format/strs_keys.h"
 #include "castlemist/format/strs_view.h"
-#include "castlemist/render/gw2bgfx_view.h"
 
 namespace castlemist::ui {
 
@@ -250,31 +249,7 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
             bool texOn = castlemist::texpanel::row_count(g_app->hwnd_tex_info) > 0 && g_app->show_tex_panel;
             SendMessageW(g_app->hwnd_tex_panel, BM_SETCHECK, texOn ? BST_CHECKED : BST_UNCHECKED, 0);
 
-            // Populate the animation clip selector (item 0 = bind pose).
-            KillTimer(g_app->hwnd_main, TIMER_ANIM);
-            SendMessageW(g_app->hwnd_anim_play, BM_SETCHECK, BST_UNCHECKED, 0);
-            castlemist::render::set_playing(false);
-            // Keep the "Game 1:1" surface in step: a new entry must not inherit
-            // the previous model's playback state on either view.
-            castlemist::gw2bgfxview::set_playing(false);
-            castlemist::gw2bgfxview::set_animation(-1);
-            SendMessageW(g_app->hwnd_anim_combo, CB_RESETCONTENT, 0, 0);
-            int nclips = castlemist::render::animation_count();
-            if (castlemist::render::has_skeleton()) {
-                // Item 0 = bind pose, 1..nclips = embedded clips.
-                SendMessageW(g_app->hwnd_anim_combo, CB_ADDSTRING, 0,
-                             reinterpret_cast<LPARAM>(L"Bind pose (rest)"));
-                for (int i = 0; i < nclips; ++i) {
-                    wchar_t item[160];
-                    const char* nm = castlemist::render::animation_name(i);
-                    wchar_t wnm[96];
-                    MultiByteToWideChar(CP_UTF8, 0, (nm && *nm) ? nm : "clip", -1, wnm, 96);
-                    swprintf(item, 160, L"%ls  (%.2fs)", wnm, castlemist::render::animation_duration(i));
-                    SendMessageW(g_app->hwnd_anim_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
-                }
-                SendMessageW(g_app->hwnd_anim_combo, CB_SETCURSEL, 0, 0);
-                castlemist::render::set_animation(-1);
-            }
+            populate_animation_controls(*g_app->current_entry.model);
             populate_lod_controls();
             update_gizmo_readout();
             // Baked particle/light effects run on their own spawn timers, so keep

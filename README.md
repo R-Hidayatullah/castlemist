@@ -14,6 +14,11 @@ A MODL entry with its materials resolved: submesh texture strip on the right
 (diffuse, normal and the rest, each with its format, mip count and the fileId it
 came from), LOD and full/reduced texture selectors, and the transform gizmo.
 
+For models with multiple visible configurations, use **Variant** next to
+**Reset** in the Preview toolbar. On furnace base ID `608507`, choose
+**Old oven + old pots** for the dome or **New oven + new pots** for the
+brick chimney. The selection follows you between **Full** and **Game 1:1**.
+
 ## What it previews
 
 | | |

@@ -4,10 +4,13 @@
 #include "detail/app_state.h"
 
 #include "castlemist/core/text.h"
+#include "castlemist/native/gw2model.hpp"
 #include "castlemist/render/gw2bgfx_view.h"
 
 #include <algorithm>
 #include <cwchar>
+#include <cwctype>
+#include <map>
 
 namespace castlemist::ui {
 
@@ -212,6 +215,121 @@ void set_gizmo_mode_ui(castlemist::render::GizmoMode m) {
                  m == castlemist::render::GizmoMode::Scale ? BST_CHECKED : BST_UNCHECKED, 0);
     update_gizmo_readout();
     InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
+}
+
+// Props can use one-frame clips to swap entire sets of meshes. Keep the clip
+// index so its pose and emitters always travel with the geometry in both views.
+std::vector<ModelVariant> model_variants(const ModelPreview& model) {
+    // Count how many distinct states show each group so shared parts can be
+    // left out of the labels, even when several materials use the same group.
+    std::map<uint64_t, size_t> groups;
+    for (const auto& mesh : model.meshes)
+        if (mesh.visBone) groups.emplace(mesh.visBone, 0);
+    if (groups.empty()) return {};
+
+    std::vector<ModelVariant> variants;
+    std::map<std::vector<uint64_t>, size_t> rows;
+    const auto count = std::min(model.animClips.size(), model.visibility.clips.size());
+    for (int clip = -1; clip < int(count); ++clip) {
+        // Imported motion belongs in the animation menu only.
+        if (clip >= 0 && size_t(clip) < model.animClipBank.size() && model.animClipBank[clip]) continue;
+        const auto& vis = model.visibility.select(clip);
+        if (vis.tracks.empty()) continue;
+        std::vector<uint64_t> visible;
+        bool changing = false;
+        for (const auto& [bone, uses] : groups) {
+            const bool shown = vis.shown(bone);
+            auto track = vis.tracks.find(bone);
+            if (track != vis.tracks.end() && std::any_of(track->second.begin(), track->second.end(),
+                    [shown](float key) { return (key >= 0.5f) != shown; })) {
+                changing = true;
+                break;
+            }
+            if (shown) visible.push_back(bone);
+        }
+        if (changing || visible.empty()) continue;
+        auto [it, added] = rows.emplace(visible, variants.size());
+        if (added) {
+            variants.emplace_back();
+            for (auto bone : visible) ++groups[bone];
+        }
+        variants[it->second].clips.push_back(clip);
+    }
+    if (variants.size() < 2) return {};
+
+    // Name the parts that actually change. The furnace's clip "Both", for
+    // example, shows newOven + newPots. Shared geometry adds no information.
+    std::map<uint64_t, std::wstring> names;
+    for (const auto& joint : model.joints) {
+        auto bone = castlemist::model::tokenizeBoneName(joint.name);
+        if (!groups.contains(bone) || names.contains(bone)) continue;
+        const auto leaf = core::from_ascii(joint.name.substr(joint.name.rfind(':') + 1));
+        auto& name = names[bone];
+        for (size_t i = 0; i < leaf.size(); ++i) {
+            if (i && iswlower(leaf[i - 1]) && iswupper(leaf[i])) name += L' ';
+            name += towlower(leaf[i]);
+        }
+    }
+    for (const auto& [visible, row] : rows) {
+        auto& variant = variants[row];
+        for (auto bone : visible) {
+            if (groups[bone] == variants.size()) continue;
+            if (names[bone].empty()) { variant.label.clear(); break; }
+            if (!variant.label.empty()) variant.label += L" + ";
+            variant.label += names[bone];
+        }
+        if (variant.label.empty() || variant.label.size() > 32) {
+            int clip = variant.clips.front();
+            variant.label = clip < 0 ? L"Default" : core::from_ascii(model.animClips[clip].name);
+            if (variant.label.empty()) variant.label = std::to_wstring(row + 1);
+        }
+        variant.label.front() = towupper(variant.label.front());
+    }
+    return variants;
+}
+
+void select_model_animation(int clip) {
+    // Both views decode valid clips in file order. Combo item 0 is bind pose.
+    render::set_animation(clip);
+    if (gw2bgfxview::character_race() < 0) gw2bgfxview::set_animation(clip);
+    SendMessageW(g_app->hwnd_anim_combo, CB_SETCURSEL, clip + 1, 0);
+    auto variant = SendMessageW(g_app->hwnd_anim_combo, CB_GETITEMDATA, clip + 1, 0);
+    SendMessageW(g_app->hwnd_model_variant, CB_SETCURSEL, variant - 1, 0);
+    InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
+    if (g_app->hwnd_model_bgfx) InvalidateRect(g_app->hwnd_model_bgfx, nullptr, FALSE);
+}
+
+void populate_animation_controls(const ModelPreview& model) {
+    KillTimer(g_app->hwnd_main, TIMER_ANIM);
+    SendMessageW(g_app->hwnd_anim_play, BM_SETCHECK, BST_UNCHECKED, 0);
+    render::set_playing(false);
+    gw2bgfxview::set_playing(false);
+    HWND clips = g_app->hwnd_anim_combo, variants = g_app->hwnd_model_variant;
+    SendMessageW(clips, CB_RESETCONTENT, 0, 0);
+    SendMessageW(variants, CB_RESETCONTENT, 0, 0);
+    if (!render::has_skeleton()) {
+        gw2bgfxview::set_animation(-1);
+        return;
+    }
+
+    SendMessageW(clips, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Bind pose (rest)"));
+    for (int i = 0; i < render::animation_count(); ++i) {
+        wchar_t item[160], name[96]{};
+        const char* nm = render::animation_name(i);
+        MultiByteToWideChar(CP_UTF8, 0, (nm && *nm) ? nm : "clip", -1, name, 96);
+        swprintf(item, 160, L"%ls  (%.2fs)", name, render::animation_duration(i));
+        SendMessageW(clips, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
+    }
+    // Each variant points to a representative clip. Several clips can point
+    // back to the same variant, and a zero item value means no static match.
+    for (const auto& variant : model_variants(model)) {
+        auto label = L"Variant - " + variant.label;
+        auto row = SendMessageW(variants, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+        SendMessageW(variants, CB_SETITEMDATA, row, variant.clips.front() + 1);
+        for (int clip : variant.clips)
+            SendMessageW(clips, CB_SETITEMDATA, clip + 1, row + 1);
+    }
+    select_model_animation(-1);
 }
 
 // The LOD/texture controls target this submesh: combo item 0 = "All submeshes"
