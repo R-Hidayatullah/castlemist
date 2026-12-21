@@ -239,12 +239,12 @@ bool build_amsp_audio(const std::vector<uint8_t>& amsp, const std::string& dat_p
 /// @brief Human-readable summary of a cntc `PackContent` header.
 std::wstring parse_cntc_summary(const std::vector<uint8_t>& blob);
 
-/// @brief Every external asset fileId a cntc references, deduped.
-/// @param cap Stop after this many, so a 8.5 MB content blob cannot stall the UI.
-std::vector<uint32_t> cntc_referenced_asset_ids(const std::vector<uint8_t>& blob, size_t cap);
+/// Resolve references using the root pack's shared file table.
+std::vector<ContentObject> parse_cntc_objects(const std::vector<uint8_t>& blob, size_t cap,
+                                              const std::vector<uint32_t>& files = {});
+void fill_content_preview(ExtractedEntry& result, const std::string& dat_path);
+void fill_star_preview(ExtractedEntry& result);
 
-/// @brief Parse a cntc into its content objects (type, id, assets, strings).
-std::vector<ContentObject> parse_cntc_objects(const std::vector<uint8_t>& blob, size_t cap);
 
 /// @brief Peek an entry by fileId and name what it is ("texture", "model", "audio", ...).
 std::string classify_fileid(Gw2Dat& dat, uint32_t fileId);

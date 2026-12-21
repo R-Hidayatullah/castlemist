@@ -9,6 +9,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include <unordered_map>
 
 namespace castlemist::db {
 
@@ -18,6 +19,16 @@ bool is_open();
 
 std::wstring dat_path();      // meta.dat_path (the archive this index was built from)
 size_t       entry_count();
+std::wstring index_path();
+
+struct ApiCatalog {
+    std::unordered_map<uint32_t, std::wstring> labels; // base ID -> preferred display name
+    std::unordered_map<uint64_t, std::wstring> names;  // content type + public ID
+    std::unordered_map<uint32_t, std::vector<uint32_t>> item_models;
+    static uint64_t key(uint32_t type, uint32_t id) { return (uint64_t(type) << 32) | id; }
+};
+ApiCatalog load_api_catalog(); // empty on indexes without an API import
+
 
 std::vector<std::string> types();       // distinct entries.type,      sorted
 std::vector<std::string> containers();  // distinct non-empty container, sorted
@@ -50,7 +61,9 @@ struct ContentFilter {
     std::vector<std::string> magics;
     std::string require_chunk;  ///< keep only entries carrying this chunk fourcc, e.g. "GEOM".
     std::string exclude_chunk;  ///< keep only entries NOT carrying this chunk fourcc.
-    bool empty() const { return magics.empty() && require_chunk.empty() && exclude_chunk.empty(); }
+    std::wstring api_name;
+    bool named_models = false;
+    bool empty() const { return !named_models && api_name.empty() && magics.empty() && require_chunk.empty() && exclude_chunk.empty(); }
 };
 
 /// Filtered base_ids. type/container empty = any. If id_active, restrict to the

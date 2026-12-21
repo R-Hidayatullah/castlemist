@@ -9,6 +9,7 @@ namespace castlemist::db {
 namespace {
 
 sqlite3* g_db = nullptr;
+std::wstring g_path;
 // True when the open DB has the canonical `uncompressed_size` column (added to the
 // gw2index schema later); older indexes only have `size_final`, which holds the
 // same value, so queries fall back to it rather than failing.
@@ -69,16 +70,51 @@ bool open(const std::wstring& db_path, std::string& err) {
     bool ok = sqlite3_prepare_v2(g_db, "SELECT COUNT(*) FROM entries", -1, &st, nullptr) == SQLITE_OK;
     sqlite3_finalize(st);
     if (!ok) { err = "not a gw2index database (no 'entries' table)"; close(); return false; }
+    g_path = db_path;
     g_has_usize_col = table_has_column("entries", "uncompressed_size");
     return true;
 }
 
 void close() {
     if (g_db) { sqlite3_close(g_db); g_db = nullptr; }
+    g_path.clear();
     g_has_usize_col = false;
 }
 
 bool is_open() { return g_db != nullptr; }
+
+std::wstring index_path() { return g_path; }
+
+ApiCatalog load_api_catalog() {
+    ApiCatalog catalog;
+    if (!g_db) return catalog;
+    sqlite3_stmt* st = nullptr;
+    // A single pass for all MFT and cntc rows. Prefer a wardrobe name to one
+    // of the many items which may share the model or icon.
+    const char* sql = R"(
+        SELECT o.type,o.data_id,o.name,f.base_id,f.file_id,
+            e.container='MODL' AND EXISTS (SELECT 1 FROM chunks c
+                WHERE c.base_id=f.base_id AND c.fourcc='GEOM')
+        FROM api_objects o LEFT JOIN api_assets a USING(type,data_id)
+        LEFT JOIN file_ids f USING(file_id) LEFT JOIN entries e USING(base_id)
+        ORDER BY o.type=66 DESC,o.type,o.data_id
+    )";
+    if (sqlite3_prepare_v2(g_db, sql, -1, &st, nullptr) == SQLITE_OK) {
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            auto type = uint32_t(sqlite3_column_int64(st, 0));
+            auto id = uint32_t(sqlite3_column_int64(st, 1));
+            auto name = static_cast<const wchar_t*>(sqlite3_column_text16(st, 2));
+            if (!name || !*name) continue;
+            catalog.names.try_emplace(ApiCatalog::key(type, id), name);
+            auto base = uint32_t(sqlite3_column_int64(st, 3));
+            if (base) catalog.labels.try_emplace(base, name);
+            if (type == 35 && sqlite3_column_int(st, 5))
+                catalog.item_models[id].push_back(uint32_t(sqlite3_column_int64(st, 4)));
+        }
+    }
+    sqlite3_finalize(st);
+    return catalog;
+}
 
 std::wstring dat_path() {
     std::wstring out;
@@ -145,6 +181,13 @@ std::vector<uint32_t> query_base_ids(const std::string& type, const std::string&
         sql += " AND base_id IN (SELECT base_id FROM chunks WHERE fourcc=?)";
     if (!content.exclude_chunk.empty())
         sql += " AND base_id NOT IN (SELECT base_id FROM chunks WHERE fourcc=?)";
+    if (content.named_models) sql += " AND container='MODL' AND base_id IN (SELECT base_id FROM chunks WHERE fourcc='GEOM')";
+    if (content.named_models || !content.api_name.empty()) {
+        sql += " AND base_id IN (SELECT f.base_id FROM api_objects o JOIN api_assets a USING(type,data_id)"
+               " JOIN file_ids f USING(file_id)";
+        if (!content.api_name.empty()) sql += " WHERE instr(lower(o.name),lower(?))>0";
+        sql += ")";
+    }
     if (id_active) {
         if (id_by_fileid) sql += " AND base_id IN (SELECT base_id FROM file_ids WHERE file_id=?)";
         else              sql += " AND base_id=?";
@@ -162,6 +205,8 @@ std::vector<uint32_t> query_base_ids(const std::string& type, const std::string&
         sqlite3_bind_text(st, p++, content.require_chunk.c_str(), -1, SQLITE_TRANSIENT);
     if (!content.exclude_chunk.empty())
         sqlite3_bind_text(st, p++, content.exclude_chunk.c_str(), -1, SQLITE_TRANSIENT);
+    if (!content.api_name.empty())
+        sqlite3_bind_text16(st, p++, content.api_name.c_str(), -1, SQLITE_TRANSIENT);
     if (id_active)          sqlite3_bind_int64(st, p++, id_value);
     sqlite3_bind_int(st, p++, limit);
     while (sqlite3_step(st) == SQLITE_ROW)

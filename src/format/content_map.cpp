@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
-#include <span>
+#include "castlemist/core/content_pack.h"
 #include <unordered_map>
 
 #include "castlemist/native/cmp_decompress_method0.hpp"
@@ -15,7 +15,6 @@ namespace {
 std::unordered_map<uint64_t, std::vector<uint32_t>> g_map;
 const std::vector<uint32_t> g_empty;
 
-constexpr size_t kMaxRefsPerObject = 16;
 
 inline uint64_t key(uint32_t type, uint32_t id) { return (static_cast<uint64_t>(type) << 32) | id; }
 
@@ -31,79 +30,13 @@ std::vector<uint8_t> decompress(const std::string& dat_path, const MftData& e) {
 // indices into it, so resolve those indices only after visiting every pack.
 void parse_cntc(const std::vector<uint8_t>& d, std::vector<uint32_t>& files,
                 decltype(g_map)& pending) {
-    const size_t n = d.size();
-    if (n < 16 || d[0] != 'P' || d[1] != 'F' || std::memcmp(d.data() + 8, "cntc", 4) != 0) return;
-    auto u16 = [&](size_t p) -> uint32_t { return (p + 2 <= n) ? (d[p] | (d[p + 1] << 8)) : 0; };
-    auto u32 = [&](size_t p) -> uint32_t {
-        return (p + 4 <= n) ? (d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | ((uint32_t)d[p + 3] << 24)) : 0;
-    };
-    auto i64 = [&](size_t p) -> int64_t { if (p + 8 > n) return 0; int64_t v; std::memcpy(&v, d.data() + p, 8); return v; };
-
-    size_t pos = u16(6);
-    while (pos + 8 <= n && std::memcmp(d.data() + pos, "Main", 4) != 0) {
-        size_t next = pos + 8 + u32(pos + 4);
-        if (next <= pos) return;
-        pos = next;
-    }
-    if (pos + 16 > n) return;
-    size_t base = pos + 16;
-    auto arr = [&](int i, size_t& off) -> uint32_t {
-        size_t p = base + 4 + (size_t)i * 12;
-        off = (size_t)((p + 4) + i64(p + 4));
-        return u32(p);
-    };
-    if (base > n || n - base < 136) return;
-    size_t refOff;
-    const uint32_t refCnt = arr(2, refOff);
-    if (refCnt && refOff <= n && refCnt <= (n - refOff) / 8) {
-        files.assign(refCnt, 0);
-        for (size_t i = 0; i < refCnt; ++i) {
-            const size_t field = refOff + i * 8;
-            const int64_t rel = i64(field);
-            if (!rel || rel < -int64_t(field) || rel > int64_t(n - field) - 6) continue;
-            const size_t p = size_t(int64_t(field) + rel);
-            const uint32_t lo = u16(p), hi = u16(p + 2);
-            if (lo >= 256 && hi >= 256)
-                files[i] = (hi - 256) * 0xFF00u + lo - 255;
-        }
-    }
-
-    size_t ieOff, fiOff, cOff;
-    uint32_t ieCnt = arr(3, ieOff);
-    uint32_t fiCnt = arr(6, fiOff);
-    uint32_t cCnt = arr(10, cOff);
-    if (!ieCnt || !cCnt || cOff > n || cCnt > n - cOff ||
-        ieOff > n || ieCnt > (n - ieOff) / 16 || fiOff > n || fiCnt > (n - fiOff) / 4) return;
-
-    // Index entries carry the type. The object header's +20 is a private ID.
-    std::vector<std::pair<uint32_t, uint32_t>> objects;
-    objects.reserve(ieCnt);
-    for (size_t i = 0; i < ieCnt; ++i) {
-        const size_t p = ieOff + i * 16;
-        objects.emplace_back(u32(p + 4), u32(p));
-    }
-    std::sort(objects.begin(), objects.end());
-
-    // fileIndices relocs, sorted for range queries.
-    std::vector<uint32_t> fi;
-    fi.reserve(fiCnt);
-    for (uint32_t i = 0; i < fiCnt; ++i) fi.push_back(u32(fiOff + (size_t)i * 4));
-    std::sort(fi.begin(), fi.end());
-
-    for (size_t k = 0; k < objects.size(); ++k) {
-        const auto [o, type] = objects[k];
-        const uint32_t end = k + 1 < objects.size() ? objects[k + 1].first : cCnt;
-        if (end > cCnt || end - o < 24) continue;
-        const bool public_id = type == CONTENT_TYPE_ITEM || type == CONTENT_TYPE_SKIN ||
-                               type == CONTENT_TYPE_OUTFIT;
-        if (public_id && end - o < 44) continue;
-        const uint32_t id = u32(cOff + o + (public_id ? 40 : 20));
-        if (!id) continue;
-        std::vector<uint32_t> refs;
-        for (auto f = std::lower_bound(fi.begin(), fi.end(), o);
-             f != fi.end() && *f <= end - 4 && refs.size() < kMaxRefsPerObject; ++f)
-            refs.push_back(u32(cOff + *f));
-        if (!refs.empty()) pending[key(type, id)] = std::move(refs);
+    auto pack = core::read_content_pack(d);
+    if (!pack.files.empty()) files = std::move(pack.files);
+    for (auto& obj : pack.records) {
+        const bool public_id = obj.type == CONTENT_TYPE_ITEM || obj.type == CONTENT_TYPE_SKIN ||
+                               obj.type == CONTENT_TYPE_OUTFIT;
+        const uint32_t id = public_id ? obj.data_id : obj.uid;
+        if (id) pending[key(obj.type, id)] = std::move(obj.file_indices);
     }
 }
 

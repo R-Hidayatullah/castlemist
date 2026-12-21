@@ -314,6 +314,8 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
 
     std::wstring text(buf, static_cast<size_t>(written > 0 ? written : 0));
 
+    if (entry.is_image && !entry.text_preview.empty()) text += entry.text_preview;
+
     // Bink cinematic: the stream facts, straight from its header.
     if (entry.kind == PreviewKind::Video && entry.video.ok) {
         const VideoMeta& v = entry.video;

@@ -58,6 +58,11 @@ std::wstring content_asset_kind(uint32_t fid) {
     if (!base) return L"(missing)";
     if (g_app->index_loaded) {
         castlemist::db::EntryInfo e = castlemist::db::lookup(base);
+        if (e.container == "MODL") {
+            for (const auto& chunk : e.chunks)
+                if (chunk.starts_with("GEOM ")) return L"Model (MODL)";
+            return L"MODL (no mesh)";
+        }
         std::string k = !e.container.empty() ? e.container : e.type;
         if (!k.empty()) return std::wstring(k.begin(), k.end());
     }
@@ -94,7 +99,16 @@ void load_content_asset_fid(uint32_t fid) {
 // with the number of entries (objects) of that type. content_objects is already
 // sorted by (type, id), so equal types are contiguous. Row i <-> content_types[i].
 void populate_content_master() {
-    const auto& objs = g_app->current_entry.content_objects;
+    auto& objs = g_app->current_entry.content_objects;
+    // Items often carry only their icon. Include mesh variants of default_skin.
+    for (auto& o : objs) {
+        if (o.type != 35) continue;
+        auto it = g_app->api.item_models.find(o.data_id);
+        if (it == g_app->api.item_models.end()) continue;
+        for (auto file : it->second)
+            if (std::find(o.assets.begin(), o.assets.end(), file) == o.assets.end())
+                o.assets.push_back(file);
+    }
     g_app->content_types.clear();
     for (const auto& o : objs) {
         if (!g_app->content_types.empty() && g_app->content_types.back().first == o.type)
@@ -125,6 +139,12 @@ void populate_content_master() {
     g_app->content_sort_col[0] = g_app->content_sort_col[1] = g_app->content_sort_col[2] = -1;
 }
 
+static std::wstring object_name(const ContentObject& o) {
+    auto it = g_app->api.names.find(db::ApiCatalog::key(o.type, o.data_id));
+    if (it != g_app->api.names.end()) return it->second;
+    return std::wstring(o.name.begin(), o.name.end());
+}
+
 // CHILD: a type was picked in the master list -> fill the entries table with the
 // entries (objects) of that type. Clears the preview until an entry is clicked.
 // idx = index into content_types (carried in the clicked row's lParam).
@@ -141,11 +161,12 @@ void on_content_master_select(int idx) {
         if (objs[i].type != type) continue;
         g_app->content_child_objidx.push_back(i);
         wchar_t idw[24], naw[24];
-        swprintf(idw, 24, L"%u", objs[i].id);
+        idw[0] = 0;
+        if (objs[i].data_id) swprintf(idw, 24, L"%u", objs[i].data_id);
         swprintf(naw, 24, L"%zu", objs[i].assets.size());
         // Id slug + the readable labels, so the row says what the object IS instead
         // of being a bare number. (The slug is the identity; labels are the context.)
-        std::wstring cn(objs[i].name.begin(), objs[i].name.end());
+        std::wstring cn = object_name(objs[i]);
         std::string joined;
         for (const auto& l : objs[i].labels) {
             if (!joined.empty()) joined += ", ";
@@ -153,7 +174,7 @@ void on_content_master_select(int idx) {
             if (joined.size() > 120) break;
         }
         std::wstring lw(joined.begin(), joined.end());
-        lv_add_row(cb, i, idw, naw, cn.c_str(), lw.c_str()); // lParam = content_objects idx
+        lv_add_row(cb, i, idw, naw, cn.c_str(), std::to_wstring(objs[i].id).c_str(), lw.c_str()); // lParam = content_objects idx
     }
     SendMessageW(cb, WM_SETREDRAW, TRUE, 0);
     ListView_DeleteAllItems(g_app->hwnd_content_asset_list);
@@ -200,11 +221,14 @@ void on_content_child_select(int oi) {
     HWND ac = g_app->hwnd_content_asset_list;
     SendMessageW(ac, WM_SETREDRAW, FALSE, 0);
     ListView_DeleteAllItems(ac);
+    int selected = -1;
     for (int i = 0; i < static_cast<int>(assets.size()); ++i) {
         wchar_t num[16], fid[24];
         swprintf(num, 16, L"%d", i + 1);
         swprintf(fid, 24, L"%u", assets[i]);
-        lv_add_row(ac, i, num, fid, content_asset_kind(assets[i]).c_str()); // lParam = asset index
+        auto kind = content_asset_kind(assets[i]);
+        if (selected < 0 && kind == L"Model (MODL)") selected = i;
+        lv_add_row(ac, i, num, fid, kind.c_str()); // lParam = asset index
     }
     SendMessageW(ac, WM_SETREDRAW, TRUE, 0);
     g_app->content_sort_col[2] = -1;
@@ -243,9 +267,9 @@ void on_content_child_select(int oi) {
         relayout();
         return;
     }
-    // Select the first asset row; its LVN_ITEMCHANGED drives the actual load
+    // Prefer a mesh when present. LVN_ITEMCHANGED drives the actual load
     // (single code path, same as the user clicking a different asset).
-    ListView_SetItemState(ac, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    ListView_SetItemState(ac, std::max(0, selected), LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
 }
 
 // The selected asset row changed -> render the chosen asset of the current entry.
@@ -282,7 +306,10 @@ int CALLBACK content_lv_compare(LPARAM l1, LPARAM l2, LPARAM lpctx) {
         const auto& A = objs[l1];
         const auto& B = objs[l2];
         if (c->col == 1) r = static_cast<long long>(A.assets.size()) - static_cast<long long>(B.assets.size());
-        else r = static_cast<long long>(A.id) - static_cast<long long>(B.id);
+        else if (c->col == 2) r = _wcsicmp(object_name(A).c_str(), object_name(B).c_str());
+        else if (c->col == 3) r = static_cast<long long>(A.id) - B.id;
+        else if (c->col == 4) r = A.labels < B.labels ? -1 : A.labels > B.labels ? 1 : 0;
+        else r = static_cast<long long>(A.data_id) - B.data_id;
     } else { // Assets: col0 = index, col1 = fileId, col2 = kind
         const auto& assets = selected_entry_assets();
         if (l1 >= static_cast<LPARAM>(assets.size()) || l2 >= static_cast<LPARAM>(assets.size())) return 0;

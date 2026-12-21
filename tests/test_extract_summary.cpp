@@ -125,7 +125,6 @@ CM_TEST(amsp, rejects_anything_that_is_not_an_amsp_packfile) {
 CM_TEST(cntc, rejects_anything_that_is_not_a_cntc_packfile) {
     CHECK(parse_cntc_summary({}).empty());
     CHECK(parse_cntc_summary(packfile("MODL", "GEOM")).empty());
-    CHECK(cntc_referenced_asset_ids(packfile("MODL", "GEOM"), 100).empty());
     CHECK(parse_cntc_objects(packfile("MODL", "GEOM"), 100).empty());
 }
 
@@ -177,4 +176,53 @@ CM_TEST(parallel_for, handles_the_degenerate_sizes) {
     CHECK_EQ(calls, 0);
     parallel_for(1, [&](size_t i) { calls += int(i) + 1; });
     CHECK_EQ(calls, 1);
+}
+
+CM_TEST(cntc, file_zero_is_a_table_index_and_uid_is_not_a_public_id) {
+    auto f = packfile("cntc", "Main", 224);
+    f[2] = 5;
+    auto array = [&](int slot, int count, int start) {
+        int field = 32 + slot * 12;
+        f[field] = uint8_t(count);
+        f[field + 4] = uint8_t(start - field - 4);
+    };
+    array(3, 1, 164);
+    array(6, 2, 180);
+    array(10, 64, 188);
+    f[164] = 66;
+    f[180] = 48;
+    f[184] = 52;
+    f[188 + 20] = 25;
+    f[188 + 40] = 35;
+    f[188 + 52] = 9; // past the shared file table
+    auto objects = parse_cntc_objects(f, 10, {1200313});
+    CHECK_EQ(objects.size(), size_t{1});
+    CHECK_EQ(objects.front().id, 25u);
+    CHECK_EQ(objects.front().data_id, 35u);
+    CHECK_EQ(objects.front().assets.size(), size_t{1});
+    CHECK_EQ(objects.front().assets.front(), 1200313u);
+    CHECK(parse_cntc_objects(f, 10).front().assets.empty());
+    f[32 + 6 * 12] = 255;
+    CHECK(parse_cntc_objects(f, 10, {1200313}).empty());
+}
+
+CM_TEST(star, bounds_checked_sky_chart_and_atlas) {
+    for (int ptr : {4, 8}) {
+        auto f = packfile("STAR", "STAR", 52);
+        f[2] = ptr == 4 ? 1 : 5;
+        f[20] = 0;
+        f[32] = 1;
+        f[36] = 16; // one star at 52
+        f[36 + ptr] = uint8_t(40 - ptr); // atlas filename at 76
+        f[77] = f[79] = 1;
+        auto preview = extract_loose_file(f, "");
+        CHECK(preview.is_image);
+        CHECK(preview.text_preview.find(L"Atlas file ID: 1 ") != std::wstring::npos);
+        f[36 + ptr] = 100;
+        CHECK_FALSE(extract_loose_file(f, "").is_image);
+        f[36 + ptr] = 0;
+        f[32] = 2; // second star runs off the end of the chunk
+        f.resize(128);
+        CHECK_FALSE(extract_loose_file(f, "").is_image);
+    }
 }

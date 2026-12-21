@@ -18,6 +18,7 @@
 //                 [--threads N] [--full]     (--full ignores fingerprints, re-does all)
 
 #include "castlemist/db/index_builder.h"
+#include "castlemist/db/api_import.h"
 
 #include <atomic>
 #include <cstdio>
@@ -26,6 +27,7 @@
 
 int main(int argc, char** argv) {
     castlemist::db::BuildOptions opt;
+    std::string api_dir;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         auto next = [&]() { return (i + 1 < argc) ? std::string(argv[++i]) : std::string(); };
@@ -33,9 +35,17 @@ int main(int argc, char** argv) {
         else if (a == "--out") opt.db_path = next();
         else if (a == "--template") opt.template_path = next();
         else if (a == "--threads") opt.threads = std::atoi(next().c_str());
+        else if (a == "--api-dir") api_dir = next();
         else if (a == "--full") opt.full = true;
     }
-    if (opt.dat_path.empty() || opt.db_path.empty()) {
+    if (!api_dir.empty() && !opt.db_path.empty() && opt.dat_path.empty()) {
+        std::string report;
+        bool ok = castlemist::db::import_api(opt.db_path, api_dir, report);
+        std::fprintf(stderr, "%s\n", report.c_str());
+        return ok ? 0 : 1;
+    }
+    if (opt.dat_path.empty() || opt.db_path.empty() || !api_dir.empty()) {
+        std::fprintf(stderr, "       gw2index --out <existing.db> --api-dir <gw2_data>\n");
         std::fprintf(stderr, "usage: gw2index --dat <path> --out <index.db> [--template j] [--threads N] [--full]\n");
         return 2;
     }

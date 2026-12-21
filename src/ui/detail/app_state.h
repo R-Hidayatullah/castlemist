@@ -67,6 +67,7 @@ constexpr UINT_PTR ID_FILE_OPEN_INDEX = 1007;
 constexpr UINT_PTR ID_TOOLS_DECODE_LINK = 1008;
 constexpr UINT_PTR ID_FILE_OPEN_LOOSE = 1009;  // 1008 is taken; WM_COMMAND ids must be unique
 // View > Theme.
+constexpr UINT_PTR ID_FILE_IMPORT_API = 1017;
 constexpr UINT_PTR ID_FILE_BUILD_INDEX = 1014;  // build an index DB from a .dat
 constexpr UINT_PTR ID_VIEW_THEME_DARK   = 1010;
 constexpr UINT_PTR ID_VIEW_THEME_LIGHT  = 1011;
@@ -114,6 +115,7 @@ struct ContentFilterChoice {
     const char* magics;         ///< comma-separated entries.magic values, "" = any
     const char* require_chunk;  ///< chunk fourcc the entry must carry
     const char* exclude_chunk;  ///< chunk fourcc the entry must NOT carry
+    bool named_models = false;
 };
 
 /// Index 0 must stay the no-op so "(any content)" is the default selection.
@@ -131,6 +133,7 @@ struct ContentFilterChoice {
 
 inline constexpr ContentFilterChoice kContentFilters[] = {
     {L"(any content)",                  "",                  "",     ""},
+    {L"API models - named meshes",      "",                  "",     "", true},
     // Counts below are from the shipped archive, as a sanity check on the predicate.
     {L"3D model - has GEOM mesh",       "",                  "GEOM", ""},        // 183166
     // NOT just "no GEOM" -- that matches every texture and sound too (624989).
@@ -256,6 +259,7 @@ constexpr UINT WM_APP_CMAP_DONE = WM_APP + 2;
 constexpr UINT WM_APP_INDEX_PROGRESS = WM_APP + 3;
 /// Posted when the build finishes; wparam = 1 on success, 0 on failure/cancel.
 constexpr UINT WM_APP_INDEX_DONE = WM_APP + 4;
+constexpr UINT WM_APP_API_DONE = WM_APP + 5;
 
 enum class MiddleTab { Compressed = 0, Decompressed = 1, Structure = 2, Preview = 3 };
 
@@ -290,6 +294,7 @@ struct AppState {
     // Type/Container columns + filters. index_meta maps base_id -> interned
     // (typeIdx<<16 | contIdx) so 800k rows cost ~3MB, not per-cell SQL.
     bool index_loaded = false;
+    castlemist::db::ApiCatalog api;
     std::vector<std::string> idx_type_names, idx_cont_names;
     std::unordered_map<uint32_t, uint32_t> index_meta;
     // Real decompressed size per base_id, straight from the index. base_ids are
@@ -640,6 +645,9 @@ std::string combo_sel(HWND combo);
 void apply_filters();
 void do_open_loose_file(HWND hwnd);
 void do_build_index(HWND hwnd);
+void do_import_api(HWND hwnd);
+void on_api_done(HWND hwnd, bool ok);
+void refresh_api_catalog();
 bool load_index_path(HWND hwnd, const wchar_t* path);
 void on_index_build_done(HWND hwnd, bool ok);
 void do_search();

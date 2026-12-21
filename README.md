@@ -40,6 +40,39 @@ the archive header, the raw MFT record, and -- when an index has been built --
 what `gw2index` recorded for that entry, including whether its compression flag
 told the truth.
 
+## Find models by name
+
+Open the current Gw2.dat index. Choose **File > Import GW2 API dump** and
+select the scraper's folder or its **gw2_data** child. Wait for the status
+bar counts. After a game patch, update the index and import again.
+
+Select **API models - named meshes**, search for **Astralaria** or **Snow
+Garden Sword**, then select a row to preview it. An empty search with this
+filter lists all matched meshes. Numbers still search base IDs or file IDs.
+Shared models can match several names. The table prefers the skin name.
+
+The import replaces its own SQLite tables in one transaction. It reads
+skins, items, outfits, mount skins, achievements, skills and maps when
+present. It uses type and public ID to find cntc references. Items also
+inherit their default skin's models. Icons identify textures. Some
+appearances have no direct mesh reference.
+
+With Python 3 and a release build, run the first command to import an existing
+dump or the second to download and import fresh data under `dumps/gw2_data`.
+
+```powershell
+python tools/gw2_api.py --dump ..\gw2-api-dump
+python tools/gw2_api.py --refresh
+```
+
+Filter by **cntc** to browse individual records and select their assets.
+Meshes take preview priority. **STAR** shows a sky chart with the zenith
+at the centre. It plots sprite positions and sizes without sampling the
+atlas. The info panel lists the atlas file ID and star count.
+
+Format references from [spjinx/castlemist](https://github.com/spjinx/castlemist/tree/da867242f35c70522271b5973bb9dc6be37de4f6)
+include `parseStars`, `content_kind` and the PackContent root file ID.
+
 ## Character creator
 
 Choose **Tools > Character Creation...**. Open your `Gw2.dat` if prompted.

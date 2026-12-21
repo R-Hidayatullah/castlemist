@@ -23,6 +23,7 @@ HMENU build_menu() {
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_OPEN_INDEX, L"Open &Index DB... (gw2index/gw2local)");
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_OPEN_LOOSE, L"Open &File... (outside a .dat)");
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_BUILD_INDEX, L"&Build Index DB from .dat...");
+    AppendMenuW(g_file_menu, MF_STRING, ID_FILE_IMPORT_API, L"Import GW2 &API dump...");
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_LOAD_TEMPLATE, L"Load Struct &JSON... (gw2_packfile.json)");
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_LOAD_KEYS, L"Load String &Keys... (textkeys.csv)");
     AppendMenuW(g_file_menu, MF_SEPARATOR, 0, nullptr);
@@ -493,8 +494,11 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         g_app->hwnd_main = hwnd;
 
         g_app->hwnd_search_edit =
-            CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_NUMBER, 0, 0, 0, 0, hwnd,
+            CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 0, 0, 0, 0, hwnd,
                              reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SEARCH_EDIT)), g_hinstance, nullptr);
+        SendMessageW(g_app->hwnd_search_edit, EM_SETCUEBANNER, TRUE,
+                     reinterpret_cast<LPARAM>(L"Base ID, file ID or API name"));
+        SendMessageW(g_app->hwnd_search_edit, EM_SETLIMITTEXT, 255, 0);
         g_app->hwnd_search_fileid_check = CreateWindowExW(
             0, L"BUTTON", L"By File ID", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SEARCH_FILEID_CHECK)), g_hinstance, nullptr);
@@ -891,10 +895,11 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         ListView_SetExtendedListViewStyle(g_app->hwnd_content_asset_list, lv_ex);
         lv_add_col(g_app->hwnd_content_list, 0, L"Type", 112);
         lv_add_col(g_app->hwnd_content_list, 1, L"Count", 55);
-        lv_add_col(g_app->hwnd_content_child, 0, L"Id", 80);
+        lv_add_col(g_app->hwnd_content_child, 0, L"API ID", 64);
         lv_add_col(g_app->hwnd_content_child, 1, L"Assets", 50);
-        lv_add_col(g_app->hwnd_content_child, 2, L"Slug (id)", 110);
-        lv_add_col(g_app->hwnd_content_child, 3, L"Labels", 320);
+        lv_add_col(g_app->hwnd_content_child, 2, L"Name / slug", 186);
+        lv_add_col(g_app->hwnd_content_child, 3, L"UID", 70);
+        lv_add_col(g_app->hwnd_content_child, 4, L"Labels", 320);
         lv_add_col(g_app->hwnd_content_asset_list, 0, L"#", 36);
         lv_add_col(g_app->hwnd_content_asset_list, 1, L"FileId", 90);
         lv_add_col(g_app->hwnd_content_asset_list, 2, L"Kind", 110);
@@ -1199,6 +1204,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         SetWindowTextW(g_app->hwnd_status_label, st);
         return 0;
     }
+    case WM_APP_API_DONE:
+        on_api_done(hwnd, wparam != 0);
+        return 0;
     case WM_APP_INDEX_DONE:
         on_index_build_done(hwnd, wparam != 0);
         return 0;
@@ -1226,6 +1234,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             return 0;
         case ID_FILE_OPEN_LOOSE:
             do_open_loose_file(hwnd);
+            return 0;
+        case ID_FILE_IMPORT_API:
+            do_import_api(hwnd);
             return 0;
         case ID_FILE_BUILD_INDEX:
             do_build_index(hwnd);

@@ -300,3 +300,36 @@ CM_TEST(index_db, close_is_idempotent) {
     castlemist::db::close();
     CHECK_FALSE(castlemist::db::is_open());
 }
+
+CM_TEST(index_db, api_aliases_are_searchable_and_models_require_geometry) {
+    using namespace castlemist::db;
+    TempDb fixture("api_names");
+    fixture.exec(kSchema);
+    std::string err;
+    CHECK(open(fixture.wpath(), err));
+    CHECK(load_api_catalog().labels.empty());
+    close();
+    fixture.exec(R"(
+        CREATE TABLE api_objects(type INTEGER,data_id INTEGER,name TEXT);
+        CREATE TABLE api_assets(type INTEGER,data_id INTEGER,file_id INTEGER);
+        INSERT INTO api_objects VALUES (35,7,'Sword 100%'),(66,7,'Snow Garden');
+        INSERT INTO entries(base_id,container) VALUES(104,'MODL');
+        INSERT INTO file_ids VALUES(123,101),(124,104);
+        INSERT INTO api_assets VALUES (35,7,2440959),(66,7,2440959),(35,7,123),(35,7,124);
+    )");
+    CHECK(open(fixture.wpath(), err));
+    auto api = load_api_catalog();
+    CHECK(api.labels.at(100) == L"Snow Garden");
+    CHECK_EQ(api.item_models.at(7).size(), size_t{1});
+    CHECK_EQ(api.item_models.at(7).front(), 2440959u);
+    ContentFilter filter;
+    filter.api_name = L"sWorD 100%";
+    auto results = [&]() { return query_base_ids("", "", filter, 0, false, false, 10); };
+    CHECK_EQ(results().size(), size_t{3});
+    filter.named_models = true;
+    CHECK(results() == std::vector<uint32_t>{100});
+    filter.api_name = L"Snow";
+    CHECK(results() == std::vector<uint32_t>{100});
+    filter.api_name = L"xyz";
+    CHECK(results().empty());
+}

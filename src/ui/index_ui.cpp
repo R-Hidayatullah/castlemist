@@ -11,6 +11,18 @@
 
 namespace castlemist::ui {
 
+void refresh_api_catalog() {
+    g_app->api = db::load_api_catalog();
+    if (g_app->api.labels.empty()) {
+        mft::set_name_provider(g_app->hwnd_list, {});
+        return;
+    }
+    mft::set_name_provider(g_app->hwnd_list, [](uint32_t base) {
+        auto it = g_app->api.labels.find(base);
+        return it == g_app->api.labels.end() ? L"" : it->second.c_str();
+    });
+}
+
 void finish_open_index(HWND hwnd, bool silent) {
     // Previews still come from the .dat -> auto-open the one this index was built
     // from, unless an archive is already loaded.
@@ -101,6 +113,7 @@ void finish_open_index(HWND hwnd, bool silent) {
     ShowWindow(g_app->hwnd_filter_content, SW_SHOW);
 
     g_app->index_loaded = true;
+    refresh_api_catalog();
     if (g_app->has_loaded_entry)
         castlemist::info::show_entry_info(g_app->hwnd_info, g_app->data_gw2,
                                           g_app->current_mft_index, g_app->current_entry);

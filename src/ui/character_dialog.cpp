@@ -218,7 +218,12 @@ bool findModels(HWND dlg, bool completed = false) {
         }
         if (!ensure_content_map(dlg, GetDlgItem(dlg, IDC_CHARACTER_STATUS))) return false;
         std::vector<uint32_t> seen;
-        for (auto file : cmap::resolve_all(types[source], id)) {
+        auto files = cmap::resolve_all(types[source], id);
+        if (types[source] == cmap::CONTENT_TYPE_ITEM) {
+            auto it = g_app->api.item_models.find(id);
+            if (it != g_app->api.item_models.end()) files.insert(files.end(), it->second.begin(), it->second.end());
+        }
+        for (auto file : files) {
             const auto base = get_by_base_id(g_app->data_gw2, file);
             if (!base || db::lookup(base).container != "MODL") continue;
             auto model = view::wardrobe_variant(file);

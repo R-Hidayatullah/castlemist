@@ -23,8 +23,11 @@ HWND create(HWND parent, HINSTANCE instance, int control_id);
 void set_source(HWND listview, Gw2Dat& data_gw2);
 
 /// Restricts the displayed rows to this set of base_ids (e.g. search results).
-/// Pass an empty vector to go back to showing every asset.
+/// Empty search results show zero rows. Use clear_filter to restore all rows.
 void set_filter(HWND listview, std::vector<uint32_t> base_ids);
+void clear_filter(HWND listview);
+using NameProvider = std::function<const wchar_t*(uint32_t)>;
+void set_name_provider(HWND listview, NameProvider provider);
 
 /// Selects and focuses one row, replacing the current selection. Raises the same
 /// notification a mouse click would, so the preview follows. No-op if out of range.

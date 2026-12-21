@@ -9,6 +9,8 @@
 #include <atomic>
 #include <cwchar>
 #include <commdlg.h>
+#include <shlobj.h>
+#include "castlemist/db/api_import.h"
 #include <fstream>
 #include <thread>
 
@@ -150,7 +152,61 @@ std::atomic<bool> g_index_running{false};
 std::wstring g_index_out_path;
 std::string g_index_error;
 
+// The worker owns its connection. Refresh the open catalog only if the user
+// is still looking at the index that was updated.
+static bool api_running = false;
+static std::wstring api_path;
+static std::string api_report;
+
+void do_import_api(HWND hwnd) {
+    if (api_running || g_index_running.load()) {
+        SetWindowTextW(g_app->hwnd_status_label, L"An index operation is already running.");
+        return;
+    }
+    if (!g_app->index_loaded || db::index_path().empty()) {
+        MessageBoxW(hwnd, L"Open or build the Gw2.dat index first.", L"Import GW2 API dump", MB_ICONINFORMATION);
+        return;
+    }
+    BROWSEINFOW picker{};
+    picker.hwndOwner = hwnd;
+    picker.lpszTitle = L"Choose gw2_data or the gw2-api-dump folder containing it";
+    picker.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    auto* selection = SHBrowseForFolderW(&picker);
+    if (!selection) return;
+    wchar_t dir[MAX_PATH]{};
+    bool ok = SHGetPathFromIDListW(selection, dir);
+    CoTaskMemFree(selection);
+    if (!ok) return;
+
+    api_running = true;
+    api_path = db::index_path();
+    SetWindowTextW(g_app->hwnd_status_label, L"Importing API names and resolving cntc models...");
+    std::thread([hwnd, path = api_path, dump = std::wstring(dir)] {
+        bool success = db::import_api(path, dump, api_report);
+        PostMessageW(hwnd, WM_APP_API_DONE, success, 0);
+    }).detach();
+}
+
+void on_api_done(HWND hwnd, bool ok) {
+    api_running = false;
+    if (!ok) {
+        SetWindowTextW(g_app->hwnd_status_label, L"API import failed. Previous names kept.");
+        MessageBoxA(hwnd, api_report.c_str(), "GW2 API import failed", MB_ICONERROR);
+        return;
+    }
+    if (db::index_path() == api_path) {
+        refresh_api_catalog();
+        if (g_app->has_loaded_entry && g_app->current_entry.kind == PreviewKind::Content)
+            on_entry_selected(g_app->current_mft_index);
+    }
+    SetWindowTextA(g_app->hwnd_status_label, api_report.c_str());
+}
+
 void do_build_index(HWND hwnd) {
+    if (api_running) {
+        SetWindowTextW(g_app->hwnd_status_label, L"Wait for the API import to finish.");
+        return;
+    }
     if (g_index_running.load()) {
         // Second invocation while a build is live means "stop", which is the only
         // sensible reading -- there is nothing else the menu item could do now.
@@ -392,9 +448,10 @@ std::string combo_sel(HWND combo) {
 void apply_filters() {
     if (!g_app->dat_loaded && !g_app->index_loaded) return;
 
-    wchar_t buf[32] = L"";
-    GetWindowTextW(g_app->hwnd_search_edit, buf, 32);
-    bool id_active = buf[0] != L'\0';
+    wchar_t buf[256]{};
+    GetWindowTextW(g_app->hwnd_search_edit, buf, 256);
+    const bool by_name = buf[0] && std::wcsspn(buf, L"0123456789") != std::wcslen(buf);
+    bool id_active = buf[0] && !by_name;
     uint32_t id_val = id_active ? static_cast<uint32_t>(wcstoul(buf, nullptr, 10)) : 0;
     bool by_file_id = SendMessageW(g_app->hwnd_search_fileid_check, BM_GETCHECK, 0, 0) == BST_CHECKED;
 
@@ -417,10 +474,16 @@ void apply_filters() {
             }
             content.require_chunk = c.require_chunk;
             content.exclude_chunk = c.exclude_chunk;
+            content.named_models = c.named_models;
         }
 
+        if (by_name) content.api_name = buf;
+        if ((by_name || content.named_models) && g_app->api.labels.empty()) {
+            SetWindowTextW(g_app->hwnd_status_label, L"To search names, use File > Import GW2 API dump.");
+            return;
+        }
         if (!id_active && type.empty() && cont.empty() && content.empty()) {
-            castlemist::mft::set_filter(g_app->hwnd_list, {});  // no filter -> show every asset
+            castlemist::mft::clear_filter(g_app->hwnd_list);  // no filter -> show every asset
             SetWindowTextW(g_app->hwnd_status_label, L"Index: showing all entries");
             return;
         }
@@ -433,8 +496,12 @@ void apply_filters() {
         return;
     }
 
+    if (by_name) {
+        SetWindowTextW(g_app->hwnd_status_label, L"Open the archive index and import a GW2 API dump to search names.");
+        return;
+    }
     // Parse mode: id search only (no type/container without an index).
-    if (!id_active) { castlemist::mft::set_filter(g_app->hwnd_list, {}); return; }
+    if (!id_active) { castlemist::mft::clear_filter(g_app->hwnd_list); return; }
     std::vector<uint32_t> base_ids;
     if (by_file_id) {
         for (uint32_t file_id : search_by_file_id(g_app->data_gw2, id_val)) {
@@ -455,7 +522,7 @@ void do_clear_search() {
     if (g_app->hwnd_filter_container) SendMessageW(g_app->hwnd_filter_container, CB_SETCURSEL, 0, 0);
     if (g_app->hwnd_filter_content) SendMessageW(g_app->hwnd_filter_content, CB_SETCURSEL, 0, 0);
     if (g_app->index_loaded) apply_filters();
-    else castlemist::mft::set_filter(g_app->hwnd_list, {});
+    else castlemist::mft::clear_filter(g_app->hwnd_list);
 }
 
 

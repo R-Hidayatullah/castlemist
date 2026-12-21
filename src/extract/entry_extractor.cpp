@@ -50,6 +50,15 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t com
 
     result.decompressed = std::move(file_bytes);
 
+    if (castlemist::core::is_packfile(result.decompressed, "cntc")) {
+        fill_content_preview(result, already_plain ? std::string{} : dat_path);
+        return result;
+    }
+    if (castlemist::core::is_packfile(result.decompressed, "STAR")) {
+        fill_star_preview(result);
+        return result;
+    }
+
     // ---- DB-first type routing -------------------------------------------
     //
     // When a gw2index DB is open and has a row for this entry, its `type` /
@@ -103,26 +112,6 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t com
                     // Fall through to the sniffers below: the CINP path also reads
                     // referenced Bink fileIds and subtitles, logic that only lives
                     // there today. DB routing here would just duplicate it.
-                } else if (ie.container == "cntc") {
-                    std::wstring summary = parse_cntc_summary(result.decompressed);
-                    if (!summary.empty()) {
-                        result.content_asset_ids = cntc_referenced_asset_ids(result.decompressed, 100000);
-                        result.content_objects = parse_cntc_objects(result.decompressed, 100000);
-                        summary += L"\r\nReferences ";
-                        summary += std::to_wstring(result.content_asset_ids.size());
-                        summary += L" external asset fileIds across ";
-                        summary += std::to_wstring(result.content_objects.size());
-                        summary += L" content objects (item/skin/outfit/...).\r\n"
-                                   L"Pick an object (master) -> its assets (child) -> preview (detail).\r\n\r\n"
-                                   L"Content names/descriptions are stored as textIds, resolved through the\r\n"
-                                   L"text-pack family: txtm (manifest: textId -> strs file+slot), txtv (voices:\r\n"
-                                   L"textId -> voice audio), txtV (variants: textId -> gender/variant lines).";
-                        result.kind = result.content_objects.empty() ? PreviewKind::Text : PreviewKind::Content;
-                        result.text_preview = std::move(summary);
-                        return result;
-                    }
-                    // container said cntc but parsing it yielded nothing usable --
-                    // fall through to the generic sniffers rather than guessing.
                 }
                 // Other packfile containers (eula/ABIX/CSCN/txtm/txtv/txtV/plain
                 // text-bearing PF blobs, or a container we don't special-case) are
@@ -277,29 +266,6 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t com
             composite_pimg(atlas, dat, result);
             result.kind = PreviewKind::Image;
             result.is_image = true;
-            return result;
-        }
-    }
-
-    // cntc content datastore -> a readable summary (counts + content codenames).
-    if (result.decompressed.size() >= 12 && result.decompressed[0] == 'P' && result.decompressed[1] == 'F' &&
-        std::memcmp(result.decompressed.data() + 8, "cntc", 4) == 0) {
-        std::wstring summary = parse_cntc_summary(result.decompressed);
-        if (!summary.empty()) {
-            // Every external asset fileId the content references -> an interactive list.
-            result.content_asset_ids = cntc_referenced_asset_ids(result.decompressed, 100000);
-            result.content_objects = parse_cntc_objects(result.decompressed, 100000);
-            summary += L"\r\nReferences ";
-            summary += std::to_wstring(result.content_asset_ids.size());
-            summary += L" external asset fileIds across ";
-            summary += std::to_wstring(result.content_objects.size());
-            summary += L" content objects (item/skin/outfit/...).\r\n"
-                       L"Pick an object (master) -> its assets (child) -> preview (detail).\r\n\r\n"
-                       L"Content names/descriptions are stored as textIds, resolved through the\r\n"
-                       L"text-pack family: txtm (manifest: textId -> strs file+slot), txtv (voices:\r\n"
-                       L"textId -> voice audio), txtV (variants: textId -> gender/variant lines).";
-            result.kind = result.content_objects.empty() ? PreviewKind::Text : PreviewKind::Content;
-            result.text_preview = std::move(summary);
             return result;
         }
     }
