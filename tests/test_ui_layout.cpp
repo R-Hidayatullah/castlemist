@@ -11,12 +11,28 @@
 #include "test_framework.h"
 
 #include "detail/app_state.h"
+#include "detail/character_lookup.h"
 
 #include <map>
 #include <string>
 #include <vector>
 
 using namespace castlemist::ui;
+
+CM_TEST(character, lookup_accepts_skin_links_and_strict_numeric_ids) {
+    for (const auto& [text, id] : std::vector<std::pair<std::wstring, uint32_t>>{
+            {L"[&CmgqAAA=]", 10856}, {L"[&CqErAAA=]", 11169}, {L"[&ChcbAAA=]", 6935},
+            {L"[&CoslAAA=]", 9611}, {L"  [&CogZAAA=]\u00a0", 6536}, {L"CmgqAAA", 10856}}) {
+        auto input = characterLookup(text);
+        CHECK(input.skinLink);
+        CHECK_EQ(input.id, id);
+    }
+    CHECK_EQ(characterLookup(L" 2596928 ").id, 2596928u);
+    CHECK_FALSE(characterLookup(L"10856").skinLink);
+    for (auto invalid : {L"0", L"4294967296", L"12abc", L"-1", L"[&CmgqAAA=", L"[&CmgqAA==]",
+                         L"[&CmgqAAE=]", L"[&BmgqAAA=]", L"[&CmgqAAA=][&CoslAAA=]"})
+        CHECK_EQ(characterLookup(invalid).id, 0u);
+}
 
 namespace {
 

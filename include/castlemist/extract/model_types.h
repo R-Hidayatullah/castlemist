@@ -63,7 +63,7 @@ struct ModelTextureCPU {
     /// @brief baseId of the MFT entry the pixels actually came from.
     ///
     /// Not simply `fileId`'s baseId: GW2 ships most textures as a full/reduced
-    /// pair at consecutive indices and `decode_texture_by_fileid` picks whichever
+    /// pair at consecutive file IDs and `decode_texture_by_fileid` picks whichever
     /// member the resolution preference asks for, so this names the entry that was
     /// really decoded -- which is what the texture panel must show (and navigate to).
     uint32_t baseId = 0;

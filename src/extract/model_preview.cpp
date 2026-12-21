@@ -2,6 +2,8 @@
 /// @brief MODL packfile to renderable ModelPreview.
 
 #include "internal.h"
+#include "castlemist/extract/model_effects.h"
+#include "castlemist/extract/composite.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,9 +16,66 @@
 
 namespace castlemist::extract {
 
+void copy_effects(const model::CloudSystem& fx, const model::Skeleton& rig, ModelPreview& out) {
+    // Particle clouds + effect lights. Resolve each bone token64 to a joint index
+    // via the same name->token hash the skeleton uses, so emitters/lights attach
+    // to the right bone (bind-pose position).
+    std::unordered_map<uint64_t, int> tokToJoint;
+    for (size_t j = 0; j < rig.bones.size(); ++j)
+        tokToJoint[castlemist::model::tokenizeBoneName(rig.bones[j].name)] = static_cast<int>(j);
+    auto resolveBone = [&](uint64_t tok) -> int {
+        if (!tok) return -1;
+        auto it = tokToJoint.find(tok);
+        return it == tokToJoint.end() ? -1 : it->second;
+    };
+    auto copy2 = [](const float s[2], float d[2]) { d[0]=s[0]; d[1]=s[1]; };
+    for (const auto& c : fx.clouds) {
+        ParticleCloudCPU pc;
+        pc.materialIndex = c.materialIndex; pc.flags = c.flags; pc.fvf = c.fvf; pc.drag = c.drag;
+        for (int k = 0; k < 3; ++k) { pc.acceleration[k]=c.acceleration[k]; pc.velocity[k]=c.velocity[k]; }
+        pc.emitterIndices = c.emitterIndices;
+        pc.boneJoint = resolveBone(c.bone);
+        out.clouds.push_back(std::move(pc));
+    }
+    for (const auto& e : fx.emitters) {
+        ParticleEmitterCPU em;
+        em.spawnPeriod = e.spawnPeriod; em.spawnProbability = e.spawnProbability;
+        copy2(e.spawnGroupSize, em.spawnGroupSize); copy2(e.spawnRadius, em.spawnRadius); copy2(e.lifetime, em.lifetime);
+        em.spawnShape = e.spawnShape; em.drag = e.drag;
+        for (int r=0;r<4;++r){ copy2(e.velocity[r],em.velocity[r]); copy2(e.acceleration[r],em.acceleration[r]); }
+        for (int r=0;r<2;++r) for (int c=0;c<4;++c){ em.colorBegin[r][c]=e.colorBegin[r][c]; em.colorEnd[r][c]=e.colorEnd[r][c]; }
+        em.colorPeriod = e.colorPeriod; copy2(e.colorFalloff, em.colorFalloff);
+        copy2(e.spawnWindEmit, em.spawnWindEmit); copy2(e.spawnWindSpeed, em.spawnWindSpeed); em.windInfluence = e.windInfluence;
+        em.opacityCurve = e.opacityCurve; em.scaleCurve = e.scaleCurve;
+        em.opacityCurvePreset = e.opacityCurvePreset; em.scaleCurvePreset = e.scaleCurvePreset;
+        em.emitterFlags = e.emitterFlags; em.flags = e.flags;
+        for (int k=0;k<12;++k) em.transform[k]=e.transform[k]; em.hasTransform = e.hasTransform;
+        em.hasPlane = e.hasPlane; em.alignmentType = e.alignmentType;
+        for (int k=0;k<3;++k) em.alignmentDir[k]=e.alignmentDir[k];
+        copy2(e.rotationInitial, em.rotationInitial); copy2(e.rotationChange, em.rotationChange); em.rotationDrag = e.rotationDrag;
+        for (int r=0;r<2;++r){ copy2(e.scaleInitial[r],em.scaleInitial[r]); copy2(e.scaleChange[r],em.scaleChange[r]); }
+        for (int k=0;k<4;++k) em.texCoordRect[k]=e.texCoordRect[k];
+        em.flipbook.present = e.flipbook.present; em.flipbook.columns = e.flipbook.columns;
+        em.flipbook.rows = e.flipbook.rows; em.flipbook.count = e.flipbook.count;
+        em.flipbook.start = e.flipbook.start; em.flipbook.fps = e.flipbook.fps;
+        em.hasMesh = e.hasMesh; em.meshFileId = e.meshFileId;
+        em.boneJoint = resolveBone(e.bone);
+        out.emitters.push_back(std::move(em));
+    }
+    for (const auto& L : fx.lights) {
+        EffectLightCPU lc;
+        for (int k=0;k<3;++k) lc.color[k]=L.color[k];
+        lc.intensity = L.intensity; lc.nearDistance = L.nearDistance; lc.farDistance = L.farDistance;
+        lc.boneJoint = resolveBone(L.bone);
+        if (lc.boneJoint >= 0 && lc.boneJoint < (int)out.joints.size())
+            for (int k=0;k<3;++k) lc.pos[k] = out.joints[lc.boneJoint].pos[k];
+        out.effectLights.push_back(std::move(lc));
+    }
+}
+
 std::vector<uint8_t> load_modl_bytes_by_fileid(Gw2Dat& dat, uint32_t fileId); // defined below
 std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& modl_bytes, Gw2Dat& dat,
-                                                   const nlohmann::json& tpl, bool want_game) {
+                                                   const nlohmann::json& tpl, bool want_game, uint32_t base_id) {
     castlemist::model::Model model;
     try {
         model = castlemist::model::Extractor(modl_bytes, tpl).extract();
@@ -76,14 +135,40 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
         return idx;
     };
 
+    // Null filenames on fitted pieces name channels of a runtime composite.
+    // An atlas and its source sheet can be bound separately on the same model.
+    std::shared_ptr<const composite::Catalog> catalog;
+    const composite::Component* piece = nullptr;
+    int race = -1;
+    std::array<int, 3> atlases{-1, -1, -1};
+    std::array<bool, 3> attempted{};
+    auto get_atlas = [&](int channel) {
+        if (!base_id || channel < 0) return -1;
+        if (!catalog) {
+            catalog = composite::catalog(dat);
+            piece = composite::findModel(dat, *catalog, base_id, race);
+        }
+        if (piece && !attempted[channel]) {
+            attempted[channel] = true;
+            auto atlas = composite::assemble(dat, *catalog, *piece, race, channel);
+            if (!atlas.texture.rgba.empty()) {
+                atlases[channel] = int(out->textures.size());
+                out->textures.push_back(std::move(atlas.texture));
+            }
+        }
+        return atlases[channel];
+    };
+
     // Materials: decode textures, classify diffuse vs normal, detect effects.
     for (const auto& m : model.materials) {
         ModelMaterialCPU mat;
         mat.index = m.index;
-        mat.textureFileIds = m.textureFileIds();
+        std::vector<int> textures;
         long bestDiffuseArea = -1, bestNormalArea = -1;
-        for (uint32_t fid : mat.textureFileIds) {
-            int ti = get_texture(fid);
+        for (const auto& tex : m.textures) {
+            int ti = tex.fileId ? get_texture(tex.fileId) : get_atlas(composite::channel(tex.blitId));
+            textures.push_back(ti);
+            mat.textureFileIds.push_back(ti < 0 ? tex.fileId : out->textures[ti].fileId);
             if (ti < 0) continue;
             const ModelTextureCPU& t = out->textures[ti];
             long area = static_cast<long>(t.width) * t.height;
@@ -126,7 +211,7 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
         // flag so translucent materials pick the AMAT's transparent variant.
         GameMaterial gm;
         if (want_game) {
-            gm = extract_game_material(dat, tpl, m, get_texture, matIsEffect);
+            gm = extract_game_material(dat, tpl, m, textures, matIsEffect);
         }
         if (gm.ok) {
             // Prefer the diffuse/albedo texture the real PS actually samples
@@ -163,7 +248,11 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
 
     // Meshes: convert to GVertex + compute overall bounds.
     float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+    const bool detailed = std::any_of(model.meshes.begin(), model.meshes.end(), [](const auto& m) {
+        return !m.lodProxy && !m.indices.empty() && !m.vertices.empty();
+    });
     for (const auto& src : model.meshes) {
+        if (detailed && src.lodProxy) continue;
         ModelMeshCPU mesh;
         mesh.materialIndex = src.materialIndex;
         mesh.fvf = src.fvf;
@@ -284,63 +373,7 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
         }
     }
 
-    // Particle clouds + effect lights. Resolve each bone token64 to a joint index
-    // via the same name->token hash the skeleton uses, so emitters/lights attach
-    // to the right bone (bind-pose position).
-    {
-        const auto& fx = model.effects;
-        std::unordered_map<uint64_t, int> tokToJoint;
-        for (size_t j = 0; j < model.skeleton.bones.size(); ++j)
-            tokToJoint[castlemist::model::tokenizeBoneName(model.skeleton.bones[j].name)] = static_cast<int>(j);
-        auto resolveBone = [&](uint64_t tok) -> int {
-            if (!tok) return -1;
-            auto it = tokToJoint.find(tok);
-            return it == tokToJoint.end() ? -1 : it->second;
-        };
-        auto copy2 = [](const float s[2], float d[2]) { d[0]=s[0]; d[1]=s[1]; };
-        for (const auto& c : fx.clouds) {
-            ParticleCloudCPU pc;
-            pc.materialIndex = c.materialIndex; pc.flags = c.flags; pc.fvf = c.fvf; pc.drag = c.drag;
-            for (int k = 0; k < 3; ++k) { pc.acceleration[k]=c.acceleration[k]; pc.velocity[k]=c.velocity[k]; }
-            pc.emitterIndices = c.emitterIndices;
-            pc.boneJoint = resolveBone(c.bone);
-            out->clouds.push_back(std::move(pc));
-        }
-        for (const auto& e : fx.emitters) {
-            ParticleEmitterCPU em;
-            em.spawnPeriod = e.spawnPeriod; em.spawnProbability = e.spawnProbability;
-            copy2(e.spawnGroupSize, em.spawnGroupSize); copy2(e.spawnRadius, em.spawnRadius); copy2(e.lifetime, em.lifetime);
-            em.spawnShape = e.spawnShape; em.drag = e.drag;
-            for (int r=0;r<4;++r){ copy2(e.velocity[r],em.velocity[r]); copy2(e.acceleration[r],em.acceleration[r]); }
-            for (int r=0;r<2;++r) for (int c=0;c<4;++c){ em.colorBegin[r][c]=e.colorBegin[r][c]; em.colorEnd[r][c]=e.colorEnd[r][c]; }
-            em.colorPeriod = e.colorPeriod; copy2(e.colorFalloff, em.colorFalloff);
-            copy2(e.spawnWindEmit, em.spawnWindEmit); copy2(e.spawnWindSpeed, em.spawnWindSpeed); em.windInfluence = e.windInfluence;
-            em.opacityCurve = e.opacityCurve; em.scaleCurve = e.scaleCurve;
-            em.opacityCurvePreset = e.opacityCurvePreset; em.scaleCurvePreset = e.scaleCurvePreset;
-            em.emitterFlags = e.emitterFlags; em.flags = e.flags;
-            for (int k=0;k<12;++k) em.transform[k]=e.transform[k]; em.hasTransform = e.hasTransform;
-            em.hasPlane = e.hasPlane; em.alignmentType = e.alignmentType;
-            for (int k=0;k<3;++k) em.alignmentDir[k]=e.alignmentDir[k];
-            copy2(e.rotationInitial, em.rotationInitial); copy2(e.rotationChange, em.rotationChange); em.rotationDrag = e.rotationDrag;
-            for (int r=0;r<2;++r){ copy2(e.scaleInitial[r],em.scaleInitial[r]); copy2(e.scaleChange[r],em.scaleChange[r]); }
-            for (int k=0;k<4;++k) em.texCoordRect[k]=e.texCoordRect[k];
-            em.flipbook.present = e.flipbook.present; em.flipbook.columns = e.flipbook.columns;
-            em.flipbook.rows = e.flipbook.rows; em.flipbook.count = e.flipbook.count;
-            em.flipbook.start = e.flipbook.start; em.flipbook.fps = e.flipbook.fps;
-            em.hasMesh = e.hasMesh; em.meshFileId = e.meshFileId;
-            em.boneJoint = -1; // emitters attach via their owning cloud's bone; kept per-emitter if set
-            out->emitters.push_back(std::move(em));
-        }
-        for (const auto& L : fx.lights) {
-            EffectLightCPU lc;
-            for (int k=0;k<3;++k) lc.color[k]=L.color[k];
-            lc.intensity = L.intensity; lc.nearDistance = L.nearDistance; lc.farDistance = L.farDistance;
-            lc.boneJoint = resolveBone(L.bone);
-            if (lc.boneJoint >= 0 && lc.boneJoint < (int)out->joints.size())
-                for (int k=0;k<3;++k) lc.pos[k] = out->joints[lc.boneJoint].pos[k];
-            out->effectLights.push_back(std::move(lc));
-        }
-    }
+    copy_effects(model.effects, *skel, *out);
 
     for (int i = 0; i < 3; ++i) out->center[i] = (lo[i] + hi[i]) * 0.5f;
     float ext[3] = {hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]};
@@ -354,7 +387,7 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
 // short-lived one. Fine when called once; NEVER call this in a loop over many
 // models (that's exactly the per-model MFT re-parse this file used to do).
 std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& modl_bytes, const std::string& dat_path,
-                                                   const nlohmann::json& tpl, bool want_game) {
+                                                   const nlohmann::json& tpl, bool want_game, uint32_t base_id) {
     Gw2Dat dat;
     try {
         load_dat_file(dat, dat_path);
@@ -363,7 +396,7 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
         // simply fail to resolve any texture against empty tables, so the model still
         // builds (untextured) instead of the whole preview failing.
     }
-    return build_model_preview(modl_bytes, dat, tpl, want_game);
+    return build_model_preview(modl_bytes, dat, tpl, want_game, base_id);
 }
 
 // Decompress a MODL entry addressed by fileId (mirrors decode_texture_by_fileid

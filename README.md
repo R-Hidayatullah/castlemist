@@ -43,8 +43,10 @@ Choose a slot and use **<** and **>** to preview **Wardrobe** skins.
 Under **Preview colors**, use swatches or **Custom...** for the selected
 piece and skin tone. Each row has its own **Reset**. These are preview tints.
 Try **Main hand** with model file `2596928` and press **Apply**. With the index
-open, you can also select **Skin**, enter `10702`, and use **Find** to see its
-linked models. The dialog's clip list controls a new character. The toolbar
+open, paste a skin chat link such as `[&CqErAAA=]` into the ID field.
+The source switches to **Skin**. Click **Find** and use **<** and **>** to
+preview the Snow Garden Sword variants. Numeric skin IDs also work.
+The dialog's clip list controls a new character. The toolbar
 controls an existing model. Changing archive entries clears the assembly.
 
 See [Character rendering](docs/research/bgfx-character.md) for the rig and

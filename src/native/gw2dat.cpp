@@ -177,23 +177,20 @@ std::vector<uint32_t> search_by_base_id(Gw2Dat& data_gw2, uint32_t base_id) {
 }
 
 uint32_t get_by_base_id(Gw2Dat& data_gw2, uint32_t file_id) {
-    for (const auto& entry : data_gw2.mft_file_id_data_list) {
-        if (entry.file_id == file_id) {
-            return entry.base_id;
-        }
-    }
-    return 0;
+    // parse_mft_file_id_data sorts both indexes. A single preview can
+    // resolve dozens of material files, paired levels and atlas sheets.
+    const auto& files = data_gw2.mft_file_id_data_list;
+    auto it = std::lower_bound(files.begin(), files.end(), file_id,
+                               [](const auto& e, uint32_t id) { return e.file_id < id; });
+    return it != files.end() && it->file_id == file_id ? it->base_id : 0;
 }
 
 std::vector<uint32_t> get_by_file_id(Gw2Dat& data_gw2, uint32_t base_id) {
-    for (const auto& entry : data_gw2.mft_base_id_data_list) {
-        if (entry.base_id == base_id) {
-            std::vector<uint32_t> file_ids = entry.file_id;
-            std::sort(file_ids.begin(), file_ids.end());
-            return file_ids;
-        }
-    }
-    return {};
+    const auto& bases = data_gw2.mft_base_id_data_list;
+    auto it = std::lower_bound(bases.begin(), bases.end(), base_id,
+                               [](const auto& e, uint32_t id) { return e.base_id < id; });
+    if (it == bases.end() || it->base_id != base_id) return {};
+    return it->file_id; // grouped in ascending file ID order
 }
 
 std::vector<uint32_t> search_by_file_id(Gw2Dat& data_gw2, uint32_t file_id) {

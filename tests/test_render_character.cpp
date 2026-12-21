@@ -1,6 +1,8 @@
 #include "test_framework.h"
 
 #include "detail/equipment.h"
+#include "detail/particles.h"
+#include "castlemist/render/model_renderer.h"
 #include "detail/composite.h"
 #include "castlemist/format/struct_template.h"
 
@@ -10,6 +12,29 @@
 
 namespace view = castlemist::gw2bgfxview;
 using view::Slot;
+
+CM_TEST(model_textures, particle_joint_and_flipbook_start_are_respected) {
+    ModelPreview model;
+    model.joints.resize(2);
+    model.joints[1].pos[0] = 42;
+    model.clouds.resize(1);
+    model.clouds[0].boneJoint = 0;
+    model.clouds[0].emitterIndices = {0, 1};
+    model.emitters.resize(2);
+    model.emitters[0].boneJoint = 1;
+    model.emitters[0].flipbook = {true, 4, 4, 8, 8, 0};
+    castlemist::render::ParticleSystem fx;
+    fx.init(model);
+    CHECK_EQ(fx.origins[0].x, 42.0f);
+    CHECK_EQ(fx.origins[1].x, 0.0f);
+    castlemist::render::FxParticle p{};
+    p.age = 0.25f;
+    auto sprite = fx.sprite(p);
+    CHECK_EQ(sprite.u0, 0.5f);
+    CHECK_EQ(sprite.v0, 0.5f);
+    CHECK_EQ(sprite.u1, 0.75f);
+    CHECK_EQ(sprite.v1, 0.75f);
+}
 
 CM_TEST(character, color_preview_preserves_alpha_and_source_detail) {
     using view::detail::recolor;
@@ -105,6 +130,38 @@ int different(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b) {
 }
 } // namespace
 
+CM_TEST(model_textures, standalone_archive_frames) {
+    const char* path = std::getenv("GW2_TEST_BGFX_DAT");
+    if (!path || !view::available()) SKIP("set GW2_TEST_BGFX_DAT for D3D11 archive test");
+    Gw2Dat dat;
+    load_dat_file(dat, path);
+    std::string error;
+    if (auto tpl = std::getenv("GW2_TEST_TEMPLATE"))
+        CHECK(castlemist::tpl::load_from_file(tpl, error));
+    HiddenWindow window;
+    CHECK(window.hwnd && view::initialize(window.hwnd));
+    for (uint32_t file : {2192199, 1674733, 1674811, 1674850}) {
+        auto base = get_by_base_id(dat, file);
+        CHECK(base != 0);
+        CHECK(view::set_model(dat, base - 1, error));
+        if (file == 2192199) {
+            view::set_rotation_trim(180, 0, 0);
+            view::zoom(0.67f);
+        }
+        auto pixels = frame(std::to_string(file).c_str());
+        if (file == 2192199) {
+            CHECK(view::uses_shader_time());
+            castlemist::render::set_show_effects(false);
+            auto off = frame("noEffects");
+            castlemist::render::set_show_effects(true);
+            CHECK(different(pixels, off) > 100);
+            view::orbit(0.25f, -0.12f);
+            frame("forgeOrbit");
+        }
+        CHECK(different(pixels, std::vector<uint32_t>(pixels.size(), pixels.front())) > 5000);
+    }
+}
+
 CM_TEST(character, archive_shaders_render_equipped_and_animated_frames) {
     const char* path = std::getenv("GW2_TEST_BGFX_DAT");
     if (!path || !view::available()) SKIP("set GW2_TEST_BGFX_DAT for D3D11 archive test");
@@ -191,6 +248,20 @@ CM_TEST(character, archive_shaders_render_equipped_and_animated_frames) {
             chest.color = CLR_INVALID;
             CHECK(view::equip(dat, Slot::Chest, chest, error));
             CHECK_EQ(different(complete, frame("resetPiece")), 0);
+            struct Variant { Slot slot; uint32_t file; };
+            for (auto [slot, file] : {Variant{Slot::MainHand, 2694023}, Variant{Slot::MainHand, 2778902},
+                                      Variant{Slot::MainHand, 2778903}, Variant{Slot::Shield, 1484967},
+                                      Variant{Slot::Shield, 2332453}, Variant{Slot::Shield, 1302313}}) {
+                CHECK(view::equip(dat, slot, {file, {}, {}}, error));
+                CHECK(different(complete, frame(std::to_string(file).c_str())) > 100);
+                if (std::getenv("GW2_TEST_FRAME_PREFIX")) {
+                    const float yaw = slot == Slot::Shield ? 1.2f : -1.2f;
+                    view::orbit(yaw, 0);
+                    frame((std::to_string(file) + "Side").c_str());
+                    view::orbit(-yaw, 0);
+                }
+                view::unequip(slot);
+            }
         }
         CHECK(view::equip(dat, Slot::MainHand, weapon, error));
         CHECK(view::uses_shader_time());

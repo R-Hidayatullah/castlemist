@@ -1548,6 +1548,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         case ID_EFFECTS_TOGGLE: {
             bool on = SendMessageW(g_app->hwnd_effects_toggle, BM_GETCHECK, 0, 0) == BST_CHECKED;
             castlemist::render::set_show_effects(on);
+            if (g_app->hwnd_model_bgfx)
+                InvalidateRect(g_app->hwnd_model_bgfx, nullptr, FALSE);
             // Start/stop the repaint timer so idle effects keep (or stop) animating.
             if (on && castlemist::render::has_effects())
                 SetTimer(g_app->hwnd_main, TIMER_ANIM, 16, nullptr);

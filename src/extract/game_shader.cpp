@@ -71,8 +71,7 @@ constexpr uint32_t kGlobalRoleBase = 33;
 
 // Traces a material's AMAT shader package (at baseId-1 of its filename texture),
 // picks a matched VS+PS via extractAmat, parses both bgfx blobs and resolves the
-// PS sampler bindings to either a decoded material texture (via `get_tex`, which
-// dedups into ModelPreview::textures) or a global stand-in. All CPU-side; the
+// PS sampler bindings to a decoded material texture or a global stand-in. The
 // renderer creates the GPU objects. Returns a GameMaterial (ok=false on failure).
 // Engine-global shader uniforms: filled by the engine/renderer (camera, lighting,
 // fog, transforms), NOT per-material MatConstants. Everything else in a shader's
@@ -110,7 +109,7 @@ static std::string decode_token(uint32_t token) {
 }
 
 GameMaterial extract_game_material(Gw2Dat& dat, const nlohmann::json& tpl, const castlemist::model::Material& m,
-                                   const std::function<int(uint32_t)>& get_tex, bool effectHint) {
+                                   std::span<const int> textures, bool effectHint) {
     GameMaterial out;
     out.index = m.index;
     uint32_t fnBase = get_by_base_id(dat, m.materialFile);
@@ -204,9 +203,8 @@ GameMaterial extract_game_material(Gw2Dat& dat, const nlohmann::json& tpl, const
             if (b.textureIndex == 33 || b.textureSlot == kEnvCubeSlot) s.global = 2;      // env cubemap
             else if (b.textureIndex == 37 || b.textureSlot == 15) s.global = 3;           // shadow map -> white
             else s.global = 1;                                                            // light buffer / other -> grey
-        } else if (b.textureIndex < m.textures.size()) {
-            uint32_t fid = m.textures[b.textureIndex].fileId;
-            s.gameTex = fid ? get_tex(fid) : -1;
+        } else if (b.textureIndex < textures.size()) {
+            s.gameTex = textures[b.textureIndex];
             if (s.gameTex < 0) s.global = 1; // texture failed to decode -> grey, not white
         } else {
             // A material-texture index that's out of range (material has fewer

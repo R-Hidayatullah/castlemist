@@ -183,10 +183,8 @@ ExtractedEntry extract_loose_file(std::vector<uint8_t> bytes, const std::string&
 /// @name Texture resolution preference
 /// @brief Which member of a full/reduced texture pair model materials should load.
 ///
-/// GW2 stores many textures as a pair at consecutive MFT indices (full at
-/// baseId B, reduced at B-1, same format, exactly half the dimensions) and a
-/// material may reference *either*. Following the reference literally rendered
-/// weapons and armour at half resolution.
+/// Paired ATEX files use consecutive file IDs. The full member is a single
+/// level twice the width and height of the reduced member in the same format.
 ///
 /// Takes effect on the next model (re)load.
 /// @{

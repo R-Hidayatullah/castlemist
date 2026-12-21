@@ -30,6 +30,10 @@ no binding token. Hide the corresponding draw if it stays behind in a pose.
   models. Some records have no direct model. A matching component token in
   the active race's wardrobe selects that race's version. For example,
   skin 1 links file 35659 and resolves to 34235 on HumanFemale.
+- To look up a skin chat link, choose the equipment slot and paste the
+  link into the ID field. The source switches to **Skin**. Click **Find**
+  and use **<** and **>** to browse distinct models. This uses the same
+  local index and content map as a numeric skin ID.
 - For weapons try **Main hand** or **Off hand** with model file 2596928
   (skin 10702). The automatic attachment uses the hand and grip. Select
   an explicit character bone for nonstandard rigs. After applying, the item
@@ -41,6 +45,14 @@ no binding token. Hide the corresponding draw if it stays behind in a pose.
 - **Done** closes the editor. Reopening it retains the current assembly.
   **Back to archive**, choosing another entry or rebuilding the rig clears it. The
   editor does not save characters or write to the game archive.
+
+| Slot | Skin | Chat link | Skin ID |
+| --- | --- | --- | --- |
+| Main hand | Seven-Branched Sword | `[&CmgqAAA=]` | 10856 |
+| Main hand | Snow Garden Sword | `[&CqErAAA=]` | 11169 |
+| Shield | Amethyst Shield | `[&ChcbAAA=]` | 6935 |
+| Shield | Abyssal Fractal Shield | `[&CoslAAA=]` | 9611 |
+| Shield | Assaulter's Spirit Ward | `[&CogZAAA=]` | 6536 |
 
 ## From archive to pixel
 
@@ -57,7 +69,9 @@ Unsupported tables leave direct model attachment available.
 | `PackCompositeFileDataV20` (103 bytes) | Token, type, base and overlap meshes at +18 and +26, color and normal filenames at +74 and +82, layout byte at +102 |
 | `PackCompositeBlitRectSetV20` (40 bytes) | A 17-entry offset array divides the rectangle list into 16 groups |
 
-The component lookup is in [composite.h](../../src/render/detail/composite.h).
+Standalone models and equipped pieces share the [component lookup and
+atlas assembly](../../src/extract/composite.cpp). A standalone model can
+have several file IDs. The lookup checks each alias against the body table.
 Positions are in a 1024-square atlas. Region order was inferred from mesh UVs
 and the padded source sheets. For example, chain legs use group 1. The heavy
 armor layout places that rectangle at (512, 0) through (1024, 256).
@@ -98,6 +112,17 @@ uses the component color sheet or a supported diffuse texture at pixel slot 0.
 Alpha, normal maps and glow masks retain their original values. This is a
 single tint per piece. The preview does not reproduce the game's dye channels.
 
+**Full-res tex** checks the next file ID for a matching single top level
+with twice the width and height of the referenced ATEX texture. Its archive
+row can occur anywhere. The referenced texture remains usable when the
+extra level is absent. Composite blits always use full-size source pixels.
+
+The detail view omits flagged `lod` proxy geometry when the model also
+contains regular meshes. **Effects** animates textured plane emitters
+using the model's materials, attachment positions and sprite sheet frames.
+The simulation approximates the game. Heat distortion and mesh particles
+are unsupported in this pass.
+
 The shader binaries are original. The host supplies an offline scene.
 The environment cube, shadow map and screen depth are neutral substitutes.
 Runtime dye transforms, cut masks, automatic equipment hiding, face and
@@ -116,11 +141,14 @@ $env:GW2_TEST_TEMPLATE = 'dumps/packfile/gw2_packfile.json'
 $env:GW2_TEST_FRAME_PREFIX = 'build/check-'
 $env:CASTLEMIST_BGFX_TRACE = 'build/check.log'
 build/release/bin/cm_test_render.exe character
+build/release/bin/cm_test_render.exe model_textures
 ```
 
 The last two variables are optional. Readbacks are 640 by 640 BGRA.
 The test checks pixel changes for weapon attachment, animation, removal,
 skin maps, independent piece and skin color resets and each playable rig.
+The second test covers the furnace with effects on and off and three
+standalone pieces that use composite textures.
 The trace records selected VS and PS
 indices, state, sampler flags, composite sources and uniform values.
 Use [the probe](../../tools/viewer/gw2bgfx/probe.cpp) with `--fileid`

@@ -95,7 +95,7 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t com
                     result.kind = PreviewKind::Model;
                     auto tpl = castlemist::tpl::get_or_auto_load();
                     if (tpl && !dat_path.empty()) {
-                        result.model = build_model_preview(result.decompressed, dat_path, *tpl, /*want_game=*/true);
+                        result.model = build_model_preview(result.decompressed, dat_path, *tpl, true, base_id);
                     }
                     return result;
                 }
@@ -340,7 +340,7 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t com
         if (tpl && !dat_path.empty()) {
             // want_game=true: also extract the real game (bgfx DXBC) shaders per
             // material for the "Shader" render mode (single-model path only).
-            result.model = build_model_preview(result.decompressed, dat_path, *tpl, /*want_game=*/true);
+            result.model = build_model_preview(result.decompressed, dat_path, *tpl, true, base_id);
         }
         return result;
     }

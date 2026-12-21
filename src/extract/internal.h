@@ -16,7 +16,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
-#include <functional>
+#include <span>
 #include <memory>
 #include <string>
 #include <thread>
@@ -108,6 +108,7 @@ std::vector<uint8_t> decompress_by_index(Gw2Dat& dat, uint32_t index);
 ///
 /// @return false when the fileId is unknown or is not a decodable texture.
 bool decode_texture_by_fileid(Gw2Dat& dat, uint32_t fileId, ModelTextureCPU& out);
+bool compute_alpha_cutout(const std::vector<uint8_t>& rgba);
 
 // -------------------------------------------------------------- game shaders --
 // game_shader.cpp
@@ -134,12 +135,12 @@ void parse_bgfx(const std::vector<uint8_t>& blob, std::vector<uint8_t>& dxbc,
 /// @param dat        Open archive.
 /// @param tpl        Struct template (`gw2_packfile.json`).
 /// @param m          The material to resolve.
-/// @param get_tex    Callback mapping a texture fileId to a ModelPreview::textures index.
+/// @param textures   Preview texture index for each material texture slot, or -1.
 /// @param effectHint True when the material was classified as an effect.
 /// @return A GameMaterial whose `ok` is false when no usable shaders were found.
 GameMaterial extract_game_material(Gw2Dat& dat, const nlohmann::json& tpl,
                                    const castlemist::model::Material& m,
-                                   const std::function<int(uint32_t)>& get_tex, bool effectHint);
+                                   std::span<const int> textures, bool effectHint);
 
 // ------------------------------------------------------------ model preview --
 // model_preview.cpp
@@ -157,12 +158,12 @@ std::vector<uint8_t> load_modl_bytes_by_fileid(Gw2Dat& dat, uint32_t fileId);
 ///                   map loads crawl).
 /// @return null when the file carries no usable geometry.
 std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& modl_bytes, Gw2Dat& dat,
-                                                  const nlohmann::json& tpl, bool want_game = false);
+                                                  const nlohmann::json& tpl, bool want_game = false, uint32_t base_id = 0);
 
 /// @brief Overload that opens its own archive handle, for background threads with no shared Gw2Dat.
 std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& modl_bytes,
                                                   const std::string& dat_path,
-                                                  const nlohmann::json& tpl, bool want_game = false);
+                                                  const nlohmann::json& tpl, bool want_game = false, uint32_t base_id = 0);
 
 // ---------------------------------------------------------------- map scene --
 // map_scene.cpp

@@ -45,7 +45,7 @@ castlemist_add_tool(gw2index
 # -----------------------------------------------------------------------------
 castlemist_add_tool(gw2dat_cli
     SOURCES gw2dat_cli/main.cpp
-    DEPS    castlemist::native castlemist::format ext::json ext::stb)
+    DEPS    castlemist::native castlemist::format castlemist::extract ext::json ext::stb)
 
 # -----------------------------------------------------------------------------
 # The two prototype viewers the renderer was developed against. They predate
@@ -95,7 +95,7 @@ if (CASTLEMIST_HAVE_BGFX)
     # material's effect was found by its own token or by the fallback.
     castlemist_add_tool(gw2bgfx_probe
         SOURCES viewer/gw2bgfx/probe.cpp
-        DEPS    gw2bgfx_core castlemist::format castlemist::native ext::json)
+        DEPS    gw2bgfx_core castlemist::format castlemist::native castlemist::extract ext::json)
 
     # gw2bgfx_viewer -- the renderer itself.
     castlemist_add_tool(gw2bgfx_viewer

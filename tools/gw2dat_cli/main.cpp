@@ -35,6 +35,7 @@
 #include <nlohmann/json.hpp>
 
 #include "castlemist/native/gw2dat.h"
+#include "castlemist/extract/texture_source.h"
 #include "castlemist/native/cmp_decompress_method0.hpp"
 #include "castlemist/native/cmp_compress_method0.hpp"
 #include "castlemist/native/gw2_atex.hpp"
@@ -393,23 +394,6 @@ void cmd_sniff(const Args& a) {
     emit(j);
 }
 
-// Cheaply read an ATEX-family header (magic/fourcc/w/h) for a DAT entry without
-// a full BCn decode -- used to detect the half-res sibling at baseId-1. Returns
-// false if the entry isn't a decodable ATEX-family texture.
-bool peek_texture_header(Gw2Dat& dat, uint32_t idx, std::string& fourcc, int& w, int& h) {
-    if (idx >= dat.mft_data_list.size()) return false;
-    try {
-        const MftData& e = dat.mft_data_list[idx];
-        std::vector<uint8_t> d = decompress_entry(read_entry_bytes(dat.file_info.file_path, e), e.compression_flag);
-        if (d.size() >= 4 && d[0] == 'C') d[0] = 'A'; // CTEX->ATEX alias
-        if (!is_texture_magic(d) || d.size() < 12) return false;
-        fourcc.assign(reinterpret_cast<char*>(d.data() + 4), 4);
-        w = d[8] | (d[9] << 8);
-        h = d[10] | (d[11] << 8);
-        return true;
-    } catch (const std::exception&) { return false; }
-}
-
 void cmd_texture(const Args& a) {
     std::string out = need(a, "out");
     int mip = has(a, "mip") ? static_cast<int>(to_u64(a.at("mip"))) : 0;
@@ -451,17 +435,15 @@ void cmd_texture(const Args& a) {
         j["mip"] = mip;
         j["mipCount"] = tex.mips.size();
 
-        // GW2 often stores a texture as a pair at consecutive MFT indices:
-        // baseId B = full resolution, baseId B-1 = the half-resolution version
-        // (same format, exactly half the dimensions). Report it if present so
-        // callers know they're already using the full-size original.
-        if (haveDat && idx > 0) {
-            std::string sf; int sw = 0, sh = 0;
-            if (peek_texture_header(dat, (uint32_t)idx - 1, sf, sw, sh) &&
-                sf == std::string(tex.fourcc, 4) && sw == img.width / 2 && sh == img.height / 2 &&
-                img.width > 1 && img.height > 1) {
-                j["reducedSibling"] = {{"index", idx - 1}, {"width", sw}, {"height", sh}};
+        // Report the paired mip tail even when the MFT rows are far apart.
+        if (haveDat && idx >= 0 && tex.mips.size() == 1) {
+            for (auto file : get_by_file_id(dat, uint32_t(idx) + 1)) {
+                auto reduced = castlemist::extract::load_texture_source(dat, file, false);
+                if (reduced.baseId == uint32_t(idx) + 1) continue;
+                j["reducedSibling"] = {{"index", reduced.baseId - 1}, {"width", reduced.texture.width},
+                                       {"height", reduced.texture.height}};
                 j["isFullResolution"] = true;
+                break;
             }
         }
         emit(j);

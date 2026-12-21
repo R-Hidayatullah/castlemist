@@ -19,6 +19,7 @@
 #include "test_framework.h"
 
 #include "castlemist/extract/entry_extractor.h"
+#include "castlemist/extract/texture_source.h"
 #include "castlemist/format/struct_template.h"
 #include "castlemist/format/chat_link.h"
 #include "castlemist/format/content_map.h"
@@ -117,6 +118,10 @@ CM_TEST(dat, resolves_weapon_skin_links_through_shared_file_refs) {
     cmap::build(dat.file_info.file_path, packs, nullptr);
     struct Example { const char* link; uint32_t skin, model, icon; };
     for (const auto& ex : {Example{"[&Cs4pAAA=]", 10702, 2596928, 2596930},
+                           Example{"[&CmgqAAA=]", 10856, 2694023, 2694003},
+                           Example{"[&CqErAAA=]", 11169, 2778902, 2778897},
+                           Example{"[&ChcbAAA=]", 6935, 1484967, 1484962},
+                           Example{"[&CoslAAA=]", 9611, 2332453, 2332454},
                            Example{"[&CogZAAA=]", 6536, 1302313, 1302314}}) {
         auto decoded = castlemist::chat::decode(ex.link);
         CHECK(decoded.ok);
@@ -358,6 +363,77 @@ CM_TEST(dat, model_textures_carry_the_metadata_the_texture_panel_shows) {
                 if (t.fileId == fid) { ++resolved; break; }
     }
     CHECK(resolved > 0);
+}
+
+CM_TEST(dat, full_textures_follow_file_ids_and_distance_meshes_stay_out_of_lod_zero) {
+    if (!ensure_template()) SKIP("no gw2_packfile.json struct template");
+    auto& dat = shared_dat();
+    const auto base = get_by_base_id(dat, 2192199);
+    if (!base) SKIP("furnace not present");
+    using castlemist::extract::load_texture_source;
+    // Includes a reversed pair in the test archive and a false same-format
+    // match in the next physical row. Check identity as well as dimensions.
+    for (uint32_t id : {74177, 74179, 2192177, 2192179}) {
+        auto full = load_texture_source(dat, id, true);
+        auto reduced = load_texture_source(dat, id + 1, false);
+        CHECK_EQ(full.baseId, get_by_base_id(dat, id + 1));
+        CHECK_EQ(reduced.baseId, get_by_base_id(dat, id));
+        CHECK_EQ(full.texture.width, reduced.texture.width * 2);
+        CHECK_EQ(full.texture.height, reduced.texture.height * 2);
+        CHECK_EQ(full.texture.fmt_enum, reduced.texture.fmt_enum);
+    }
+    auto furnace = extract_base(base);
+    CHECK(furnace.model);
+    const auto& m = *furnace.model;
+    CHECK(!m.meshes.empty());
+    CHECK(std::none_of(m.meshes.begin(), m.meshes.end(), [](auto& mesh) { return mesh.materialIndex == 6; }));
+    CHECK(m.emitters.size() >= 3);
+    CHECK(m.emitters[0].flipbook.present);
+    CHECK(m.emitters[0].boneJoint >= 0);
+    CHECK(m.emitters[0].boneJoint != m.emitters[1].boneJoint);
+}
+
+CM_TEST(dat, model_materials_can_use_standalone_dds_textures) {
+    if (!ensure_template()) SKIP("no gw2_packfile.json struct template");
+    auto base = get_by_base_id(shared_dat(), 3005990);
+    if (!base) SKIP("DDS sample model not present");
+    auto entry = extract_base(base);
+    CHECK(entry.model);
+    const auto& textures = entry.model->textures;
+    for (uint32_t file : {218011, 2478887, 2472144}) {
+        auto it = std::find_if(textures.begin(), textures.end(), [&](const auto& t) {
+            return t.fileId == file;
+        });
+        CHECK(it != textures.end());
+        CHECK_EQ(it->width, file == 218011 ? 4 : 256);
+        CHECK_EQ(it->rgba.size(), size_t(it->width) * it->height * 4);
+        CHECK_EQ(it->rgba[3], 255);
+    }
+}
+
+CM_TEST(dat, fitted_archive_models_supply_diffuse_and_normal_atlases) {
+    if (!ensure_template()) SKIP("no gw2_packfile.json struct template");
+    auto& dat = shared_dat();
+    for (uint32_t id : {1674733, 1674811, 1674850}) {
+        auto base = get_by_base_id(dat, id);
+        if (!base) SKIP("fitted model not present");
+        auto entry = extract_base(base);
+        CHECK(entry.model);
+        const auto& m = *entry.model;
+        for (bool normal : {false, true}) {
+            auto it = std::find_if(m.textures.begin(), m.textures.end(), [&](const auto& t) {
+                return t.fmt == "Composite" && t.isNormal == normal;
+            });
+            CHECK(it != m.textures.end());
+            CHECK_EQ(it->rgba.size(), 1024u * 1024u * 4u);
+            CHECK_EQ(it->baseId, get_by_base_id(dat, it->fileId + 1));
+            // The shoulders of a full outfit sit outside the chest region.
+            if (!normal) {
+                size_t offset = (320 * 1024 + 100) * 4;
+                CHECK(it->rgba[offset] != 255 || it->rgba[offset + 1] != 255);
+            }
+        }
+    }
 }
 
 CM_TEST(dat, texture_resolution_preference_changes_what_a_model_loads) {

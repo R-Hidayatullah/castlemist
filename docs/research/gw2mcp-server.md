@@ -26,7 +26,7 @@ BinaryParser `filename` decode is now byte-exact with game sub_140DAB4A0 (FileAr
 
 Texture: decodes ATEX family AND CTEX/CTTX/CTEC/CTEP/CTEU/CTET — the C-variants have a byte-identical container (same fourcc+dims+mips), differ only in the 4-byte magic, so the CLI aliases C*→A* before castlemist::atex::parse (reports `aliasedFrom`). Verified visually with real CTEX icons.
 
-Texture resolution pairs (verified against DAT): GW2 often stores a texture at consecutive MFT indices — baseId B = full res, baseId **B-1 = half res** (same format, exactly half dims). It's a frequent convention, NOT universal (some single-res; adjacent baseId can be an unrelated normal map). A fileId always maps to full-size baseId B. `gw2_decode_texture` reports `isFullResolution` + `reducedSibling{index,width,height}`.
+Texture pairs use consecutive file IDs and can be stored in either order in the archive. For a full-size ATEX entry, `gw2_decode_texture` reports `isFullResolution` and `reducedSibling{index,width,height}` when the previous file ID contains the matching half-size image.
 
 STRS: `raw-utf16`/`confirmed` records are byte-exact real text; `packed` records are RC4-locked (keystream from runtime cross-ref state not in a standalone entry) so text is structural-only — NOT solved. Confirmed STRS sample baseIds: 2925, 2930, 632438, 635540, 2878, 2924, 3558, 156894.
 

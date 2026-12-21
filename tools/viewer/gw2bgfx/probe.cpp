@@ -32,6 +32,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "castlemist/extract/texture_source.h"
 #include "castlemist/native/cmp_decompress_method0.hpp"
 #include "castlemist/native/gw2_atex.hpp"
 #include "castlemist/format/dds.h"
@@ -56,18 +57,6 @@ static std::vector<uint8_t> decomp(Gw2Dat& dat, uint32_t idx) {
     const MftData& e = dat.mft_data_list[idx];
     std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
     return castlemist::cmp::decode_entry(raw, e.compression_flag != 0);
-}
-
-// Header-only peek at an MFT row's ATEX, for the resolution-pair check below.
-static bool peekAtex(Gw2Dat& dat, size_t row, int& w, int& h, std::string& fmt) {
-    if (row >= dat.mft_data_list.size()) return false;
-    try {
-        std::vector<uint8_t> b = decomp(dat, (uint32_t)row);
-        if (b.size() >= 4 && b[0] == 'C') b[0] = 'A';      // CTEX -> ATEX alias
-        castlemist::atex::Texture t = castlemist::atex::parse(b.data(), b.size());
-        w = t.width; h = t.height; fmt = t.fmt_name;
-        return w > 0 && h > 0;
-    } catch (const std::exception&) { return false; }
 }
 
 int main(int argc, char** argv) {
@@ -202,8 +191,9 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 try {
-                    std::vector<uint8_t> tb2 = decomp(dat, tb - 1);
-                    if (castlemist::dds::has_signature(tb2)) {
+                    auto source = castlemist::extract::load_texture_source(dat, tex.fileId, true);
+                    if (!source.dds.empty()) {
+                        const auto& tb2 = source.dds;
                         const auto texture = castlemist::dds::parse_texture_2d(tb2);
                         if (!texture) throw std::runtime_error("invalid or unsupported 2D DDS layout");
                         for (size_t level = 0; level < texture->mips.size() && !texture->block_compressed; ++level)
@@ -216,8 +206,7 @@ int main(int argc, char** argv) {
                                     texture->force_opaque ? "opaque X" : "format alpha");
                         continue;
                     }
-                    if (tb2.size() >= 4 && tb2[0] == 'C') tb2[0] = 'A';
-                    castlemist::atex::Texture t = castlemist::atex::parse(tb2.data(), tb2.size());
+                    const auto& t = source.texture;
                     char cc[5] = {t.fourcc[0], t.fourcc[1], t.fourcc[2], t.fourcc[3], 0};
                     char hdr[16], m0[64];
                     std::snprintf(hdr, sizeof(hdr), "%dx%d", t.width, t.height);
@@ -229,24 +218,10 @@ int main(int argc, char** argv) {
                                       (m.width == t.width && m.height == t.height)
                                           ? "" : "  <-- SMALLER THAN HEADER");
                     }
-                    // GW2 ships most textures as a PAIR of MFT rows: a reduced
-                    // member at baseId B-1 and the full one at B, same format,
-                    // exactly double the dimensions. Which member a material's
-                    // fileId lands on is not consistent, so a renderer that
-                    // takes the row verbatim samples the half-size copy on some
-                    // materials and the full one on others -- and half size
-                    // magnified over a preview viewport reads as "blurry".
                     char sib[64] = "";
-                    { int w1, h1; std::string f1;
-                      size_t row = tb - 1;
-                      if (peekAtex(dat, row + 1, w1, h1, f1) && f1 == t.fmt_name
-                          && w1 == 2 * t.width && h1 == 2 * t.height)
-                          std::snprintf(sib, sizeof(sib), "  REDUCED -- full %dx%d at row %zu",
-                                        w1, h1, row + 1);
-                      else if (row >= 1 && peekAtex(dat, row - 1, w1, h1, f1) && f1 == t.fmt_name
-                               && t.width == 2 * w1 && t.height == 2 * h1)
-                          std::snprintf(sib, sizeof(sib), "  full (reduced sibling below)");
-                    }
+                    if (source.baseId != tb)
+                        std::snprintf(sib, sizeof(sib), "  full level from file %u at row %u",
+                                      tex.fileId + 1, source.baseId - 1);
                     std::printf("%-10u %-6s %-10s %11s %5zu %s%s\n",
                                 tex.fileId, cc, t.fmt_name.c_str(), hdr, t.mips.size(), m0, sib);
                 } catch (const std::exception& e) {

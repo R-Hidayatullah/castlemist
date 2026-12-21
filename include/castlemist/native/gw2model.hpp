@@ -42,6 +42,7 @@ struct Vertex {
 };
 
 struct Mesh {
+    bool lodProxy = false;
     uint32_t fvf = 0;
     uint32_t vertexCount = 0;
     uint32_t materialIndex = 0;
@@ -464,6 +465,7 @@ struct AmatTree {
 /// packed tangent frames and half-precision UVs both widen on the way through
 /// ::Vertex.
 struct GeosetRaw {
+    bool lodProxy = false;
     uint32_t fvf = 0;
     uint32_t vertexCount = 0;
     uint32_t materialIndex = 0;
@@ -1699,8 +1701,19 @@ private:
         return idx;
     }
 
+    // Some props include a separate baked distance mesh in the same
+    // GEOM array as the detailed surfaces. It has its own LOD0 indices.
+    bool isLodProxy(const std::string& type, size_t start) {
+        size_t off; json field;
+        if (!fieldOffset(type, "flags", off, field) || !(rd32(start + off) & 4u)) return false;
+        static const uint64_t lod = tokenizeBoneName("lod");
+        return (fieldOffset(type, "meshName", off, field) && rd64(start + off) == lod) ||
+               (fieldOffset(type, "visBone", off, field) && rd64(start + off) == lod);
+    }
+
     GeosetRaw parseGeosetRaw(const std::string& meshType, size_t s) {
         GeosetRaw g;
+        g.lodProxy = isLodProxy(meshType, s);
         size_t off; json fj;
         if (fieldOffset(meshType, "materialIndex", off, fj)) g.materialIndex = rd32(s + off);
         if (fieldOffset(meshType, "minBound", off, fj)) for (int i=0;i<3;++i) g.minB[i]=rdf(s+off+4*i);
@@ -1949,6 +1962,7 @@ private:
 
     Mesh parseMesh(const std::string& meshType, size_t s) {
         Mesh mesh;
+        mesh.lodProxy = isLodProxy(meshType, s);
         size_t off; json fj;
         if (fieldOffset(meshType, "materialIndex", off, fj)) mesh.materialIndex = rd32(s + off);
         if (fieldOffset(meshType, "minBound", off, fj)) for (int i=0;i<3;++i) mesh.minB[i]=rdf(s+off+4*i);
@@ -2388,7 +2402,29 @@ private:
             bool hasDirectPlane = false;
             for (const auto& f : (*types_)[t]["fields"])
                 if (f.value("name", std::string()) == "scaleInitial") { hasDirectPlane = true; break; }
-            if (hasDirectPlane) parsePlane(t, e, em); // emitter itself carries the plane fields
+            if (hasDirectPlane) {
+                parsePlane(t, e, em);
+                // Legacy inline emitters store endpoints (constant ranges
+                // such as group size 1,1 and direction -1,-1), percentage
+                // probability and rotations in degrees. Normalize once for
+                // the simulator used by both preview paths.
+                auto range = [](float v[2]) { v[1] -= v[0]; };
+                for (auto& v : em.acceleration) range(v);
+                for (auto& v : em.velocity) range(v);
+                range(em.spawnGroupSize);
+                range(em.spawnRadius);
+                range(em.lifetime);
+                range(em.spawnWindSpeed);
+                range(em.rotationInitial);
+                range(em.rotationChange);
+                for (auto& v : em.scaleInitial) range(v);
+                for (auto& v : em.scaleChange) range(v);
+                for (int i = 0; i < 2; ++i) {
+                    em.rotationInitial[i] *= 0.01745329252f;
+                    em.rotationChange[i] *= 0.01745329252f;
+                }
+                if (em.spawnProbability > 1) em.spawnProbability *= 0.01f;
+            }
         }
         // mesh emitter settings (mesh particles) -- V>=67 only
         if (fOff(t, "meshEmitterSettings", e, o, fj)) {

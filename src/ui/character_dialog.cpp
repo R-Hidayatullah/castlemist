@@ -1,6 +1,7 @@
 /// Modeless character and equipment editor for the archive's bgfx surface.
 #include "detail/app_state.h"
 #include "detail/character_ids.h"
+#include "detail/character_lookup.h"
 
 #include "castlemist/core/text.h"
 #include "castlemist/render/gw2bgfx_view.h"
@@ -147,9 +148,10 @@ void addModel(HWND dlg, uint32_t fileId, const std::wstring& name = {}) {
     if (!i) SendMessageW(combo, CB_SETCURSEL, 0, 0);
 }
 
-void setWardrobeMode(HWND dlg, bool enabled) {
-    SendDlgItemMessageW(dlg, IDC_ASSET_ID, EM_SETREADONLY, enabled, 0);
-    EnableWindow(GetDlgItem(dlg, IDC_RESOLVE), !enabled);
+CharacterLookup lookupInput(HWND dlg) {
+    wchar_t text[128]{};
+    GetDlgItemTextW(dlg, IDC_ASSET_ID, text, int(std::size(text)));
+    return characterLookup(text);
 }
 
 void showWardrobe(HWND dlg) {
@@ -157,7 +159,6 @@ void showWardrobe(HWND dlg) {
     int race = view::character_race();
     const auto entries = view::wardrobe(race, slot);
     auto current = view::equipped(slot).fileId;
-    setWardrobeMode(dlg, true);
     number(dlg, IDC_ASSET_ID, current);
     HWND list = GetDlgItem(dlg, IDC_VARIANT);
     SendMessageW(list, CB_RESETCONTENT, 0, 0);
@@ -166,7 +167,7 @@ void showWardrobe(HWND dlg) {
         if (entry.fileId == current)
             SendMessageW(list, CB_SETCURSEL, SendMessageW(list, CB_GETCOUNT, 0, 0)-1, 0);
     }
-    status(dlg, entries.empty() ? L"Build a character and choose an armor slot, or enter a model or skin ID."
+    status(dlg, entries.empty() ? L"Choose a model or paste a skin chat link and click Find."
                                 : L"Select a skin or use < and > to preview. Drag the character to rotate.");
 }
 
@@ -174,7 +175,6 @@ void selectSlot(HWND dlg) {
     const auto slot = selectedSlot(dlg);
     const auto item = view::equipped(slot);
     SendDlgItemMessageW(dlg, IDC_SOURCE, CB_SETCURSEL, 0, 0);
-    setWardrobeMode(dlg, false);
     number(dlg, IDC_ASSET_ID, item.fileId);
     number(dlg, IDC_ATLAS, item.baseAtlas);
     number(dlg, IDC_NORMAL, item.normalAtlas);
@@ -186,7 +186,7 @@ void selectSlot(HWND dlg) {
     bones(dlg, IDC_GRIP, L"Automatic grip or model origin", view::equipment_bone_names(slot), item.grip);
     EnableWindow(GetDlgItem(dlg, IDC_UNEQUIP), item.fileId != 0);
     updateColors(dlg);
-    status(dlg, rigid ? L"Apply a weapon model to use its grip. You can then select another item bone."
+    status(dlg, rigid ? L"Paste a skin chat link or enter a model file ID and click Find."
                       : L"Choose a skin for this rig. Atlas fields supply textures for models with empty slots.");
     if (!rigid && slot != Slot::Outfit && view::character_race() >= 0) {
         SendDlgItemMessageW(dlg, IDC_SOURCE, CB_SETCURSEL, 4, 0);
@@ -197,14 +197,16 @@ void selectSlot(HWND dlg) {
 bool findModels(HWND dlg, bool completed = false) {
     HWND variant = GetDlgItem(dlg, IDC_VARIANT);
     SendMessageW(variant, CB_RESETCONTENT, 0, 0);
-    const auto id = GetDlgItemInt(dlg, IDC_ASSET_ID, nullptr, FALSE);
+    const auto input = lookupInput(dlg);
+    const auto id = input.id;
+    if (input.skinLink) SendDlgItemMessageW(dlg, IDC_SOURCE, CB_SETCURSEL, 1, 0);
     const auto source = SendDlgItemMessageW(dlg, IDC_SOURCE, CB_GETCURSEL, 0, 0);
     if (source == 4) {
         showWardrobe(dlg);
         return SendMessageW(variant, CB_GETCOUNT, 0, 0) > 0;
     }
     if (!id || source < 0 || size_t(source) >= std::size(types)) {
-        status(dlg, L"Enter a positive model file ID, skin ID, outfit ID or item ID.");
+        status(dlg, L"Enter a positive ID or a skin chat link such as [&CmgqAAA=].");
         return false;
     }
     if (source == 0) {
@@ -215,10 +217,14 @@ bool findModels(HWND dlg, bool completed = false) {
             return false;
         }
         if (!ensure_content_map(dlg, GetDlgItem(dlg, IDC_CHARACTER_STATUS))) return false;
+        std::vector<uint32_t> seen;
         for (auto file : cmap::resolve_all(types[source], id)) {
             const auto base = get_by_base_id(g_app->data_gw2, file);
-            if (base && db::lookup(base).container == "MODL")
-                addModel(dlg, view::wardrobe_variant(file));
+            if (!base || db::lookup(base).container != "MODL") continue;
+            auto model = view::wardrobe_variant(file);
+            if (std::find(seen.begin(), seen.end(), model) != seen.end()) continue;
+            seen.push_back(model);
+            addModel(dlg, model, source == 1 ? L"Skin " + std::to_wstring(id) : L"");
         }
     }
     int count = int(SendMessageW(variant, CB_GETCOUNT, 0, 0));
@@ -340,6 +346,7 @@ void resolvePreview(HWND dlg, bool completed = false) {
 INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_INITDIALOG: {
+        SendDlgItemMessageW(dlg, IDC_ASSET_ID, EM_SETLIMITTEXT, 127, 0);
         for (auto name : {L"Model file", L"Skin", L"Outfit", L"Item", L"Wardrobe"})
             SendDlgItemMessageW(dlg, IDC_SOURCE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
         auto addRace = [&](int race, const wchar_t* name) {
@@ -395,14 +402,25 @@ INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 if (SendDlgItemMessageW(dlg, IDC_SOURCE, CB_GETCURSEL, 0, 0) == 4)
                     showWardrobe(dlg);
                 else {
-                    setWardrobeMode(dlg, false);
                     number(dlg, IDC_ASSET_ID, 0);
                 }
             }
             break;
         case IDC_ASSET_ID:
-            if (HIWORD(wp) == EN_CHANGE && SendDlgItemMessageW(dlg, IDC_SOURCE, CB_GETCURSEL, 0, 0) != 4)
+            if (HIWORD(wp) == EN_CHANGE) {
+                auto input = lookupInput(dlg);
+                if (input.skinLink) {
+                    SendDlgItemMessageW(dlg, IDC_SOURCE, CB_SETCURSEL, 1, 0);
+                    status(dlg, L"Skin " + std::to_wstring(input.id) + L". Click Find to preview.");
+                } else if (SendDlgItemMessageW(dlg, IDC_SOURCE, CB_GETCURSEL, 0, 0) == 4) {
+                    // Wardrobe navigation writes the equipped file ID here.
+                    // Only manual changes should leave wardrobe browsing.
+                    if (input.id == view::equipped(selectedSlot(dlg)).fileId &&
+                        (input.id || !GetWindowTextLengthW(GetDlgItem(dlg, IDC_ASSET_ID)))) break;
+                    SendDlgItemMessageW(dlg, IDC_SOURCE, CB_SETCURSEL, 0, 0);
+                }
                 SendDlgItemMessageW(dlg, IDC_VARIANT, CB_RESETCONTENT, 0, 0);
+            }
             break;
         case IDC_RACE:
             if (HIWORD(wp) == CBN_SELCHANGE)
