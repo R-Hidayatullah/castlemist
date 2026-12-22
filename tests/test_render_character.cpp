@@ -150,6 +150,7 @@ CM_TEST(character, wardrobe_tokens_resolve_to_the_active_race) {
     CHECK(readCatalog({}).races.empty());
     CHECK_EQ(componentName(0x100b5816c9ee), std::string("normalmap"));
     CHECK(componentSlot(12) == Slot::Legs);
+    CHECK(componentSlot(7) == Slot::Ears);
     CHECK_EQ(regionIndex(12), 1);
     CHECK_EQ(regionIndex(255), -1);
     Catalog catalog;
@@ -171,6 +172,12 @@ CM_TEST(character, sockets_prefer_action_points_and_respect_handedness) {
     CHECK_EQ(view::detail::socket_bone(rig, Slot::OffHand, false), 1);
     CHECK_EQ(view::detail::socket_bone(rig, Slot::OffHand, true), 4);
     CHECK_EQ(view::detail::socket_bone(rig, Slot::Back, false), -1);
+    rig.push_back({"actionpoint:CHolsterBack"});
+    CHECK_EQ(view::detail::socket_bone(rig, Slot::Back, true), -1);
+    rig.push_back({"bone:COGCape"});
+    CHECK_EQ(view::detail::socket_bone(rig, Slot::Back, true), 5);
+    rig.push_back({"actionpoint:CStowBack"});
+    CHECK_EQ(view::detail::socket_bone(rig, Slot::Back, true), 7);
     CHECK_FALSE(view::detail::socket_slot(Slot::Chest));
     rig.resize(1);
     CHECK_EQ(view::detail::socket_bone(rig, Slot::MainHand, false), 0);
@@ -273,6 +280,66 @@ CM_TEST(model_textures, prop_surfaces) {
     }
 }
 
+CM_TEST(model_textures, mount_and_character_dyes) {
+    const char* path = std::getenv("GW2_TEST_BGFX_DAT");
+    const char* index = std::getenv("GW2_TEST_API_INDEX");
+    if (!path || !index || !view::available()) SKIP("set GW2_TEST_BGFX_DAT and GW2_TEST_API_INDEX");
+    Gw2Dat dat;
+    load_dat_file(dat, path);
+    std::string error;
+    if (auto tpl = std::getenv("GW2_TEST_TEMPLATE"))
+        CHECK(castlemist::tpl::load_from_file(tpl, error));
+    HiddenWindow window;
+    CHECK(window.hwnd && view::initialize(window.hwnd));
+    struct CloseIndex { ~CloseIndex() { castlemist::db::close(); } } close_index;
+    // Keep the Springer's moving wisps out of the reset comparison.
+    struct RestoreEffects {
+        bool on = castlemist::render::show_effects();
+        ~RestoreEffects() { castlemist::render::set_show_effects(on); }
+    } effects;
+    castlemist::render::set_show_effects(false);
+    for (auto file : {1862505u, 1947496u, 2393135u}) {
+        const auto base = get_by_base_id(dat, file);
+        CHECK(base && view::set_model(dat, base - 1, error));
+        CHECK(view::has_mount_dyes());
+        const auto name = std::to_string(file);
+        view::orbit(1.25f, 0);
+        auto raw = frame((name + "-raw").c_str());
+        CHECK(castlemist::db::open(std::filesystem::path(index).wstring(), error));
+        auto slots = castlemist::db::default_dyes(base, L"");
+        CHECK(slots[0] && slots[1] && slots[2] && slots[3]);
+        CHECK(view::set_model(dat, base - 1, error));
+        view::orbit(1.25f, 0);
+        auto dyed = frame((name + "-default").c_str());
+        CHECK(different(raw, dyed) > 1000);
+        auto colors = view::mount_colors();
+        CHECK(colors == castlemist::extract::original_colors);
+        colors.fill(RGB(40, 120, 240));
+        view::set_mount_colors(colors);
+        CHECK(different(dyed, frame((name + "-blue").c_str())) > 1000);
+        view::set_mount_colors(castlemist::extract::original_colors);
+        CHECK(different(dyed, frame((name + "-reset").c_str())) == 0);
+        castlemist::db::close();
+    }
+    const auto races = view::character_races(dat);
+    int human = int(std::find(races.begin(), races.end(), L"HumanFemale") - races.begin());
+    CHECK(view::create_character(dat, human, error));
+    CHECK(!view::has_mount_dyes());
+    auto raw = frame("starter-raw");
+    CHECK(castlemist::db::open(std::filesystem::path(index).wstring(), error));
+    CHECK(view::create_character(dat, human, error));
+    auto dyed = frame("starter-default");
+    CHECK(different(raw, dyed) > 1000);
+    auto chest = view::equipped(Slot::Chest);
+    CHECK(view::dye_mask(Slot::Chest) & 1);
+    chest.dyes[0] = RGB(40, 120, 240);
+    CHECK(view::equip(dat, Slot::Chest, chest, error));
+    CHECK(different(dyed, frame("starter-blue")) > 100);
+    chest.dyes = castlemist::extract::original_colors;
+    CHECK(view::equip(dat, Slot::Chest, chest, error));
+    CHECK_EQ(different(dyed, frame("starter-reset")), 0);
+}
+
 CM_TEST(model_textures, standalone_armor_defaults) {
     const char* path = std::getenv("GW2_TEST_BGFX_DAT");
     const char* index = std::getenv("GW2_TEST_API_INDEX");
@@ -358,6 +425,72 @@ CM_TEST(model_textures, standalone_archive_frames) {
     }
 }
 
+CM_TEST(character, head_parts_and_back_attachments) {
+    const char* path = std::getenv("GW2_TEST_BGFX_DAT");
+    if (!path || !view::available()) SKIP("set GW2_TEST_BGFX_DAT for D3D11 archive test");
+    Gw2Dat dat;
+    load_dat_file(dat, path);
+    std::string error;
+    if (auto tpl = std::getenv("GW2_TEST_TEMPLATE"))
+        CHECK(castlemist::tpl::load_from_file(tpl, error));
+    HiddenWindow window;
+    CHECK(window.hwnd && view::initialize(window.hwnd));
+    const auto races = view::character_races(dat);
+    for (auto name : {L"HumanFemale", L"CharrMale"}) {
+        const auto race = std::find(races.begin(), races.end(), name);
+        CHECK(race != races.end());
+        CHECK(view::create_character(dat, int(race - races.begin()), error));
+        const bool human = *race == L"HumanFemale";
+        view::unequip(Slot::Head);
+        view::orbit(1.35f, 0);
+        const auto ears = view::equipped(Slot::Ears);
+        CHECK_EQ(ears.fileId, human ? 35385u : 33974u);
+        const auto withEars = frame(human ? "humanEars" : "charrHorns");
+        view::unequip(Slot::Ears);
+        CHECK(different(withEars, frame("noEars")) > 5);
+        CHECK(view::equip(dat, Slot::Ears, ears, error));
+        CHECK(view::equip(dat, Slot::Hair, {human ? 35421u : 560128u, {}, {}}, error));
+        CHECK(view::last_status().starts_with(human ? "4 draws, 0 skipped" : "3 draws, 0 skipped"));
+        auto hair = frame(human ? "alice" : "bedhead");
+        CHECK(different(withEars, hair) > 100);
+        if (!human) continue;
+        CHECK(view::equip(dat, Slot::Back, {2229225, {}, {}}, error));
+        CHECK(different(hair, frame("emblazonedCape")) > 300);
+        CHECK(view::equip(dat, Slot::Back, {3278161, {}, {}}, error));
+        CHECK(view::last_status().find("CHolsterBack -> actionpoint:CHolsterBack") != std::string::npos);
+        const auto cape = frame("abyssCape");
+        CHECK(different(hair, cape) > 500);
+        using Mode = view::CharacterMode;
+        auto previous = cape;
+        for (auto mode : {Mode::Full, Mode::Plain, Mode::Wireframe, Mode::Shader, Mode::Game}) {
+            if (!view::set_character_mode(mode)) std::printf("%s\n", view::last_status().c_str());
+            CHECK(view::character_mode() == mode);
+            CHECK_EQ(view::equipped(Slot::Back).fileId, 3278161u);
+            auto picture = frame(("capeMode" + std::to_string(int(mode))).c_str());
+            CHECK(different(previous, picture) > 500);
+            CHECK(different(picture, std::vector<uint32_t>(picture.size(), picture.front())) > 1500);
+            previous = std::move(picture);
+        }
+        CHECK(view::equip(dat, Slot::Back, {2292671, {}, {}}, error));
+        CHECK(view::last_status().find("CStowBack -> actionpoint:CHolsterBack") != std::string::npos);
+        CHECK(different(hair, frame("ironPack")) > 500);
+        view::set_animation(1);
+        view::set_anim_time(.5f);
+        const auto posed = frame("posedPack");
+        CHECK(view::set_character_mode(Mode::Plain));
+        CHECK(view::current_animation() == 1);
+        CHECK_NEAR(view::anim_time(), .5f, 1e-5);
+        CHECK(different(posed, frame("posedPlain")) > 500);
+        CHECK(view::set_character_mode(Mode::Game));
+        CHECK_EQ(different(posed, frame("posedRestored")), 0);
+        view::set_animation(-1);
+        // This style has no GEOM meshes at all.
+        CHECK(view::equip(dat, Slot::Hair, {35416, {}, {}}, error));
+        view::unequip(Slot::Back);
+        CHECK(different(withEars, frame("ada")) > 100);
+    }
+}
+
 CM_TEST(character, archive_shaders_render_equipped_and_animated_frames) {
     const char* path = std::getenv("GW2_TEST_BGFX_DAT");
     if (!path || !view::available()) SKIP("set GW2_TEST_BGFX_DAT for D3D11 archive test");
@@ -419,6 +552,7 @@ CM_TEST(character, archive_shaders_render_equipped_and_animated_frames) {
     for (int i = 0; i < int(races.size()); ++i) {
         const std::string name(races[i].begin(), races[i].end());
         CHECK(!view::wardrobe(i, Slot::Face).empty());
+        CHECK(!view::wardrobe(i, Slot::Ears).empty());
         CHECK(view::create_character(dat, i, error));
         std::printf("%s: %s\n", name.c_str(), view::last_status().c_str());
         CHECK(view::character_race() == i);
@@ -426,6 +560,7 @@ CM_TEST(character, archive_shaders_render_equipped_and_animated_frames) {
         CHECK(view::wardrobe_variant(35659) == view::equipped(Slot::Legs).fileId);
         CHECK(view::equipped(Slot::Legs).fileId != 0);
         CHECK(view::equipped(Slot::Chest).fileId != 0);
+        CHECK(view::equipped(Slot::Ears).fileId != 0);
         auto complete = frame(name.c_str());
         CHECK(different(complete, std::vector<uint32_t>(complete.size(), complete.front())) > 5000);
         CHECK_EQ(view::skin_color(), CLR_INVALID);

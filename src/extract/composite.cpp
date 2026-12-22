@@ -1,6 +1,6 @@
 #include "castlemist/extract/composite.h"
 #include "castlemist/extract/texture_source.h"
-#include "dye.h"
+#include "castlemist/extract/dye.h"
 #include "internal.h"
 
 #include <cstring>
@@ -37,11 +37,21 @@ const Component* findModel(Gw2Dat& dat, const Catalog& catalog, uint32_t base, i
     return nullptr;
 }
 
-static void dye_piece(Gw2Dat& dat, const Component& piece, const std::wstring& race, atex::Image& image) {
-    auto slots = db::default_dyes(get_by_base_id(dat, piece.model ? piece.model : piece.overlap), race);
+static void dye_piece(Gw2Dat& dat, const Catalog& catalog, const Component& piece,
+                      const std::wstring& race, atex::Image& image, uint32_t skin_id, const DyeColors& colors) {
+    auto slots = db::default_dyes(get_by_base_id(dat, piece.model ? piece.model : piece.overlap), race, skin_id);
+    auto missing = [&] {
+        return std::none_of(slots.begin(), slots.end(), [](const auto& s) { return s.has_value(); });
+    };
+    if (!skin_id && db::is_open() && missing()) {
+        catalog.variants(piece, [&](const Component& other) {
+            if (other.model != piece.model && missing())
+                slots = db::default_dyes(get_by_base_id(dat, other.model), race);
+        });
+    }
     std::vector<uint8_t> original;
     for (size_t i = 0; i < slots.size(); ++i) {
-        if (!slots[i] || !piece.dye_masks[i]) continue;
+        if ((!slots[i] && colors[i] == UINT32_MAX) || !piece.dye_masks[i]) continue;
         atex::Image mask;
         try {
             auto source = load_texture_source(dat, piece.dye_masks[i], true);
@@ -51,13 +61,22 @@ static void dye_piece(Gw2Dat& dat, const Component& piece, const std::wstring& r
         if (mask.width <= 0 || mask.height <= 0 || mask.rgba.size() != size_t(mask.width)*mask.height*4)
             continue;
         if (original.empty()) original = image.rgba;
-        DyeTransform transform(*slots[i]);
+        DyeTransform transform(slots[i].value_or(db::DyeShift{}));
         for (int y = 0; y < image.height; ++y) {
             int row = (y * mask.height / image.height) * mask.width;
             for (int x = 0; x < image.width; ++x) {
                 int px = (y * image.width + x) * 4;
                 auto weight = mask.rgba[(row + x * mask.width / image.width) * 4];
-                transform.blend(original.data() + px, image.rgba.data() + px, weight);
+                if (colors[i] == UINT32_MAX) {
+                    transform.blend(original.data() + px, image.rgba.data() + px, weight);
+                } else {
+                    auto* dst = image.rgba.data() + px;
+                    const int light = std::max({original[px], original[px+1], original[px+2]});
+                    for (int c = 0; c < 3; ++c) {
+                        const int dyed = (light * ((colors[i] >> (8*c)) & 255) + 127) / 255;
+                        dst[c] = uint8_t((dyed * weight + dst[c] * (255 - weight) + 127) / 255);
+                    }
+                }
             }
         }
     }
@@ -65,7 +84,7 @@ static void dye_piece(Gw2Dat& dat, const Component& piece, const std::wstring& r
 
 // Mesh UVs address the 1024-square composite. Source sheets include padding.
 Atlas assemble(Gw2Dat& dat, const Catalog& catalog, const Component& piece, int race,
-               int channel, uint32_t face, bool use_default_dyes) {
+               int channel, uint32_t face, bool use_default_dyes, uint32_t skin_id, const DyeColors& colors) {
     Atlas out;
     if (race < 0 || race >= int(catalog.races.size()) || channel < 0 || channel > 2) return out;
     const auto& files = catalog.races[race].files;
@@ -122,7 +141,7 @@ Atlas assemble(Gw2Dat& dat, const Catalog& catalog, const Component& piece, int 
         auto rects = catalog.layouts[layer->layout][regionIndex(layer->type)];
         if (rects.empty()) continue;
         if (use_default_dyes && channel == 0 && layer == &piece && piece.type >= 8)
-            dye_piece(dat, piece, catalog.races[race].name, image);
+            dye_piece(dat, catalog, piece, catalog.races[race].name, image, skin_id, colors);
         // Full outfits are filed as chests but the source already uses
         // atlas coordinates for all equipment. Keep skin regions separate.
         bool outfit = layer->type == 9 && image.width == 1024 && image.height == 1024;

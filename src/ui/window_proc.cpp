@@ -227,6 +227,7 @@ void sync_bgfx_view() {
         castlemist::gw2bgfxview::set_anim_time(castlemist::render::anim_time());
         castlemist::gw2bgfxview::set_playing(castlemist::render::is_playing());
     }
+    SetWindowTextW(g_app->hwnd_character, gw2bgfxview::has_mount_dyes() ? L"Mount dyes..." : L"Character...");
     g_app->bgfx_model_loaded = true;
     InvalidateRect(g_app->hwnd_model_bgfx, nullptr, FALSE);
 }

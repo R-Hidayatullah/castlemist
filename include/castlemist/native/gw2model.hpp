@@ -328,6 +328,7 @@ struct ClothPiece {
     uint32_t lockCount = 0;
     float drag = 0, gravity = 0, wind = 0, weight = 1, rigidness = 0, translateWeight = 0;
     std::vector<Vertex>   verts;    // the cloth's own proxy mesh (locked verts first)
+    std::vector<uint64_t> boneBindings; // per-vertex groups use tokens instead of GEOM palette indices
     std::vector<uint32_t> indices;  // proxy triangle list
     std::vector<ClothEdge> edges;   // lod0Constraints
 };
@@ -2106,6 +2107,44 @@ private:
         if (vbase && mesh.vertexCount) decodeVertices(vbase, vbytes, mesh);
     }
 
+    // Cloth groups contain one weight array per vertex. Keep the same
+    // four-influence representation as GEOM, including its local palette.
+    void parseClothGroups(size_t piece, const std::string& type, ClothPiece& cp) {
+        size_t off, weights, token, weight;
+        json f;
+        if (!fieldOffset(type, "groups", off, f)) return;
+        uint32_t count = 0;
+        const auto groups = arrayAt(piece + off, count);
+        if (!groups || count != cp.verts.size()) return;
+        const auto group = f.at("element").at("struct").get<std::string>();
+        if (!fieldOffset(group, "weights", weights, f)) return;
+        const auto influence = f.at("element").at("struct").get<std::string>();
+        const int gs = typeSize(group), ws = typeSize(influence);
+        if (gs <= 0 || ws <= 0 || !fieldOffset(influence, "token", token, f) ||
+            !fieldOffset(influence, "weight", weight, f)) return;
+        std::unordered_map<uint64_t, uint8_t> slots;
+        for (size_t i = 0; i < count; ++i) {
+            auto& v = cp.verts[i];
+            uint32_t n = 0;
+            const auto start = arrayAt(groups + gs*i + weights, n);
+            v.boneWt[0] = 0;
+            unsigned sum = 0;
+            for (size_t j = 0; start && j < n && j < 4; ++j) {
+                const size_t p = start + ws*j;
+                const auto name = rd64(p + token);
+                const auto w = rd8(p + weight);
+                if (!w || !name || slots.size() >= 255) continue;
+                auto [it, added] = slots.try_emplace(name, uint8_t(slots.size()));
+                if (added) cp.boneBindings.push_back(name);
+                v.boneIdx[j] = it->second;
+                v.boneWt[j] = float(w);
+                sum += w;
+            }
+            if (sum) for (float& w : v.boneWt) w /= float(sum);
+            else v.boneWt[0] = 1;
+        }
+    }
+
     // Parse ModelFileData.clothData -> Model.clothPieces. Each piece carries its
     // own proxy vertex mesh (PackVertexType, decoded like the render geometry),
     // triangle indices, distance constraints and sim params. See ClothPiece.
@@ -2144,6 +2183,7 @@ private:
                     if (vbase && vb) decodeVertices(vbase, vb, tmp);
                 }
                 cp.verts = std::move(tmp.vertices);
+                parseClothGroups(e, ct, cp);
             }
             // indices: array_ptr<word>
             if (fieldOffset(ct, "indices", o, ff)) {

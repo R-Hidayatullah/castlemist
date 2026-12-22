@@ -4,6 +4,7 @@
 #include "detail/app_state.h"
 
 #include "castlemist/core/text.h"
+#include "castlemist/extract/dye.h"
 
 #include <algorithm>
 #include <cwchar>
@@ -220,6 +221,13 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
         // archive read and a pile of GPU uploads for nothing.
         g_app->bgfx_model_loaded = false;
         if (g_app->current_entry.model) {
+            if (g_app->hwnd_character) {
+                bool mount = false;
+                for (const auto& material : g_app->current_entry.model->gameMaterials)
+                    for (const auto& uniform : material.psUniforms)
+                        mount |= extract::mount_dye_row(uniform.name) >= 0;
+                SetWindowTextW(g_app->hwnd_character, mount ? L"Mount dyes..." : L"Character...");
+            }
             castlemist::render::set_model(*g_app->current_entry.model);
             populate_model_sounds(*g_app->current_entry.model);
             // set_model hands the surface to the model but leaves any loaded map

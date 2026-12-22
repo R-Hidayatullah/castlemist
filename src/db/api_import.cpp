@@ -102,7 +102,7 @@ bool contains_render_url(std::ifstream& stream) {
 
 void read_dump(sqlite3* db, fs::path dir) {
     if (fs::is_directory(dir / "gw2_data")) dir /= "gw2_data";
-    auto insert = prepare(db, "INSERT OR REPLACE INTO api_objects VALUES(?,?,?,?,?,?)");
+    auto insert = prepare(db, "INSERT OR REPLACE INTO api_objects VALUES(?,?,?,?,?,?,?)");
     auto image = prepare(db, "INSERT OR IGNORE INTO images VALUES(?,?,?,?)");
     int total = 0;
     std::vector<fs::path> paths;
@@ -169,9 +169,18 @@ void read_dump(sqlite3* db, fs::path dir) {
                                         *skin <= UINT32_MAX ? skin->get<uint32_t>() : 0);
             bind_text(st, 5, relative);
             if (type == 9) bind_text(st, 6, obj.dump());
+            else if (type == 302 && obj.contains("dye_slots") && obj["dye_slots"].is_array())
+                bind_text(st, 6, Json{{"default", obj["dye_slots"]}}.dump());
             else if (type == 66 && obj.contains("details") && obj["details"].contains("dye_slots"))
                 bind_text(st, 6, obj["details"]["dye_slots"].dump());
             else sqlite3_bind_null(st, 6);
+            // Preserve the equipment class. Model files alone cannot distinguish
+            // a back piece from a weapon, or a shield from a sword.
+            auto kind = type == 51 ? "Outfit" : field(obj, "type");
+            if ((kind == "Armor" || kind == "Weapon") && obj.contains("details"))
+                kind += "/" + field(obj["details"], "type");
+            if (type == 35 || type == 66 || type == 51) bind_text(st, 7, kind);
+            else sqlite3_bind_null(st, 7);
             step(st);
             ++total;
             for (const auto& [file, role] : images) {
@@ -245,7 +254,7 @@ bool import_api(const fs::path& index, const fs::path& dump, std::string& report
             DROP TABLE IF EXISTS api_assets;
             DROP TABLE IF EXISTS api_objects;
             CREATE TABLE api_objects(type, data_id, name TEXT NOT NULL, skin_id,
-                endpoint TEXT NOT NULL, dyes TEXT, PRIMARY KEY(type,data_id)) WITHOUT ROWID;
+                endpoint TEXT NOT NULL, dyes TEXT, equipment_kind TEXT, PRIMARY KEY(type,data_id)) WITHOUT ROWID;
             CREATE TABLE api_assets(type, data_id, file_id INTEGER, role TEXT NOT NULL,
                 PRIMARY KEY(type,data_id,file_id,role)) WITHOUT ROWID;
             CREATE TEMP TABLE images(type, data_id, file_id INTEGER, role TEXT,

@@ -24,6 +24,12 @@ size_t       entry_count();
 std::wstring index_path();
 
 struct ApiCatalog {
+    struct EquipmentModel {
+        uint32_t type, id, skin, file, base;
+        std::string kind;
+    };
+    std::vector<EquipmentModel> equipment;
+    std::unordered_map<uint64_t, uint32_t> icons; // content key -> archive icon file ID
     std::unordered_map<uint32_t, std::wstring> labels; // base ID -> preferred display name
     std::unordered_map<uint64_t, std::wstring> names;  // content type + public ID
     std::unordered_map<uint32_t, std::vector<uint32_t>> item_models;
@@ -36,7 +42,7 @@ struct DyeShift {
     float brightness, contrast, hue, saturation, lightness;
 };
 using DyeSlots = std::array<std::optional<DyeShift>, 4>;
-DyeSlots default_dyes(uint32_t model_base, const std::wstring& race);
+DyeSlots default_dyes(uint32_t model_base, const std::wstring& race, uint32_t skin_id = 0);
 
 
 std::vector<std::string> types();       // distinct entries.type,      sorted

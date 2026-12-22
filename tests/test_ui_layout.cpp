@@ -12,6 +12,7 @@
 
 #include "detail/app_state.h"
 #include "detail/character_lookup.h"
+#include "detail/wardrobe.h"
 #include "castlemist/native/gw2model.hpp"
 
 #include <map>
@@ -19,6 +20,36 @@
 #include <vector>
 
 using namespace castlemist::ui;
+
+CM_TEST(wardrobe, names_icons_and_item_aliases_follow_the_active_rig) {
+    using namespace castlemist;
+    using gw2bgfxview::Slot;
+    Gw2Dat dat;
+    dat.mft_file_id_data_list = {{34231, 10}, {35655, 11}, {35656, 12}};
+    extract::composite::Catalog catalog;
+    catalog.races.resize(2);
+    catalog.races[0].files.push_back({5, 35655, 0, 0, 0, 9, 2});
+    catalog.races[1].files.push_back({5, 34231, 0, 0, 0, 9, 2});
+    catalog.races[1].files.push_back({6, 35656, 0, 0, 0, 5, 2});
+    db::ApiCatalog api;
+    api.names[db::ApiCatalog::key(66, 2)] = L"Chainmail Chestpiece";
+    api.icons[db::ApiCatalog::key(66, 2)] = 61098;
+    api.names[db::ApiCatalog::key(35, 4)] = L"Recruit's Coat";
+    api.names[db::ApiCatalog::key(66, 8)] = L"Shield";
+    api.equipment = {{66,2,2,35655,11,"Armor/Coat"}, {35,4,2,35655,11,"Armor/Coat"},
+                     {66,8,8,67890,13,"Weapon/Shield"}};
+    auto rows = buildWardrobe(dat, api, catalog, 1);
+    CHECK_EQ(rows.size(), size_t{4});
+    for (const auto& row : rows) {
+        if (row.slot == Slot::Face) {
+            CHECK(row.matches(L"35656") && !row.icon);
+        } else if (row.slot == Slot::Chest) {
+            CHECK(row.matches(L"mAiL Ch") || row.matches(L"recruit"));
+            CHECK(!row.matches(L"shield"));
+            CHECK(row.file == 34231 && row.skin == 2 && row.icon == 61098);
+        } else CHECK(row.slot == Slot::Shield && row.file == 67890);
+    }
+}
 
 CM_TEST(model_parts, groups_materials_and_keeps_untagged_meshes_independent_without_clips) {
     ModelPreview model;

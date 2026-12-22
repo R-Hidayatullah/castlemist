@@ -8,6 +8,7 @@
 
 #include "castlemist/native/gw2dat.h"
 #include "castlemist/native/model_visibility.h"
+#include "castlemist/extract/dye.h"
 
 /// @file
 /// @brief The "Game 1:1" surface -- a second, independent 3D view that draws a
@@ -53,12 +54,32 @@ bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error);
 void clear_model();
 bool has_model();
 
+// Keep one camera, rig and set of equipment across all character previews.
+enum class CharacterMode { Full, Plain, Wireframe, Shader, Game };
+CharacterMode character_mode();
+bool set_character_mode(CharacterMode mode);
+
 /// Equipment is scoped to the current base model. Archive IDs are file IDs,
 /// not one-based base IDs or public skin IDs.
 enum class Slot {
     MainHand, OffHand, Shield, Back, Head, Hair, Face, Shoulders, Chest,
-    Gloves, Legs, Boots, Outfit, Count
+    Gloves, Legs, Boots, Outfit, Ears, Count
 };
+
+inline Slot componentSlot(unsigned type) {
+    switch (type) {
+    case 5: return Slot::Face;
+    case 6: return Slot::Hair;
+    case 7: return Slot::Ears;
+    case 8: return Slot::Boots;
+    case 9: return Slot::Chest;
+    case 10: return Slot::Gloves;
+    case 11: case 13: return Slot::Head;
+    case 12: return Slot::Legs;
+    case 14: return Slot::Shoulders;
+    default: return Slot::Count;
+    }
+}
 
 struct Equipment {
     uint32_t fileId = 0;
@@ -68,6 +89,8 @@ struct Equipment {
     std::string grip;
     uint32_t baseAtlas = 0, normalAtlas = 0;
     COLORREF color = CLR_INVALID; // original RGB when unset
+    uint32_t skinId = 0;
+    extract::DyeColors dyes = extract::original_colors;
 };
 
 struct WardrobeEntry {
@@ -89,6 +112,10 @@ Equipment equipped(Slot slot);
 COLORREF skin_color();
 void set_skin_color(COLORREF color);
 bool can_color(Slot slot);
+unsigned dye_mask(Slot slot);
+bool has_mount_dyes();
+extract::DyeColors mount_colors();
+void set_mount_colors(const extract::DyeColors& colors);
 std::vector<std::string> bone_names();
 std::vector<std::string> equipment_bone_names(Slot slot);
 int base_draw_count();

@@ -2,6 +2,7 @@
 #include "detail/app_state.h"
 #include "detail/character_ids.h"
 #include "detail/character_lookup.h"
+#include "detail/wardrobe.h"
 
 #include "castlemist/core/text.h"
 #include "castlemist/render/gw2bgfx_view.h"
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <commdlg.h>
 #include <cwchar>
+#include <dxgiformat.h>
 
 namespace castlemist::ui {
 namespace {
@@ -17,13 +19,119 @@ using view::Slot;
 
 constexpr const wchar_t* slots[] = {
     L"Main hand", L"Off hand", L"Shield", L"Back", L"Head", L"Hair", L"Face",
-    L"Shoulders", L"Chest", L"Gloves", L"Legs", L"Boots", L"Outfit"
+    L"Shoulders", L"Chest", L"Gloves", L"Legs", L"Boots", L"Outfit", L"Ears / horns"
 };
 static_assert(std::size(slots) == size_t(Slot::Count));
 constexpr uint32_t types[] = {0, cmap::CONTENT_TYPE_SKIN, cmap::CONTENT_TYPE_OUTFIT, cmap::CONTENT_TYPE_ITEM};
+constexpr int wardrobeSource = 4;
+
+struct Editor {
+    std::vector<WardrobeChoice> wardrobe, results;
+    std::vector<const WardrobeChoice*> visible;
+    std::array<WardrobeChoice, size_t(Slot::Count)> worn{};
+    // Keep decoded, small icons only for the lifetime of this editor.
+    std::unordered_map<uint32_t, std::vector<uint32_t>> icons;
+    extract::DyeColors defaults = extract::original_colors;
+    bool changing = false;
+    bool mount = false;
+};
+
+Editor& editor(HWND dlg) {
+    return *reinterpret_cast<Editor*>(GetWindowLongPtrW(dlg, DWLP_USER));
+}
 
 Slot selectedSlot(HWND dlg) {
+    if (editor(dlg).mount) return Slot::Count;
     return static_cast<Slot>(SendDlgItemMessageW(dlg, IDC_PARTS, LB_GETCURSEL, 0, 0));
+}
+
+int channel(HWND dlg) {
+    int index = int(SendDlgItemMessageW(dlg, IDC_DYE_CHANNEL, CB_GETCURSEL, 0, 0));
+    return index > 0 ? int(SendDlgItemMessageW(dlg, IDC_DYE_CHANNEL, CB_GETITEMDATA, index, 0)) : 0;
+}
+
+void channels(HWND dlg) {
+    auto& state = editor(dlg);
+    const bool mount = state.mount;
+    const auto slot = selectedSlot(dlg);
+    const auto race = view::character_race();
+    const auto* worn = mount ? nullptr : &state.worn[int(slot)];
+    const auto base = mount ? g_app->current_mft_index+1 : get_by_base_id(g_app->data_gw2, worn->file);
+    std::wstring rig;
+    if (race >= 0) {
+        auto catalog = extract::composite::catalog(g_app->data_gw2);
+        if (race < int(catalog->races.size())) rig = catalog->races[race].name;
+    }
+    auto dyes = db::default_dyes(base, rig, worn ? worn->skin : 0);
+    state.defaults = extract::original_colors;
+    unsigned mask = mount ? 0 : view::dye_mask(slot);
+    for (unsigned i = 0; i < dyes.size(); ++i) {
+        if (!dyes[i]) continue;
+        if (mount) mask |= 1u << i;
+        // Show the material's reference shade, before scene lighting.
+        constexpr uint8_t baseRgb[] = {128, 26, 26};
+        uint8_t rgb[3]{};
+        extract::DyeTransform(*dyes[i]).blend(baseRgb, rgb, 255);
+        state.defaults[i] = RGB(rgb[0], rgb[1], rgb[2]);
+    }
+    if (mount && !mask) mask = 15; // older imports have no mount palettes
+    HWND list = GetDlgItem(dlg, IDC_DYE_CHANNEL);
+    SendMessageW(list, CB_RESETCONTENT, 0, 0);
+    SendMessageW(list, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(mount ? L"All channels" : L"Whole piece"));
+    for (int i = 0; i < 4; ++i) {
+        if (!(mask & (1u << i))) continue;
+        auto label = L"Channel " + std::to_wstring(i+1);
+        auto n = SendMessageW(list, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+        SendMessageW(list, CB_SETITEMDATA, n, i+1);
+    }
+    SendMessageW(list, CB_SETCURSEL, 0, 0);
+    EnableWindow(list, mask != 0);
+}
+
+void drawChannel(HWND dlg, const DRAWITEMSTRUCT& item) {
+    bool selected = item.itemState & ODS_SELECTED;
+    auto box = item.rcItem;
+    FillRect(item.hDC, &box, GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
+    if (item.itemID == UINT(-1)) return;
+    const auto& state = editor(dlg);
+    int ch = int(item.itemData);
+    auto piece = view::equipped(selectedSlot(dlg));
+    auto colors = state.mount ? view::mount_colors() : piece.dyes;
+    const int size = std::max(4L, box.bottom - box.top - 6);
+    box.left += 3;
+    auto chip = [&](COLORREF color) {
+        if (color == CLR_INVALID) return;
+        RECT r{box.left, box.top+3, box.left+size, box.top+3+size};
+        auto brush = CreateSolidBrush(color);
+        FillRect(item.hDC, &r, brush);
+        DeleteObject(brush);
+        FrameRect(item.hDC, &r, GetSysColorBrush(COLOR_3DSHADOW));
+        box.left += size+4;
+    };
+    if (ch > 0 && ch <= 4)
+        chip(colors[ch-1] == CLR_INVALID ? state.defaults[ch-1] : colors[ch-1]);
+    else if (!state.mount) chip(piece.color);
+    const int saved = SaveDC(item.hDC);
+    SetBkMode(item.hDC, TRANSPARENT);
+    SetTextColor(item.hDC, GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
+    wchar_t label[48]{};
+    SendMessageW(item.hwndItem, CB_GETLBTEXT, item.itemID, reinterpret_cast<LPARAM>(label));
+    DrawTextW(item.hDC, label, -1, &box, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    if (item.itemState & ODS_FOCUS) DrawFocusRect(item.hDC, &item.rcItem);
+    RestoreDC(item.hDC, saved);
+}
+
+COLORREF activeColor(HWND dlg, bool skin) {
+    if (skin) return view::skin_color();
+    int ch = channel(dlg);
+    if (editor(dlg).mount) {
+        auto colors = view::mount_colors();
+        if (ch) return colors[ch-1];
+        return std::all_of(colors.begin(), colors.end(), [&](auto v) { return v == colors[0]; })
+            ? colors[0] : CLR_INVALID;
+    }
+    auto item = view::equipped(selectedSlot(dlg));
+    return ch ? item.dyes[ch-1] : item.color;
 }
 
 void status(HWND dlg, const std::wstring& text) {
@@ -54,15 +162,21 @@ bool swatch(int id, bool& skin, COLORREF& color) {
 
 void updateColors(HWND dlg) {
     const auto slot = selectedSlot(dlg);
-    if (slot < Slot::MainHand || slot >= Slot::Count) return;
-    SetDlgItemTextW(dlg, IDC_PIECE_LABEL, slots[int(slot)]);
-    const bool piece = view::can_color(slot);
+    const bool mount = editor(dlg).mount;
+    if (!mount && (slot < Slot::MainHand || slot >= Slot::Count)) return;
+    const auto title = std::wstring(mount ? L"Mount" : slots[int(slot)]) + L" colors";
+    SetDlgItemTextW(dlg, IDC_PIECE_LABEL, title.c_str());
+    const bool piece = mount || view::can_color(slot);
     const bool skin = view::character_race() >= 0;
     EnableWindow(GetDlgItem(dlg, IDC_PIECE_COLOR), piece);
     EnableWindow(GetDlgItem(dlg, IDC_SKIN_COLOR), skin);
-    EnableWindow(GetDlgItem(dlg, IDC_RESET_PIECE), piece && view::equipped(slot).color != CLR_INVALID);
+    auto dyes = mount ? view::mount_colors() : view::equipped(slot).dyes;
+    bool changed = activeColor(dlg, false) != CLR_INVALID || (!channel(dlg) && dyes != extract::original_colors);
+    EnableWindow(GetDlgItem(dlg, IDC_RESET_PIECE), piece && changed);
+    InvalidateRect(GetDlgItem(dlg, IDC_DYE_CHANNEL), nullptr, TRUE);
     EnableWindow(GetDlgItem(dlg, IDC_RESET_SKIN), skin && view::skin_color() != CLR_INVALID);
     for (int row : {IDC_PIECE_SWATCH, IDC_SKIN_SWATCH}) {
+        if (mount && row == IDC_SKIN_SWATCH) continue;
         for (int i = 0; i < int(std::size(colors)); ++i) {
             HWND button = GetDlgItem(dlg, row + i);
             EnableWindow(button, row == IDC_PIECE_SWATCH ? piece : skin);
@@ -73,12 +187,24 @@ void updateColors(HWND dlg) {
 
 void changeColor(HWND dlg, bool skin, COLORREF value) {
     const auto slot = selectedSlot(dlg);
+    const int ch = channel(dlg);
     if (skin) {
         view::set_skin_color(value);
+    } else if (editor(dlg).mount) {
+        auto dyes = view::mount_colors();
+        if (ch) dyes[ch-1] = value;
+        else dyes.fill(value);
+        view::set_mount_colors(dyes);
     } else {
         auto item = view::equipped(slot);
         if (!view::can_color(slot)) return;
-        item.color = value;
+        if (ch) {
+            item.color = CLR_INVALID;
+            item.dyes[ch-1] = value;
+        } else {
+            item.color = value;
+            item.dyes = extract::original_colors;
+        }
         std::string error;
         if (!view::equip(g_app->data_gw2, slot, item, error)) {
             status(dlg, core::from_ascii(error));
@@ -89,13 +215,15 @@ void changeColor(HWND dlg, bool skin, COLORREF value) {
     refresh();
     wchar_t rgb[12]{};
     swprintf(rgb, std::size(rgb), L"#%02X%02X%02X", GetRValue(value), GetGValue(value), GetBValue(value));
-    status(dlg, std::wstring(skin ? L"Skin tone" : slots[int(slot)]) +
-        (value == CLR_INVALID ? L" restored to original color." : L" preview " + std::wstring(rgb)));
+    std::wstring target = skin ? L"Skin tone" : editor(dlg).mount ? L"Mount" : slots[int(slot)];
+    if (ch && !skin) target += L" channel " + std::to_wstring(ch);
+    status(dlg, target + (value == CLR_INVALID ? L" restored to default." : L" preview " + std::wstring(rgb)));
 }
 
 void pickColor(HWND dlg, bool skin) {
     static COLORREF custom[16]{};
-    auto current = skin ? view::skin_color() : view::equipped(selectedSlot(dlg)).color;
+    auto current = activeColor(dlg, skin);
+    if (!skin && current == CLR_INVALID && channel(dlg)) current = editor(dlg).defaults[channel(dlg)-1];
     CHOOSECOLORW choose{};
     choose.lStructSize = sizeof(choose);
     choose.hwndOwner = dlg;
@@ -105,12 +233,106 @@ void pickColor(HWND dlg, bool skin) {
     if (ChooseColorW(&choose)) changeColor(dlg, skin, choose.rgbResult);
 }
 
+// The API's icon role points at a texture in this same archive. Only decode
+// visible rows. Keep a fixed-size BGRA thumbnail, never a full archive entry.
+const std::vector<uint32_t>& thumbnail(HWND dlg, uint32_t file) {
+    auto& cache = editor(dlg).icons;
+    if (auto found = cache.find(file); found != cache.end()) return found->second;
+    if (cache.size() >= 512) cache.clear();
+    auto& pixels = cache[file];
+    auto& dat = g_app->data_gw2;
+    auto base = get_by_base_id(dat, file);
+    if (!base || base > dat.mft_data_list.size()) return pixels;
+    try {
+        auto image = extract_entry(dat.file_info.file_path, dat.mft_data_list[base-1]);
+        auto w = image.preview_width, h = image.preview_height;
+        if (image.preview_dxgi_format != DXGI_FORMAT_R8G8B8A8_UNORM || !w || !h ||
+            w > 2048 || h > 2048 || image.preview_pixels.size() != w*h*4) return pixels;
+        pixels.resize(48*48);
+        for (unsigned y = 0; y < 48; ++y) {
+            for (unsigned x = 0; x < 48; ++x) {
+                auto* p = image.preview_pixels.data() + ((y*h/48)*w + x*w/48)*4;
+                auto blend = [&](int c) { return (p[c]*p[3] + 36*(255-p[3]))/255; };
+                pixels[y*48+x] = (blend(0)<<16) | (blend(1)<<8) | blend(2);
+            }
+        }
+    } catch (const std::exception&) {} // The name and file ID remain usable.
+    return pixels;
+}
+
+void drawRow(HWND dlg, const DRAWITEMSTRUCT& row) {
+    auto& state = editor(dlg);
+    const bool part = row.CtlID == IDC_PARTS;
+    bool selected = row.itemState & ODS_SELECTED;
+    RECT rect = row.rcItem;
+    FillRect(row.hDC, &rect, GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
+    if (row.itemID >= (part ? state.worn.size() : state.visible.size())) return;
+    const auto& choice = part ? state.worn[row.itemID] : *state.visible[row.itemID];
+    int side = rect.bottom - rect.top - 4;
+    if (choice.icon) {
+        const auto& image = thumbnail(dlg, choice.icon);
+        if (!image.empty()) {
+            BITMAPINFO info{};
+            info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            info.bmiHeader.biWidth = 48;
+            info.bmiHeader.biHeight = -48;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            StretchDIBits(row.hDC, rect.left+2, rect.top+2, side, side, 0, 0, 48, 48, image.data(),
+                          &info, DIB_RGB_COLORS, SRCCOPY);
+        }
+    }
+    const int saved = SaveDC(row.hDC);
+    SetBkMode(row.hDC, TRANSPARENT);
+    SetTextColor(row.hDC, GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
+    auto label = [&](const std::wstring& text, RECT box) {
+        DrawTextW(row.hDC, text.c_str(), -1, &box, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    };
+    rect.left += side+7;
+    rect.right -= 3;
+    if (part) {
+        std::wstring name = slots[row.itemID];
+        if (choice.file) name += L"   " + choice.name;
+        label(name, rect);
+    } else {
+        RECT line = rect;
+        line.bottom = (rect.top + rect.bottom)/2;
+        label(choice.name, line);
+        line.top = line.bottom;
+        line.bottom = rect.bottom;
+        if (!selected) SetTextColor(row.hDC, GetSysColor(COLOR_GRAYTEXT));
+        std::wstring detail = slots[int(choice.slot)];
+        if (choice.id) {
+            detail += choice.type == 66 ? L"   Skin " : choice.type == 51 ? L"   Outfit " : L"   Item ";
+            detail += std::to_wstring(choice.id);
+        }
+        label(detail + L"   File " + std::to_wstring(choice.file), line);
+    }
+    if (row.itemState & ODS_FOCUS) DrawFocusRect(row.hDC, &row.rcItem);
+    RestoreDC(row.hDC, saved);
+}
+
 void populateSlots(HWND dlg, Slot active) {
+    auto& state = editor(dlg);
     SendDlgItemMessageW(dlg, IDC_PARTS, LB_RESETCONTENT, 0, 0);
     for (size_t i = 0; i < std::size(slots); ++i) {
-        auto id = view::equipped(static_cast<Slot>(i)).fileId;
+        const auto slot = static_cast<Slot>(i);
+        auto equipped = view::equipped(slot);
+        auto id = equipped.fileId;
+        auto& worn = state.worn[i];
+        if (worn.file != id) {
+            worn = {slot, id, 0, 0, 0, 0, std::to_wstring(id)};
+            if (id) {
+                for (auto& choice : state.wardrobe) {
+                    if (choice.slot != slot || choice.file != id) continue;
+                    if (equipped.skinId && choice.skin != equipped.skinId) continue;
+                    worn = choice;
+                    if (choice.type == 66) break;
+                }
+            }
+        }
         std::wstring label = slots[i];
-        if (id) label += L"   " + std::to_wstring(id);
+        if (id) label += L"   " + worn.name;
         SendDlgItemMessageW(dlg, IDC_PARTS, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
     }
     SendDlgItemMessageW(dlg, IDC_PARTS, LB_SETCURSEL, int(active), 0);
@@ -140,132 +362,219 @@ void number(HWND dlg, int control, uint32_t value) {
     else SetDlgItemTextW(dlg, control, L"");
 }
 
-void addModel(HWND dlg, uint32_t fileId, const std::wstring& name = {}) {
-    const auto label = std::to_wstring(fileId) + L"    " + name;
-    HWND combo = GetDlgItem(dlg, IDC_VARIANT);
-    auto i = SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
-    SendMessageW(combo, CB_SETITEMDATA, i, fileId);
-    if (!i) SendMessageW(combo, CB_SETCURSEL, 0, 0);
-}
-
-CharacterLookup lookupInput(HWND dlg) {
+std::wstring query(HWND dlg) {
     wchar_t text[128]{};
     GetDlgItemTextW(dlg, IDC_ASSET_ID, text, int(std::size(text)));
-    return characterLookup(text);
+    std::wstring value(text);
+    value.erase(0, value.find_first_not_of(L" \t\r\n"));
+    value.erase(value.find_last_not_of(L" \t\r\n")+1);
+    return value;
+}
+
+int source(HWND dlg) {
+    return int(SendDlgItemMessageW(dlg, IDC_SOURCE, CB_GETCURSEL, 0, 0));
+}
+
+void showAdvanced(HWND dlg, bool on) {
+    CheckDlgButton(dlg, IDC_ADVANCED, on ? BST_CHECKED : BST_UNCHECKED);
+    for (int id : {IDC_SOCKET_LABEL, IDC_SOCKET, IDC_GRIP_LABEL, IDC_GRIP,
+                   IDC_ATLAS_LABEL, IDC_ATLAS, IDC_NORMAL_LABEL, IDC_NORMAL})
+        ShowWindow(GetDlgItem(dlg, id), on ? SW_SHOW : SW_HIDE);
+    ShowWindow(GetDlgItem(dlg, IDC_VARIANT), on ? SW_HIDE : SW_SHOW);
+}
+
+void displayRows(HWND dlg, int selected = -1) {
+    auto& rows = editor(dlg).visible;
+    HWND list = GetDlgItem(dlg, IDC_VARIANT);
+    SendMessageW(list, LB_SETCOUNT, rows.size(), 0);
+    SendMessageW(list, LB_SETCURSEL, selected, 0);
+    if (selected < 0) SendMessageW(list, LB_SETTOPINDEX, 0, 0);
+    InvalidateRect(list, nullptr, TRUE);
+    auto count = std::to_wstring(rows.size()) + (rows.size() == 1 ? L" result" : L" results");
+    SetDlgItemTextW(dlg, IDC_RESULTS, count.c_str());
+    for (int id : {IDC_NEXT_SKIN, IDC_PREV_SKIN}) EnableWindow(GetDlgItem(dlg, id), !rows.empty());
 }
 
 void showWardrobe(HWND dlg) {
+    auto& state = editor(dlg);
     const auto slot = selectedSlot(dlg);
-    int race = view::character_race();
-    const auto entries = view::wardrobe(race, slot);
-    auto current = view::equipped(slot).fileId;
-    number(dlg, IDC_ASSET_ID, current);
-    HWND list = GetDlgItem(dlg, IDC_VARIANT);
-    SendMessageW(list, CB_RESETCONTENT, 0, 0);
-    for (const auto& entry : entries) {
-        addModel(dlg, entry.fileId, core::from_ascii(entry.name));
-        if (entry.fileId == current)
-            SendMessageW(list, CB_SETCURSEL, SendMessageW(list, CB_GETCOUNT, 0, 0)-1, 0);
+    if (slot < Slot::MainHand || slot >= Slot::Count) return;
+    const auto& equipped = state.worn[int(slot)];
+    const auto text = query(dlg);
+    const bool all = IsDlgButtonChecked(dlg, IDC_ALL_SLOTS) == BST_CHECKED;
+    state.visible.clear();
+    int selected = -1;
+    for (const auto& row : state.wardrobe) {
+        if ((!all && row.slot != slot) || !row.matches(text)) continue;
+        if (row.slot == slot && row.file == equipped.file && row.id == equipped.id)
+            selected = int(state.visible.size());
+        state.visible.push_back(&row);
     }
-    status(dlg, entries.empty() ? L"Choose a model or paste a skin chat link and click Find."
-                                : L"Select a skin or use < and > to preview. Drag the character to rotate.");
+    if (selected < 0 && state.visible.size() == 1) selected = 0;
+    displayRows(dlg, selected);
+    if (g_app->api.equipment.empty())
+        status(dlg, L"Import a GW2 API dump for skin names, equipment and icons. Model IDs and links still work.");
+    else if (state.visible.empty())
+        status(dlg, L"No matches. Try All slots, clear the search, or use a model file ID.");
+    else
+        status(dlg, L"Select a result to preview it. Use Advanced for bones and texture atlases.");
 }
 
-void selectSlot(HWND dlg) {
+void resetSource(HWND dlg, int index) {
+    auto& state = editor(dlg);
+    state.changing = true;
+    SendDlgItemMessageW(dlg, IDC_SOURCE, CB_SETCURSEL, index, 0);
+    SetDlgItemTextW(dlg, IDC_QUERY_LABEL, index == wardrobeSource ? L"Search by name, ID or skin link" : L"ID or skin chat link");
+    EnableWindow(GetDlgItem(dlg, IDC_ALL_SLOTS), index == wardrobeSource);
+    SetDlgItemTextW(dlg, IDC_ASSET_ID, L"");
+    state.changing = false;
+    showAdvanced(dlg, false);
+    if (index == wardrobeSource) showWardrobe(dlg);
+    else {
+        state.visible.clear();
+        displayRows(dlg);
+        status(dlg, L"Enter an ID or paste a skin link and click Find.");
+    }
+}
+
+void selectSlot(HWND dlg, bool browse = true) {
     const auto slot = selectedSlot(dlg);
+    if (slot < Slot::MainHand || slot >= Slot::Count) return;
     const auto item = view::equipped(slot);
-    SendDlgItemMessageW(dlg, IDC_SOURCE, CB_SETCURSEL, 0, 0);
-    number(dlg, IDC_ASSET_ID, item.fileId);
     number(dlg, IDC_ATLAS, item.baseAtlas);
     number(dlg, IDC_NORMAL, item.normalAtlas);
-    SendDlgItemMessageW(dlg, IDC_VARIANT, CB_RESETCONTENT, 0, 0);
-    if (item.fileId) addModel(dlg, item.fileId);
     bool rigid = slot == Slot::MainHand || slot == Slot::OffHand || slot == Slot::Shield || slot == Slot::Back;
     bones(dlg, IDC_SOCKET, rigid ? L"Automatic socket" : L"Fit to shared skeleton",
           view::bone_names(), item.socket);
     bones(dlg, IDC_GRIP, L"Automatic grip or model origin", view::equipment_bone_names(slot), item.grip);
     EnableWindow(GetDlgItem(dlg, IDC_UNEQUIP), item.fileId != 0);
+    channels(dlg);
     updateColors(dlg);
-    status(dlg, rigid ? L"Paste a skin chat link or enter a model file ID and click Find."
-                      : L"Choose a skin for this rig. Atlas fields supply textures for models with empty slots.");
-    if (!rigid && slot != Slot::Outfit && view::character_race() >= 0) {
-        SendDlgItemMessageW(dlg, IDC_SOURCE, CB_SETCURSEL, 4, 0);
-        showWardrobe(dlg);
+    if (browse) {
+        CheckDlgButton(dlg, IDC_ALL_SLOTS, BST_UNCHECKED);
+        resetSource(dlg, wardrobeSource);
     }
 }
 
 bool findModels(HWND dlg, bool completed = false) {
-    HWND variant = GetDlgItem(dlg, IDC_VARIANT);
-    SendMessageW(variant, CB_RESETCONTENT, 0, 0);
-    const auto input = lookupInput(dlg);
+    auto& state = editor(dlg);
+    const auto input = characterLookup(query(dlg));
     const auto id = input.id;
-    if (input.skinLink) SendDlgItemMessageW(dlg, IDC_SOURCE, CB_SETCURSEL, 1, 0);
-    const auto source = SendDlgItemMessageW(dlg, IDC_SOURCE, CB_GETCURSEL, 0, 0);
-    if (source == 4) {
-        showWardrobe(dlg);
-        return SendMessageW(variant, CB_GETCOUNT, 0, 0) > 0;
+    auto src = source(dlg);
+    if (input.skinLink) {
+        src = 1;
+        SendDlgItemMessageW(dlg, IDC_SOURCE, CB_SETCURSEL, src, 0);
+        EnableWindow(GetDlgItem(dlg, IDC_ALL_SLOTS), FALSE);
     }
-    if (!id || source < 0 || size_t(source) >= std::size(types)) {
+    if (src == wardrobeSource) {
+        showWardrobe(dlg);
+        if (!id) return !state.visible.empty();
+        // An exact file ID can also match a long list of item names.
+        // Keep direct ID lookup working without an extra selection.
+        if (!state.visible.empty()) {
+            const WardrobeChoice* match = nullptr;
+            for (auto row : state.visible) {
+                if (row->file != id || row->slot != selectedSlot(dlg)) continue;
+                match = row;
+                if (row->type == cmap::CONTENT_TYPE_SKIN) break;
+            }
+            if (match) {
+                state.visible.assign(1, match);
+                displayRows(dlg, 0);
+            }
+            return true;
+        }
+        // A numeric model ID need not be listed in the wardrobe.
+        src = 0;
+    }
+    state.visible.clear();
+    state.results.clear();
+    displayRows(dlg);
+    if (!id || src < 0 || size_t(src) >= std::size(types)) {
         status(dlg, L"Enter a positive ID or a skin chat link such as [&CmgqAAA=].");
         return false;
     }
-    if (source == 0) {
-        addModel(dlg, id);
+    const auto type = types[src];
+    const auto slot = selectedSlot(dlg);
+    auto add = [&](uint32_t file) {
+        for (const auto& entry : state.results) if (entry.file == file) return;
+        auto key = db::ApiCatalog::key(type, id);
+        auto name = g_app->api.names.find(key);
+        auto icon = g_app->api.icons.find(key);
+        auto skin = type == cmap::CONTENT_TYPE_SKIN ? id : 0;
+        state.results.push_back({slot, file, skin, icon == g_app->api.icons.end() ? 0u : icon->second,
+                                 type, type ? id : 0, name == g_app->api.names.end() ? L"Model" : name->second});
+    };
+    if (src == 0) {
+        for (const auto& row : state.wardrobe) {
+            if (row.slot != slot || row.file != id) continue;
+            state.results.assign(1, row);
+            if (row.type == cmap::CONTENT_TYPE_SKIN) break;
+        }
+        if (state.results.empty()) add(id);
     } else {
-        if (completed && !cmap::built()) {
-            status(dlg, L"The archive's content map could not be built.");
-            return false;
-        }
-        if (!ensure_content_map(dlg, GetDlgItem(dlg, IDC_CHARACTER_STATUS))) return false;
-        std::vector<uint32_t> seen;
-        auto files = cmap::resolve_all(types[source], id);
-        if (types[source] == cmap::CONTENT_TYPE_ITEM) {
-            auto it = g_app->api.item_models.find(id);
-            if (it != g_app->api.item_models.end()) files.insert(files.end(), it->second.begin(), it->second.end());
-        }
-        for (auto file : files) {
-            const auto base = get_by_base_id(g_app->data_gw2, file);
-            if (!base || db::lookup(base).container != "MODL") continue;
-            auto model = view::wardrobe_variant(file);
-            if (std::find(seen.begin(), seen.end(), model) != seen.end()) continue;
-            seen.push_back(model);
-            addModel(dlg, model, source == 1 ? L"Skin " + std::to_wstring(id) : L"");
+        for (const auto& row : state.wardrobe)
+            if (row.type == type && row.id == id && row.slot == slot) state.results.push_back(row);
+        if (state.results.empty()) {
+            if (completed && !cmap::built()) {
+                status(dlg, L"The archive's content map could not be built.");
+                return false;
+            }
+            if (!ensure_content_map(dlg, GetDlgItem(dlg, IDC_CHARACTER_STATUS))) return false;
+            auto files = cmap::resolve_all(type, id);
+            if (type == cmap::CONTENT_TYPE_ITEM) {
+                auto it = g_app->api.item_models.find(id);
+                if (it != g_app->api.item_models.end()) files.insert(files.end(), it->second.begin(), it->second.end());
+            }
+            for (auto file : files) {
+                const auto base = get_by_base_id(g_app->data_gw2, file);
+                if (base && db::lookup(base).container == "MODL") add(view::wardrobe_variant(file));
+            }
         }
     }
-    int count = int(SendMessageW(variant, CB_GETCOUNT, 0, 0));
-    if (!count) status(dlg, L"No model found for that ID. Try a model file ID directly.");
-    else if (count > 1) status(dlg, L"Multiple model files found. Choose a variant to preview.");
-    else status(dlg, L"Model selected. Apply to preview.");
-    return count > 0;
+    for (const auto& row : state.results) state.visible.push_back(&row);
+    displayRows(dlg, state.visible.empty() ? -1 : 0);
+    status(dlg, state.visible.empty() ? L"No model found for that ID. Try a model file ID directly."
+                                      : L"Choose a variant to preview.");
+    return !state.visible.empty();
 }
 
 void apply(HWND dlg) {
-    HWND variant = GetDlgItem(dlg, IDC_VARIANT);
-    if (SendMessageW(variant, CB_GETCURSEL, 0, 0) == CB_ERR && !findModels(dlg)) return;
-    const auto slot = selectedSlot(dlg);
-    auto index = SendMessageW(variant, CB_GETCURSEL, 0, 0);
+    auto& state = editor(dlg);
+    auto index = int(SendDlgItemMessageW(dlg, IDC_VARIANT, LB_GETCURSEL, 0, 0));
+    if (index < 0 && state.visible.empty() && !findModels(dlg)) return;
+    if (index < 0) {
+        index = 0;
+        SendDlgItemMessageW(dlg, IDC_VARIANT, LB_SETCURSEL, index, 0);
+    }
+    if (size_t(index) >= state.visible.size()) return;
+    const auto& choice = *state.visible[index];
+    const auto slot = choice.slot;
+    const auto current = view::equipped(slot);
+    // Switching to another skin starts with its own defaults. Reapplying
+    // attachment settings to the same piece keeps all chosen channels.
     view::Equipment item;
-    item.fileId = uint32_t(SendMessageW(variant, CB_GETITEMDATA, index, 0));
-    item.color = view::equipped(slot).color;
-    item.socket = selectedBone(dlg, IDC_SOCKET, view::bone_names());
-    if (item.fileId == view::equipped(slot).fileId)
-        item.grip = selectedBone(dlg, IDC_GRIP, view::equipment_bone_names(slot));
-    item.baseAtlas = GetDlgItemInt(dlg, IDC_ATLAS, nullptr, FALSE);
-    item.normalAtlas = GetDlgItemInt(dlg, IDC_NORMAL, nullptr, FALSE);
+    if (current.fileId == choice.file && state.worn[int(slot)].skin == choice.skin) item = current;
+    item.fileId = choice.file;
+    item.skinId = choice.skin;
+    if (selectedSlot(dlg) == slot) {
+        item.socket = selectedBone(dlg, IDC_SOCKET, view::bone_names());
+        if (item.fileId == current.fileId)
+            item.grip = selectedBone(dlg, IDC_GRIP, view::equipment_bone_names(slot));
+        item.baseAtlas = GetDlgItemInt(dlg, IDC_ATLAS, nullptr, FALSE);
+        item.normalAtlas = GetDlgItemInt(dlg, IDC_NORMAL, nullptr, FALSE);
+    }
     std::string error;
     auto old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
     bool ok = view::equip(g_app->data_gw2, slot, item, error);
     SetCursor(old);
     if (ok) {
+        state.worn[int(slot)] = choice;
         populateSlots(dlg, slot);
-        bones(dlg, IDC_GRIP, L"Automatic grip or model origin", view::equipment_bone_names(slot), item.grip);
-        EnableWindow(GetDlgItem(dlg, IDC_UNEQUIP), TRUE);
-        if (SendDlgItemMessageW(dlg, IDC_SOURCE, CB_GETCURSEL, 0, 0) == 4)
-            number(dlg, IDC_ASSET_ID, item.fileId);
-        updateColors(dlg);
+        selectSlot(dlg, false);
         refresh();
     }
-    status(dlg, core::from_ascii(ok ? view::last_status() : error));
+    status(dlg, ok ? choice.name + L"   " + core::from_ascii(view::last_status()) : core::from_ascii(error));
 }
 
 // A standalone skeleton has no base meshes to hide. Collapse the empty
@@ -291,6 +600,13 @@ void layoutBaseControls(HWND dlg, bool show) {
 }
 
 void updateCharacter(HWND dlg) {
+    auto& state = editor(dlg);
+    SendDlgItemMessageW(dlg, IDC_CHARACTER_MODE, CB_SETCURSEL, int(view::character_mode()), 0);
+    EnableWindow(GetDlgItem(dlg, IDC_CHARACTER_MODE), view::character_race() >= 0);
+    state.visible.clear();
+    state.worn = {};
+    state.wardrobe = buildWardrobe(g_app->data_gw2, g_app->api,
+        *extract::composite::catalog(g_app->data_gw2), view::character_race());
     layoutBaseControls(dlg, view::base_draw_count() > 0);
     SendDlgItemMessageW(dlg, IDC_BODY, LB_RESETCONTENT, 0, 0);
     for (int i = 0; i < view::base_draw_count(); ++i) {
@@ -317,6 +633,7 @@ void updateCharacter(HWND dlg) {
 
 void standalone(bool on) {
     g_app->character_preview = on;
+    SetWindowTextW(g_app->hwnd_character, L"Character...");
     SetWindowTextW(g_app->hwnd_mode_gw2bgfx, on ? L"Back to archive" : L"Game 1:1");
 }
 
@@ -344,13 +661,33 @@ void buildCharacter(HWND dlg) {
 }
 
 void resolvePreview(HWND dlg, bool completed = false) {
-    if (findModels(dlg, completed) &&
-        SendDlgItemMessageW(dlg, IDC_VARIANT, CB_GETCOUNT, 0, 0) == 1) apply(dlg);
+    showAdvanced(dlg, false);
+    if (findModels(dlg, completed) && editor(dlg).visible.size() == 1) apply(dlg);
 }
+
+void showEditor(bool mount);
 
 INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_INITDIALOG: {
+        SetWindowLongPtrW(dlg, DWLP_USER, reinterpret_cast<LONG_PTR>(new Editor));
+        if (GetDlgItem(dlg, IDC_MOUNT_NAME)) {
+            editor(dlg).mount = true;
+            auto name = g_app->api.labels.find(g_app->current_mft_index + 1);
+            SetDlgItemTextW(dlg, IDC_MOUNT_NAME, name == g_app->api.labels.end() ? L"Mount" : name->second.c_str());
+            channels(dlg);
+            updateColors(dlg);
+            status(dlg, L"Choose a dye channel or recolor the whole mount. Reset restores the selected defaults.");
+            return TRUE;
+        }
+        RECT heights{0, 0, 0, 23};
+        MapDialogRect(dlg, &heights);
+        SendDlgItemMessageW(dlg, IDC_VARIANT, LB_SETITEMHEIGHT, 0, heights.bottom);
+        RECT parts{};
+        GetClientRect(GetDlgItem(dlg, IDC_PARTS), &parts);
+        SendDlgItemMessageW(dlg, IDC_PARTS, LB_SETITEMHEIGHT, 0, parts.bottom / std::size(slots));
+        for (auto mode : {L"Full", L"Plain", L"Wireframe", L"Shader", L"Game 1:1"})
+            SendDlgItemMessageW(dlg, IDC_CHARACTER_MODE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(mode));
         SendDlgItemMessageW(dlg, IDC_ASSET_ID, EM_SETLIMITTEXT, 127, 0);
         for (auto name : {L"Model file", L"Skin", L"Outfit", L"Item", L"Wardrobe"})
             SendDlgItemMessageW(dlg, IDC_SOURCE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
@@ -371,10 +708,18 @@ INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_DRAWITEM: {
         const auto& button = *reinterpret_cast<DRAWITEMSTRUCT*>(lp);
+        if (button.CtlID == IDC_DYE_CHANNEL) {
+            if (GetWindowLongPtrW(dlg, DWLP_USER)) drawChannel(dlg, button);
+            return TRUE;
+        }
+        if (button.CtlID == IDC_PARTS || button.CtlID == IDC_VARIANT) {
+            drawRow(dlg, button);
+            return TRUE;
+        }
         bool skin;
         COLORREF color;
         if (!swatch(int(button.CtlID), skin, color)) return FALSE;
-        const auto active = skin ? view::skin_color() : view::equipped(selectedSlot(dlg)).color;
+        const auto active = activeColor(dlg, skin);
         RECT r = button.rcItem;
         FillRect(button.hDC, &r, GetSysColorBrush(COLOR_BTNFACE));
         if (button.itemState & ODS_DISABLED) color = GetSysColor(COLOR_3DLIGHT);
@@ -398,50 +743,63 @@ INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
         switch (LOWORD(wp)) {
+        case IDC_CHARACTER_MODE:
+            if (HIWORD(wp) == CBN_SELCHANGE) {
+                const auto mode = SendDlgItemMessageW(dlg, IDC_CHARACTER_MODE, CB_GETCURSEL, 0, 0);
+                if (!view::set_character_mode(view::CharacterMode(mode))) {
+                    SendDlgItemMessageW(dlg, IDC_CHARACTER_MODE, CB_SETCURSEL, int(view::character_mode()), 0);
+                    status(dlg, core::from_ascii(view::last_status()));
+                }
+                refresh();
+            }
+            break;
         case IDC_PARTS:
             if (HIWORD(wp) == LBN_SELCHANGE) selectSlot(dlg);
             break;
         case IDC_SOURCE:
-            if (HIWORD(wp) == CBN_SELCHANGE) {
-                SendDlgItemMessageW(dlg, IDC_VARIANT, CB_RESETCONTENT, 0, 0);
-                if (SendDlgItemMessageW(dlg, IDC_SOURCE, CB_GETCURSEL, 0, 0) == 4)
-                    showWardrobe(dlg);
-                else {
-                    number(dlg, IDC_ASSET_ID, 0);
-                }
-            }
+            if (HIWORD(wp) == CBN_SELCHANGE) resetSource(dlg, source(dlg));
             break;
         case IDC_ASSET_ID:
-            if (HIWORD(wp) == EN_CHANGE) {
-                auto input = lookupInput(dlg);
-                if (input.skinLink) {
+            if (HIWORD(wp) == EN_CHANGE && !editor(dlg).changing) {
+                showAdvanced(dlg, false);
+                if (characterLookup(query(dlg)).skinLink) {
                     SendDlgItemMessageW(dlg, IDC_SOURCE, CB_SETCURSEL, 1, 0);
-                    status(dlg, L"Skin " + std::to_wstring(input.id) + L". Click Find to preview.");
-                } else if (SendDlgItemMessageW(dlg, IDC_SOURCE, CB_GETCURSEL, 0, 0) == 4) {
-                    // Wardrobe navigation writes the equipped file ID here.
-                    // Only manual changes should leave wardrobe browsing.
-                    if (input.id == view::equipped(selectedSlot(dlg)).fileId &&
-                        (input.id || !GetWindowTextLengthW(GetDlgItem(dlg, IDC_ASSET_ID)))) break;
-                    SendDlgItemMessageW(dlg, IDC_SOURCE, CB_SETCURSEL, 0, 0);
+                    EnableWindow(GetDlgItem(dlg, IDC_ALL_SLOTS), FALSE);
+                    status(dlg, L"Click Find to preview this skin link.");
+                } else if (source(dlg) == wardrobeSource) {
+                    showWardrobe(dlg);
+                    break;
                 }
-                SendDlgItemMessageW(dlg, IDC_VARIANT, CB_RESETCONTENT, 0, 0);
+                editor(dlg).visible.clear();
+                displayRows(dlg);
             }
+            break;
+        case IDC_ALL_SLOTS:
+            showAdvanced(dlg, false);
+            showWardrobe(dlg);
+            break;
+        case IDC_ADVANCED:
+            showAdvanced(dlg, IsDlgButtonChecked(dlg, IDC_ADVANCED) == BST_CHECKED);
+            break;
+        case IDC_DYE_CHANNEL:
+            if (HIWORD(wp) == CBN_SELCHANGE) updateColors(dlg);
             break;
         case IDC_RACE:
             if (HIWORD(wp) == CBN_SELCHANGE)
                 status(dlg, L"Build / reset replaces the character and its colors with the selected rig.");
             break;
         case IDC_VARIANT:
-            if (HIWORD(wp) == CBN_SELENDOK) apply(dlg);
+            if (HIWORD(wp) == LBN_SELCHANGE) apply(dlg);
             break;
         case IDC_PREV_SKIN:
         case IDC_NEXT_SKIN: {
             auto list = GetDlgItem(dlg, IDC_VARIANT);
-            int count = int(SendMessageW(list, CB_GETCOUNT, 0, 0));
+            int count = int(editor(dlg).visible.size());
             if (count <= 0) { resolvePreview(dlg); break; }
-            int i = int(SendMessageW(list, CB_GETCURSEL, 0, 0));
+            int i = int(SendMessageW(list, LB_GETCURSEL, 0, 0));
             int step = LOWORD(wp) == IDC_PREV_SKIN ? -1 : 1;
-            SendMessageW(list, CB_SETCURSEL, (i + count + step) % count, 0);
+            if (i < 0 && step < 0) i = 0;
+            SendMessageW(list, LB_SETCURSEL, (i + count + step) % count, 0);
             apply(dlg);
             break;
         }
@@ -493,6 +851,10 @@ INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             refresh();
             break;
         }
+        case IDC_ATTACH:
+            DestroyWindow(dlg);
+            showEditor(false);
+            break;
         case IDCANCEL: DestroyWindow(dlg); break;
         default: return FALSE;
         }
@@ -502,6 +864,10 @@ INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
         if (g_app) g_app->character_dialog = nullptr;
         return TRUE;
+    case WM_NCDESTROY:
+        delete reinterpret_cast<Editor*>(GetWindowLongPtrW(dlg, DWLP_USER));
+        SetWindowLongPtrW(dlg, DWLP_USER, 0);
+        break;
     }
     return FALSE;
 }
@@ -525,6 +891,8 @@ void open_character_dialog(bool startNew) {
     if (!g_app->dat_loaded) do_open_file(g_app->hwnd_main);
     if (!g_app->dat_loaded) return;
     TabCtrl_SetCurSel(g_app->hwnd_tab, int(MiddleTab::Preview));
+    if (startNew && g_app->character_dialog && editor(g_app->character_dialog).mount)
+        DestroyWindow(g_app->character_dialog);
     if (g_app->character_dialog) {
         relayout();
         SetForegroundWindow(g_app->character_dialog);
@@ -565,7 +933,13 @@ void open_character_dialog(bool startNew) {
     SendMessageW(g_app->hwnd_mode_gw2bgfx, BM_SETCHECK, BST_CHECKED, 0);
     relayout();
     sync_bgfx_view();
-    g_app->character_dialog = CreateDialogParamW(g_hinstance, MAKEINTRESOURCEW(IDD_CHARACTER),
+    showEditor(!startNew && view::has_mount_dyes());
+}
+
+namespace {
+void showEditor(bool mount) {
+    auto resource = mount ? IDD_MOUNT : IDD_CHARACTER;
+    g_app->character_dialog = CreateDialogParamW(g_hinstance, MAKEINTRESOURCEW(resource),
                                                  g_app->hwnd_main, characterProc, 0);
     if (auto dlg = g_app->character_dialog) {
         // Put the editor alongside the character instead of covering the viewport.
@@ -588,4 +962,5 @@ void open_character_dialog(bool startNew) {
     } else MessageBoxW(g_app->hwnd_main, L"Could not load the character dialog.", L"Character", MB_ICONERROR);
 }
 
+} // namespace
 } // namespace castlemist::ui

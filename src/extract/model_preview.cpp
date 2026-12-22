@@ -4,6 +4,7 @@
 #include "internal.h"
 #include "castlemist/extract/model_effects.h"
 #include "castlemist/extract/composite.h"
+#include "castlemist/extract/dye.h"
 
 #include <algorithm>
 #include <cmath>
@@ -160,6 +161,7 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
         return atlases[channel];
     };
 
+    std::optional<MountDyes> mount;
     // Materials: decode textures, classify diffuse vs normal, detect effects.
     for (const auto& m : model.materials) {
         ModelMaterialCPU mat;
@@ -215,6 +217,17 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
             gm = extract_game_material(dat, tpl, m, textures, matIsEffect);
         }
         if (gm.ok) {
+            for (const auto& uniform : gm.psUniforms) {
+                int row = mount_dye_row(uniform.name);
+                if (row < 0 || !base_id) continue;
+                if (!mount) mount = MountDyes{db::default_dyes(base_id, L"")};
+                if (auto value = mount->row(row)) {
+                    GameConstOverride dye;
+                    dye.byteOff = uniform.byteOff;
+                    std::copy(value->begin(), value->end(), dye.value);
+                    gm.psConsts.push_back(dye);
+                }
+            }
             // Prefer the diffuse/albedo texture the real PS actually samples
             // (resolved from its own sampler bindings) over the "biggest
             // non-normal-format texture this material references" guess

@@ -27,12 +27,18 @@ void on_resize(int, int) {}
 bool set_model(Gw2Dat&, uint32_t, std::string& error) { error = kUnavailable; return false; }
 void clear_model() {}
 bool has_model() { return false; }
+CharacterMode character_mode() { return CharacterMode::Game; }
+bool set_character_mode(CharacterMode) { return false; }
 bool equip(Gw2Dat&, Slot, const Equipment&, std::string& error) { error = kUnavailable; return false; }
 void unequip(Slot) {}
 Equipment equipped(Slot) { return {}; }
 COLORREF skin_color() { return CLR_INVALID; }
 void set_skin_color(COLORREF) {}
 bool can_color(Slot) { return false; }
+unsigned dye_mask(Slot) { return 0; }
+bool has_mount_dyes() { return false; }
+extract::DyeColors mount_colors() { return extract::original_colors; }
+void set_mount_colors(const extract::DyeColors&) {}
 std::vector<std::wstring> character_races(Gw2Dat&) { return {}; }
 std::vector<WardrobeEntry> wardrobe(int, Slot) { return {}; }
 uint32_t wardrobe_variant(uint32_t file) { return file; }
@@ -106,6 +112,8 @@ const std::string& last_status() { return kUnavailable; }
 #include "gr_fvf.h"
 #include "gr_token.h"
 #include "detail/equipment.h"
+#include "detail/cloth_geometry.h"
+#include "detail/character_preview.h"
 #include "detail/composite.h"
 
 using namespace gw2bgfx;
@@ -238,6 +246,8 @@ struct Draw {
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
     std::vector<BgfxBlobUniform> vsU, psU;
     std::vector<TextureBinding> textures;
+    bool packedNormal = false;
+    bgfx::TextureHandle diffuse = BGFX_INVALID_HANDLE, normal = BGFX_INVALID_HANDLE;
     bool visible = true;
     uint64_t visBone = 0;
     bool particles = false;
@@ -312,6 +322,8 @@ struct Part {
     std::vector<uint8_t> diffuse;
     std::vector<detail::Region> skinRegions;
     bool colorable = false;
+    unsigned dyeMask = 0;
+    std::optional<extract::MountDyes> mount;
     int socket = -1, grip = -1;
     mdl::Skeleton rig;
     std::vector<granny::PoseBone> bones;
@@ -340,6 +352,8 @@ struct State {
     std::vector<std::pair<Part*, Draw*>> ordered;
     std::shared_ptr<const detail::Catalog> catalog = std::make_shared<detail::Catalog>();
     int race = -1;
+    CharacterMode mode = CharacterMode::Game;
+    detail::CharacterPreview preview;
     COLORREF skinColor = CLR_INVALID;
     bool timeDependent = false;
     bool hasParticles = false;
@@ -482,6 +496,8 @@ Part::~Part() {
 
 void destroyDraws() {
     g.race = -1;
+    if (g.mode == CharacterMode::Wireframe) bgfx::setDebug(BGFX_DEBUG_NONE);
+    g.mode = CharacterMode::Game;
     g.skinColor = CLR_INVALID;
     g.timeDependent = false;
     g.hasParticles = false;
@@ -694,6 +710,7 @@ bool initialize(HWND target_window) {
 void shutdown() {
     if (!g.inited) return;
     destroyDraws();
+    g.preview.release();
     for (auto& kv : g.uniforms)
         if (bgfx::isValid(kv.second)) bgfx::destroy(kv.second);
     g.uniforms.clear();
@@ -1096,6 +1113,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
 
         Draw d;
         d.visBone = gs.visBone;
+        d.packedNormal = (gs.fvf & (GR_FVF_TANGENT_FRAME | GR_FVF_NORMAL_COMPRESSED)) != 0;
         d.meshIndex = particle ? mesh : gs.sourceIndex;
         d.sortLayer = mat->sortLayer;
         d.sortOrder = mat->sortOrder;
@@ -1153,6 +1171,10 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                         }
                         trace("  %s slot %u material index %u file %u%s sampler 0x%X\n", stage, slot,
                               s.textureIndex, fileId, h.idx == g.texWhite.idx ? " (white stand-in)" : "", flags);
+                        if (stage[0] == 'P') {
+                            if (channel == 0 || (channel < 0 && s.textureIndex == 0)) d.diffuse = h;
+                            if (channel == 1) d.normal = h;
+                        }
                         // Skin shaders multiply the backlight by the green
                         // channel of the last mask (after specular or glow).
                         if (stage[0] == 'P' && (slot == 3 || slot == 4) &&
@@ -1297,7 +1319,11 @@ void orderDraws() {
         g.rigidDraws += part.rigid;
     };
     if (g.body) append(*g.body);
-    for (auto& [slot, part] : g.parts) append(*part);
+    for (auto& [slot, part] : g.parts) {
+        // Retain the underlying armor and its dyes while previewing a full outfit.
+        if (g.parts.contains(Slot::Outfit) && slot >= Slot::Shoulders && slot <= Slot::Boots) continue;
+        append(*part);
+    }
     auto key = [](const Draw& d) {
         const int pass = (d.state & BGFX_STATE_BLEND_MASK) ? 2 : d.samplesScene ? 1 : 0;
         return std::tuple{pass, d.sortLayer, d.sortOrder};
@@ -1316,6 +1342,16 @@ std::vector<std::wstring> character_races(Gw2Dat& dat) {
 }
 
 int character_race() { return g.race; }
+
+CharacterMode character_mode() { return g.mode; }
+
+bool set_character_mode(CharacterMode mode) {
+    if (!g.inited || g.race < 0 || mode < CharacterMode::Full || mode > CharacterMode::Game) return false;
+    if (mode <= CharacterMode::Wireframe && !g.preview.prepare(g.status)) return false;
+    bgfx::setDebug(mode == CharacterMode::Wireframe ? BGFX_DEBUG_WIREFRAME : BGFX_DEBUG_NONE);
+    g.mode = mode;
+    return true;
+}
 
 uint32_t wardrobe_variant(uint32_t file) {
     if (g.race < 0 || g.race >= int(g.catalog->races.size()) || !file) return file;
@@ -1364,7 +1400,8 @@ void buildAtlas(Gw2Dat& dat, Part& part, const detail::Component& piece, int rac
     for (int channel = 0; channel < (glow ? 3 : 2); ++channel) {
         if ((channel == 0 && part.item.baseAtlas) || (channel == 1 && part.item.normalAtlas)) continue;
         auto layer = extract::composite::assemble(dat, *g.catalog, piece, race, channel,
-                                                  equipped(Slot::Face).fileId, part.item.color == CLR_INVALID);
+                                                  equipped(Slot::Face).fileId, part.item.color == CLR_INVALID,
+                                                  part.item.skinId, part.item.dyes);
         auto& atlas = layer.texture.rgba;
         if (atlas.empty()) continue;
         trace(" composite %s file %u channel %d base %u\n", detail::componentName(piece.token).c_str(),
@@ -1372,6 +1409,9 @@ void buildAtlas(Gw2Dat& dat, Part& part, const detail::Component& piece, int rac
         if (channel == 0) {
             part.skinRegions = std::move(layer.skin);
             part.colorable = !layer.equipment.empty();
+            if (part.colorable && piece.type >= 8)
+                for (size_t i = 0; i < piece.dye_masks.size(); ++i)
+                    if (piece.dye_masks[i]) part.dyeMask |= 1u << i;
             tintRegions(atlas, layer.equipment, part.item.color, false);
         }
         if (channel == 0 && !part.skinRegions.empty()) {
@@ -1397,6 +1437,19 @@ void set_skin_color(COLORREF color) {
 bool can_color(Slot slot) {
     auto it = g.parts.find(slot);
     return it != g.parts.end() && it->second->colorable;
+}
+
+unsigned dye_mask(Slot slot) {
+    auto it = g.parts.find(slot);
+    return it == g.parts.end() ? 0 : it->second->dyeMask;
+}
+
+bool has_mount_dyes() { return g.body && g.body->mount.has_value(); }
+extract::DyeColors mount_colors() {
+    return has_mount_dyes() ? g.body->mount->colors : extract::original_colors;
+}
+void set_mount_colors(const extract::DyeColors& colors) {
+    if (has_mount_dyes()) g.body->mount->colors = colors;
 }
 
 static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& error) {
@@ -1545,6 +1598,14 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
         g.status = error;
         return false;
     }
+    for (const auto& draw : body->draws) {
+        if (std::any_of(draw.psU.begin(), draw.psU.end(), [](const auto& u) {
+                return extract::mount_dye_row(u.name) >= 0;
+            })) {
+            body->mount = extract::MountDyes{db::default_dyes(mft_index + 1, L"")};
+            break;
+        }
+    }
     g.body = std::move(body);
     g.race = race;
     orderDraws();
@@ -1571,16 +1632,25 @@ bool create_character(Gw2Dat& dat, int race, std::string& error) {
     if (race < 0 || race >= int(g.catalog->races.size())) { error = "Unknown character rig."; return false; }
     const auto& config = g.catalog->races[race];
     const uint32_t base = get_by_base_id(dat, config.skeleton);
+    const auto previous = g.mode;
     if (!base || !loadBase(dat, base - 1, race, error)) return false;
+    if (previous != CharacterMode::Game) set_character_mode(previous);
     // A matching set is available on each of the playable rigs. Keep the
     // face separate so it can be replaced without replacing the helmet.
     std::string warnings;
-    for (Slot slot : {Slot::Face, Slot::Chest, Slot::Legs, Slot::Boots, Slot::Gloves,
+    for (Slot slot : {Slot::Face, Slot::Ears, Slot::Chest, Slot::Legs, Slot::Boots, Slot::Gloves,
                       Slot::Shoulders, Slot::Head}) {
         auto options = wardrobe(race, slot);
+        if (slot == Slot::Ears) {
+            // Charr store the horns and both pairs of ears in a single component.
+            const auto preferred = config.name.starts_with(L"Charr") ? "cappedhornea" : "defaultea";
+            auto first = std::find_if(options.begin(), options.end(),
+                                      [&](const auto& o) { return o.name == preferred; });
+            if (first != options.end()) std::iter_swap(first, options.begin());
+        }
         bool loaded = false;
         for (auto& choice : options) {
-            if (slot != Slot::Face && !choice.name.starts_with("chaintvabi")) continue;
+            if (slot != Slot::Face && slot != Slot::Ears && !choice.name.starts_with("chaintvabi")) continue;
             Equipment item;
             item.fileId = choice.fileId;
             std::string reason;
@@ -1623,8 +1693,11 @@ bool equip(Gw2Dat& dat, Slot slot, const Equipment& item, std::string& error) {
         mdl::Extractor ex(bytes, *tpl);
         auto model = ex.extract();
         auto geosets = ex.extractGeosetsRaw();
-        if (geosets.empty()) { error = "This file has no model geometry."; return false; }
         resolveRig(dat, *tpl, model, part->rig, part->bones);
+        if (slot == Slot::Hair) detail::appendCloth(model, geosets, "Head");
+        if (slot == Slot::Back && detail::find_bone(part->bones, "bone:COGCape") >= 0)
+            detail::appendCloth(model, geosets, "COGCape");
+        if (geosets.empty()) { error = "This file has no model geometry."; return false; }
         part->visibility.rest = model.restVisibility();
         if (detail::socket_slot(slot) || !item.socket.empty()) {
             part->socket = item.socket.empty() ? detail::socket_bone(g.poseBones, slot, false)
@@ -1693,8 +1766,19 @@ bool equip(Gw2Dat& dat, Slot slot, const Equipment& item, std::string& error) {
         g.status += "Bound to character skeleton";
     }
     trace(" %s\n", g.status.c_str());
+    const bool newFace = slot == Slot::Face && equipped(slot).fileId != item.fileId;
     g.parts[slot] = std::move(part);
     orderDraws();
+    if (newFace) {
+        // Scalp, ears and helmets can sample the face region of their own atlas.
+        const auto faceStatus = g.status;
+        for (auto dependent : {Slot::Hair, Slot::Ears, Slot::Head}) {
+            const auto worn = equipped(dependent);
+            std::string reason;
+            if (worn.fileId) equip(dat, dependent, worn, reason);
+        }
+        g.status = faceStatus;
+    }
     return true;
 }
 
@@ -1961,13 +2045,15 @@ void render() {
         if (g.body) advanceParticles(*g.body, dt, phase);
         for (auto& [slot, part] : g.parts) advanceParticles(*part, dt, phase);
     }
-    const bool captureScene = std::any_of(g.ordered.begin(), g.ordered.end(), [](const auto& pair) {
+    const bool inspect = g.mode <= CharacterMode::Wireframe;
+    const bool captureScene = !inspect && std::any_of(g.ordered.begin(), g.ordered.end(), [](const auto& pair) {
         return pair.second->visible && pair.second->samplesScene;
     }) && prepareOpaqueScene();
     std::vector<float> palette;
     for (const auto& [part, draw] : g.ordered) {
         const Draw& d = *draw;
         if (!d.visible || (d.samplesScene && !captureScene)) continue;
+        if (d.particles && (g.mode == CharacterMode::Plain || g.mode == CharacterMode::Wireframe)) continue;
         if (!d.particles && !part->overrides.shown(uint32_t(d.meshIndex), d.visBone, activeVisibility(*part), phase))
             continue;
         const bool attached = part->socket >= 0;
@@ -2004,6 +2090,36 @@ void render() {
               (unsigned long long)(state & BGFX_STATE_BLEND_MASK),
               (unsigned long long)(state & BGFX_STATE_BLEND_EQUATION_MASK));
 
+        // Both vertex programs take a transposed world-space palette indexed
+        // by the mesh binding table. Only upload slots used by this mesh.
+        auto uploadPalette = [&](bgfx::UniformHandle handle, size_t limit) {
+            const size_t used = std::min(d.boneSlots.size(), limit);
+            const size_t count = std::max<size_t>(1, used);
+            palette.resize(count * 16);
+            for (size_t i = 0; i < count; ++i) {
+                float combined[16];
+                surfaceMatrix(i < used ? d.boneSlots[i] : d.rigidBone, combined);
+                bx::mtxTranspose(palette.data() + i * 16, combined);
+            }
+            bgfx::setUniform(handle, palette.data(), uint16_t(count));
+        };
+        if (inspect && !d.particles) {
+            auto& preview = g.preview;
+            uploadPalette(preview.bones, 255);
+            const bool normal = bgfx::isValid(d.normal) && d.normal.idx != g.texWhite.idx;
+            const float settings[] = {float(d.skinned), float(d.packedNormal), float(normal), float(g.mode)};
+            bgfx::setUniform(preview.settings, settings);
+            bgfx::setUniform(preview.transform, viewProjT);
+            bgfx::setTexture(0, preview.albedo, bgfx::isValid(d.diffuse) ? d.diffuse : g.texWhite);
+            bgfx::setTexture(1, preview.normal, normal ? d.normal : g.texWhite);
+            bgfx::setVertexBuffer(0, d.vb);
+            bgfx::setIndexBuffer(d.ib, 0, d.indexCount);
+            bgfx::setState(g.mode == CharacterMode::Full ? state :
+                BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL);
+            bgfx::submit(kPreviewView, preview.program);
+            continue;
+        }
+
         auto setAll = [&](const char* stage, const std::vector<BgfxBlobUniform>& list) {
             for (const auto& u : list) {
                 if (u.isSampler()) continue;
@@ -2025,36 +2141,7 @@ void render() {
                 // full 255 when the shader asked for fewer would overrun its
                 // constant buffer.
                 if (u.name == "grbones") {
-                    // Upload only the slots this geoset can actually address, not
-                    // the declared 255. A vertex's GROUP index cannot exceed the
-                    // geoset's own binding count -- verified across every mesh of
-                    // fileIds 1634661/562804/904350, and the invariant the engine
-                    // itself leans on when it drops GR_FVF_GROUP past 255.
-                    //
-                    // Real geosets use 2..55 slots, so sending 255 mat4s meant
-                    // ~16 KB per draw per frame of matrices no shader would ever
-                    // read -- around 147 KB a frame on a 9-draw model, every
-                    // frame, while the UI thread was already the bottleneck.
-                    const uint16_t cap = std::max<uint8_t>(1, u.num);
-                    const size_t n = std::min<size_t>(d.boneSlots.size(), cap);
-                    const uint16_t num = (uint16_t)std::max<size_t>(1, n);
-                    palette.assign((size_t)num * 16, 0.0f);
-                    for (size_t s = 0; s < (size_t)num; ++s) {
-                        float* m = palette.data() + s * 16;
-                        const int bone = (s < n) ? d.boneSlots[s] : -1;
-                        // Row-vector chain: bindPos * InverseBind * AnimatedWorld
-                        // * world == render space. An unposed or unresolved slot
-                        // contributes identity for the first two, leaving `world`
-                        // -- which is exactly what keeps a bind-pose skinned mesh
-                        // under the trackball instead of pinned in place.
-                        float combined[16];
-                        surfaceMatrix(bone, combined);
-                        // Transposed last, because GW2's HLSL multiplies
-                        // mul(M, v) -- the same reason World/ViewProjection go up
-                        // transposed above.
-                        bx::mtxTranspose(m, combined);
-                    }
-                    bgfx::setUniform(h, palette.data(), num);
+                    uploadPalette(h, std::max<uint8_t>(1, u.num));
                     continue;
                 }
                 if (u.name == "CameraPosition") {
@@ -2077,6 +2164,15 @@ void render() {
                     setVec4(screenDims, "viewport");
                     continue;
                 }
+                if (part->mount) {
+                    int row = extract::mount_dye_row(u.name);
+                    if (row >= 0) {
+                        if (auto value = part->mount->row(row)) {
+                            setVec4(value->data(), "mount dye");
+                            continue;
+                        }
+                    }
+                }
                 const auto mc = d.matConsts.find(u.constantToken);
                 if (u.type() == 2 && u.num <= 1 && mc != d.matConsts.end() && mc->second) {
                     // With a solid white mask the offline reflection cube
@@ -2094,6 +2190,16 @@ void render() {
                 auto eg = kEngineUniforms.find(u.name);
                 if (eg != kEngineUniforms.end()) {
                     Vec4 value = eg->second;
+                    // Shader uses the material programs with a neutral preview
+                    // light. Game 1:1 keeps the measured paper-doll rig.
+                    if (g.mode == CharacterMode::Shader) {
+                        if (u.name == "shRed" || u.name == "shGreen" || u.name == "shBlue")
+                            value = {{0, .13f, 0, .64f}};
+                        else if (u.name == "shSun" || u.name == "shSunData")
+                            value = {{-.4f, .62f, -.675f, 0}};
+                        else if (u.name == "shSunColor") value = {{.78f, .76f, .72f, 1}};
+                        else if (u.name == "BacklightColor") value = {{.45f, .45f, .45f, 1}};
+                    }
                     if (u.name == "shRed" || u.name == "shGreen" || u.name == "shBlue" ||
                         u.name == "shSunColor" || u.name == "BacklightColor")
                         for (float& v : value.v) v *= render::light_intensity();

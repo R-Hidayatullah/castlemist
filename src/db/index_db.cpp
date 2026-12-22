@@ -98,6 +98,8 @@ ApiCatalog load_api_catalog() {
                 WHERE c.base_id=f.base_id AND c.fourcc='GEOM'),
     )";
     sql += roles ? "a.role" : "''";
+    sql += table_has_column("api_objects", "equipment_kind") ? ",o.equipment_kind" : ",''";
+    sql += table_has_column("api_objects", "skin_id") ? ",o.skin_id" : ",0";
     sql += R"(
         FROM api_objects o LEFT JOIN api_assets a USING(type,data_id)
         LEFT JOIN file_ids f USING(file_id) LEFT JOIN entries e USING(base_id)
@@ -119,8 +121,16 @@ ApiCatalog load_api_catalog() {
                 auto role = static_cast<const wchar_t*>(sqlite3_column_text16(st, 6));
                 if (added && role && *role) it->second.append(L" [").append(role).append(L"]");
             }
-            if (type == 35 && sqlite3_column_int(st, 5))
-                catalog.item_models[id].push_back(uint32_t(sqlite3_column_int64(st, 4)));
+            const auto file = uint32_t(sqlite3_column_int64(st, 4));
+            if (type == 35 || type == 51 || type == 66 || type == 302) {
+                if (std::strcmp(col_text(st, 6), "icon") == 0)
+                    catalog.icons.try_emplace(ApiCatalog::key(type, id), file);
+                if (type != 302 && sqlite3_column_int(st, 5)) {
+                    auto skin = type == 66 ? id : uint32_t(sqlite3_column_int64(st, 8));
+                    catalog.equipment.push_back({type, id, skin, file, base, col_text(st, 7)});
+                    if (type == 35) catalog.item_models[id].push_back(file);
+                }
+            }
         }
     }
     sqlite3_finalize(st);
@@ -147,16 +157,18 @@ std::wstring api_references(uint32_t base_id) {
     return result;
 }
 
-DyeSlots default_dyes(uint32_t model_base, const std::wstring& race) {
+DyeSlots default_dyes(uint32_t model_base, const std::wstring& race, uint32_t skin_id) {
     DyeSlots slots{};
     // Use the same first skin as the list. A race override replaces the
     // entire array, including null slots. Never combine two skins' palettes.
     const char* sql = R"(
         WITH skin AS (
-            SELECT o.dyes FROM file_ids f CROSS JOIN api_assets a USING(file_id)
+            SELECT o.dyes, a.data_id FROM file_ids f CROSS JOIN api_assets a USING(file_id)
             JOIN api_objects o USING(type,data_id)
-            WHERE f.base_id=?1 AND a.type=66 AND o.dyes IS NOT NULL
-            ORDER BY a.data_id LIMIT 1
+            WHERE f.base_id=?1 AND a.type IN (66,302) AND o.dyes IS NOT NULL AND ?3=0
+            UNION ALL
+            SELECT dyes, data_id FROM api_objects WHERE type=66 AND data_id=?3 AND ?3<>0
+            ORDER BY 2 LIMIT 1
         ), shifts AS (
             SELECT s.key AS slot, json_extract(c.dyes, '$.' || json_extract(s.value,'$.material')) AS dye
             FROM skin, json_each(coalesce(json_extract(skin.dyes,'$.overrides.' || ?2),
@@ -172,6 +184,7 @@ DyeSlots default_dyes(uint32_t model_base, const std::wstring& race) {
     if (g_db && sqlite3_prepare_v2(g_db, sql, -1, &st, nullptr) == SQLITE_OK) {
         sqlite3_bind_int64(st, 1, model_base);
         sqlite3_bind_text16(st, 2, race.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(st, 3, skin_id);
         while (sqlite3_step(st) == SQLITE_ROW) {
             bool valid = true;
             for (int i = 1; i <= 5; ++i) {

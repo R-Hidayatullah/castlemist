@@ -44,6 +44,10 @@ inline int socket_bone(const std::vector<granny::PoseBone>& bones, Slot slot, bo
         int index = find_bone(bones, name);
         if (index >= 0) return index;
     }
+    // A fitted cape is authored in body space. Its own back holster is
+    // already at the shoulder blades. Align the two holsters exactly once.
+    if (weapon && slot == Slot::Back && find_bone(bones, "bone:COGCape") >= 0)
+        return find_bone(bones, "actionpoint:CHolsterBack");
     return -1;
 }
 

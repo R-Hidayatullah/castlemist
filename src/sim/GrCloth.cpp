@@ -114,11 +114,14 @@ void GrCloth::update(float dt,
         m_inertialAccum = glm::vec3(0.0f); // consumed (a1+564..572 cleared)
     }
 
-    if (m_params.computeNormals) {
-        recomputeNormals();
-        if (m_uvs.size() == m_pos.size() && !m_indices.empty())
-            recomputeTangentFrame();
-    }
+    if (m_params.computeNormals) rebuildSurfaceFrame();
+}
+
+void GrCloth::rebuildSurfaceFrame()
+{
+    recomputeNormals();
+    if (m_uvs.size() == m_pos.size() && !m_indices.empty())
+        recomputeTangentFrame();
 }
 
 // ---------------------------------------------------------------------------

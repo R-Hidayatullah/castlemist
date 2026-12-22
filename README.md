@@ -65,11 +65,12 @@ with known content types. Items also inherit their default skin's models.
 Files without a verified link stay unnamed. Importing replaces the API
 tables in one transaction.
 
-Include **skins/all_skins.json** (or **data/skins.json**) and
-**data/colors.json** for armor previews. The preview applies the skin's
-default dyes through its composite texture masks, including race overrides.
-An explicit character color takes priority. Missing masks or color data
-leave those areas in their original texture colors.
+Include **skins/all_skins.json** (or **data/skins.json**),
+**data/mounts__skins.json** and **data/colors.json** for default dyes.
+Reimport older dumps once to load mount palettes and equipment types.
+Armor uses the skin's dye masks and race overrides. Mounts use the
+material's dye channels in **Shader** and **Game 1:1**. Missing color
+data leaves the original texture or material settings in place.
 
 With Python 3 and a release build, run the first command to import an existing
 dump or the second to download and import fresh data under `dumps/gw2_data`.
@@ -97,9 +98,18 @@ The editor uses the **Game 1:1**
 bgfx surface and the archive's original AMAT shader binaries. It requires
 the pinned bgfx dependencies, a local archive and the packfile template.
 
-Choose a slot and use **<** and **>** to preview **Wardrobe** skins.
-Under **Preview colors**, use swatches or **Custom...** for the selected
-piece and skin tone. Each row has its own **Reset**. These are preview tints.
+Choose a slot and type part of a name in **Wardrobe**. Check **All slots**
+to search across equipment types. Select a row or use **<** and **>** to
+preview the filtered results. Icons come from the local archive. Pieces
+without a public name keep their component name and model ID. Open
+**Advanced** to adjust attachment bones or override texture atlases.
+
+Choose **Whole piece** or a dye channel, then a swatch or **Custom...**.
+**Reset** restores the selected channel or the entire piece. A different
+skin starts with its own defaults. Skin tone has a separate color row.
+For mounts, select the model in **Game 1:1** and click **Mount dyes...**.
+Choose **All channels** or an individual channel. Changes are preview-only.
+
 Try **Main hand** with model file `2596928` and press **Apply**. With the index
 open, paste a skin chat link such as `[&CqErAAA=]` into the ID field.
 The source switches to **Skin**. Click **Find** and use **<** and **>** to

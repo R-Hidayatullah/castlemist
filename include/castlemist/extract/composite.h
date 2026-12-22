@@ -1,6 +1,7 @@
 #pragma once
 
 #include "castlemist/core/packfile.h"
+#include "castlemist/extract/dye.h"
 #include "castlemist/extract/model_types.h"
 #include "castlemist/native/gw2dat.h"
 
@@ -18,6 +19,7 @@ struct Component {
     uint32_t model, overlap, color, normal;
     uint8_t type, layout;
     std::array<uint32_t, 4> dye_masks{};
+    uint32_t hideFlags = 0;
 };
 
 struct Race {
@@ -36,6 +38,16 @@ using Layout = std::array<std::vector<Region>, 16>;
 struct Catalog {
     std::vector<Layout> layouts;
     std::vector<Race> races;
+
+    // Public skins often reference just one rig's mesh. A matching
+    // component type and token identify the corresponding pieces on others.
+    template<class Visit>
+    void variants(const Component& piece, Visit visit) const {
+        for (const auto& race : races)
+            for (const auto& other : race.files)
+                if (other.type == piece.type && other.token == piece.token && other.model)
+                    visit(other);
+    }
 
     const Component* find(uint32_t file, int& race) const {
         auto search = [&](int i) -> const Component* {
@@ -122,6 +134,7 @@ inline Catalog readCatalog(const std::vector<uint8_t>& bytes) {
                             r.fileref(f+74), r.fileref(f+82), r.u8(f+8), r.u8(f+102)};
             for (size_t k = 0; k < entry.dye_masks.size(); ++k)
                 entry.dye_masks[k] = r.fileref(f+34+8*k);
+            entry.hideFlags = r.u32(f+94);
             if (entry.layout < out.layouts.size() && regionIndex(entry.type) >= 0)
                 race.files.push_back(entry);
         }
@@ -154,6 +167,7 @@ struct Atlas {
 std::shared_ptr<const Catalog> catalog(Gw2Dat& dat);
 const Component* findModel(Gw2Dat& dat, const Catalog& catalog, uint32_t base, int& race);
 Atlas assemble(Gw2Dat& dat, const Catalog& catalog, const Component& piece, int race,
-               int channel, uint32_t face = 0, bool use_default_dyes = true);
+               int channel, uint32_t face = 0, bool use_default_dyes = true,
+               uint32_t skin_id = 0, const DyeColors& colors = original_colors);
 
 } // namespace castlemist::extract::composite

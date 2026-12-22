@@ -6,9 +6,11 @@ Open **Tools > Character Creation...**. Choose the local `Gw2.dat` if prompted.
 The preview starts with HumanFemale. Pick one of the ten playable rigs under
 **Character and animation** and use **Build / reset** to change it. This
 loads the skeleton, face and a matching set of chain armor. Select an
-equipment slot and choose a model from **Wardrobe**, or use **<** and **>**
-to preview successive skins. Switching skins keeps the slot color. Remove the helmet
-to see a hairstyle. Use the clip list at the bottom and **Play**. The preview
+slot and type part of a name in **Wardrobe**. **All slots** searches the
+whole wardrobe. Click a result to equip it in the indicated slot, or use
+**<** and **>** to step through matches. Switching skins loads the new
+skin's defaults. Remove the helmet to see a hairstyle. Use the clip list
+at the top and **Play**. The preview
 accepts drag to orbit and the wheel to zoom.
 
 To use a rigged model as the starting point, open its MODL and click
@@ -18,9 +20,10 @@ toolbar. The **Base model** list hides original draws so that an existing
 weapon or outfit can be replaced. Some models have baked-in props with
 no binding token. Hide the corresponding draw if it stays behind in a pose.
 
-- **Preview colors** offers a swatch row for the selected piece and one for
-  exposed skin on the assembled rig. **Custom...** opens the RGB picker.
-  Each **Reset** restores that row's original colors. The piece row is
+- The color controls offer a swatch row for the selected piece and one
+  for exposed skin. Select a dye channel to change only its masked area.
+  **Custom...** opens the RGB picker. **Reset** restores the selected
+  channel, whole piece or skin tone to its default. The piece row is
   disabled on empty slots or pieces without a supported diffuse texture.
 - **Model file** takes an archive file ID. A direct file ID keeps the model
   you selected, including its original proportions.
@@ -39,7 +42,8 @@ no binding token. Hide the corresponding draw if it stays behind in a pose.
   an explicit character bone for nonstandard rigs. After applying, the item
   bone list allows a different grip to be selected. An item with no grip
   uses its own origin. **Shield** and **Back** have their own socket rules.
-- **Base atlas file ID** and **Normal atlas file ID** override composite
+- **Advanced** shows the bone selectors and the **Base atlas file ID**
+  and **Normal atlas file ID** fields. The file IDs override composite
   inputs for pieces with empty texture filenames. Leave both blank for
   automatic assembly. The inputs are complete texture sheets.
 - **Done** closes the editor. Reopening it retains the current assembly.
@@ -109,8 +113,18 @@ Preview colors tint diffuse RGB before the original shaders sample the texture.
 Skin uses the face and exposed-body regions of each generated sheet. Changing
 the tone regenerates the mip chain from the untinted skin pixels. Equipment
 uses the component color sheet or a supported diffuse texture at pixel slot 0.
-Alpha, normal maps and glow masks retain their original values. This is a
-single tint per piece. The preview does not reproduce the game's dye channels.
+Alpha, normal maps and glow masks retain their original values. Imported
+skin defaults use the material-specific color transforms and the rig's
+override array. The character table's four `maskDye` references identify
+the individual tint regions. Without a matched skin, the original sheet
+remains visible. Full outfits hide the underlying body armor until removed.
+
+Mount materials expose four RGB transforms as twelve float4 uniforms.
+The names `hsmnta` through `hsmnti` and `hsmntl` through `hsmntn` identify
+the rows even when the registers change order. The archive's pixel shaders
+apply their own masks. Both Shader and Game 1:1 use the imported defaults.
+**Mount dyes...** edits the current Game 1:1 preview. Custom RGB values
+use the intensity of the red base texture to preserve detail.
 
 **Full-res tex** checks the next file ID for a matching single top level
 with twice the width and height of the referenced ATEX texture. Its archive
@@ -152,17 +166,21 @@ use a release build configured with `-DCASTLEMIST_BUILD_TESTS=ON`.
 ```powershell
 $env:GW2_TEST_BGFX_DAT = 'D:\Guild Wars 2\Gw2.dat'
 $env:GW2_TEST_TEMPLATE = 'dumps/packfile/gw2_packfile.json'
+$env:GW2_TEST_API_INDEX = 'dumps/index/gw2_index.db'
 $env:GW2_TEST_FRAME_PREFIX = 'build/check-'
 $env:CASTLEMIST_BGFX_TRACE = 'build/check.log'
 build/release/bin/cm_test_render.exe character
 build/release/bin/cm_test_render.exe model_textures
 ```
 
-The last two variables are optional. Readbacks are 640 by 640 BGRA.
+The last two variables are optional. The dye tests use an index with
+the skins, mount skins and colors imported. Readbacks are 640 by 640 BGRA.
 The test checks pixel changes for weapon attachment, animation, removal,
 skin maps, independent piece and skin color resets and each playable rig.
 The second group covers the furnace with effects on and off, three
 standalone pieces that use composite textures and the five models above.
+It compares the starter armor, Spooky Springer, Branded Springer and Noble
+Aurochs before and after applying defaults, custom colors and resets.
 The tray checks compare the screen positions of the isolated food and
 plate at two times in both clips on each model.
 The trace records selected VS and PS

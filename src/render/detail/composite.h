@@ -32,18 +32,6 @@ using extract::composite::componentName;
 using extract::composite::readCatalog;
 using extract::composite::regionIndex;
 
-inline Slot componentSlot(unsigned type) {
-    switch (type) {
-    case 5: return Slot::Face;
-    case 6: return Slot::Hair;
-    case 8: return Slot::Boots;
-    case 9: return Slot::Chest;
-    case 10: return Slot::Gloves;
-    case 11: case 13: return Slot::Head;
-    case 12: return Slot::Legs;
-    case 14: return Slot::Shoulders;
-    default: return Slot::Count;
-    }
-}
+using gw2bgfxview::componentSlot;
 
 } // namespace castlemist::gw2bgfxview::detail

@@ -9,7 +9,7 @@
 #include "test_framework.h"
 
 #include "internal.h"
-#include "dye.h"
+#include "castlemist/extract/dye.h"
 
 #include <string>
 #include <vector>
@@ -26,6 +26,28 @@ CM_TEST(armor, dye_matrix_matches_burnished_steel_cloth_and_preserves_alpha) {
 }
 
 using namespace castlemist::extract;
+
+CM_TEST(mount, shader_rows_follow_names_and_independent_channels) {
+    CHECK_EQ(mount_dye_row("hsmntg"), 6);
+    CHECK_EQ(mount_dye_row("hsmntl"), 9);
+    CHECK_EQ(mount_dye_row("hsmntn"), 11);
+    CHECK_EQ(mount_dye_row("hsmntj"), -1);
+    CHECK_EQ(mount_dye_row("hsmnt"), -1);
+    MountDyes dyes;
+    dyes.defaults[2] = castlemist::db::DyeShift{7, 1, 210, 0.0625f, 1.28906f};
+    CHECK(!dyes.row(0));
+    auto row = dyes.row(6);
+    CHECK(row);
+    CHECK_NEAR((*row)[0]*128 + ((*row)[1]+(*row)[2])*26 + (*row)[3]*255, 91.5, 0.51);
+    dyes.colors[2] = 0x0000ff;
+    const auto red = dyes.row(6), green = dyes.row(7);
+    CHECK(red && green);
+    CHECK_EQ(red->at(0), 1.0f);
+    CHECK_EQ(green->at(0), 0.0f);
+    CHECK(!dyes.row(9));
+    dyes.colors = original_colors;
+    CHECK(dyes.row(6) == row);
+}
 
 namespace {
 

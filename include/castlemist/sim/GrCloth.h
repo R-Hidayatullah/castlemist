@@ -146,6 +146,9 @@ public:
                 const glm::mat4&              modelWorld,
                 const glm::vec3&              windWorld);
 
+    // Also usable immediately after init for a skinned rest-pose preview.
+    void rebuildSurfaceFrame();
+
     // Simulated positions (rest-frame). Size == restPositions.size().
     const std::vector<glm::vec3>& positions()  const { return m_pos; }
     const std::vector<glm::vec3>& restPositions() const { return m_rest; }
