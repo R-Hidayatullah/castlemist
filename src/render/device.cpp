@@ -423,7 +423,19 @@ bool initialize(HWND target_window) {
 }
 
 void shutdown() {
+    // Release all device children here. In a DLL build, static destructors
+    // can otherwise call into the D3D driver after it has started unloading.
+    if (g_ctx) g_ctx->ClearState();
     clear_model();
+    clear_scene();
+    g_flyInstVB.Reset(); g_flyInstCap = 0;
+    g_flyCB.Reset(); g_flyIL.Reset(); g_flyPS.Reset(); g_flyVS.Reset();
+    g_fly_pipeline_ok = false;
+    g_gizVb.Reset(); g_giz_vert_cap = 0;
+    g_gizIl.Reset(); g_gizPs.Reset(); g_gizVs.Reset();
+    g_partVb.Reset(); g_partVbCap = 0;
+    g_partCb.Reset(); g_partIl.Reset(); g_partPs.Reset(); g_partVs.Reset();
+    g_blendAdd.Reset(); g_softDisc.Reset();
     g_bonePaletteSRV.Reset();
     g_bonePalette.Reset();
     g_bone_cap = 0;
@@ -437,7 +449,9 @@ void shutdown() {
     g_lightSRV.Reset(); g_lightRTV.Reset(); g_lightTex.Reset();
     g_nrmSRV.Reset(); g_nrmRTV.Reset(); g_nrmTex.Reset();
     g_sceneSRV.Reset(); g_sceneRTV.Reset(); g_sceneTex.Reset(); g_post_ready = false;
-    g_dsv.Reset(); g_rtv.Reset(); g_swap.Reset(); g_ctx.Reset(); g_dev.Reset();
+    g_dsv.Reset(); g_rtv.Reset(); g_swap.Reset();
+    if (g_ctx) g_ctx->Flush();
+    g_ctx.Reset(); g_dev.Reset();
     g_hwnd = nullptr;
 }
 

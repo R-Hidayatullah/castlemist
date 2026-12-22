@@ -219,6 +219,15 @@ int run(HINSTANCE hInstance, int cmd_show) {
         } catch (const std::exception& ex) { MessageBoxA(hwnd, ex.what(), "scene failed", MB_OK); }
     }
 
+    // These tests return before the message loop. Run the normal WM_DESTROY
+    // cleanup while the graphics driver and the layer DLLs are still loaded.
+    const auto finish_test = [hwnd, accel_table](FILE* log) {
+        if (log) std::fclose(log);
+        DestroyWindow(hwnd);
+        if (accel_table) DestroyAcceleratorTable(accel_table);
+        return 0;
+    };
+
     // Debug: GW2_AUDIOTEST=<mftIndex> exercises the audio detect+decode+play path
     // and logs the result (playback is best-effort in a headless environment).
     if (const char* at = std::getenv("GW2_AUDIOTEST")) {
@@ -246,8 +255,7 @@ int run(HINSTANCE hInstance, int cmd_show) {
                 Sleep(400); castlemist::snd::stop();
             }
         } catch (const std::exception& ex) { if (lf) std::fprintf(lf, "exception: %s\n", ex.what()); }
-        if (lf) std::fclose(lf);
-        return 0;
+        return finish_test(lf);
     }
 
     // Debug: GW2_PARSETEST=<baseId,baseId,...> extracts each entry and dumps its
@@ -290,8 +298,7 @@ int run(HINSTANCE hInstance, int cmd_show) {
                 }
             }
         } catch (const std::exception& ex) { if (lf) std::fprintf(lf, "load exception: %s\n", ex.what()); }
-        if (lf) std::fclose(lf);
-        return 0;
+        return finish_test(lf);
     }
 
     // Debug: GW2_VIDEOTEST=<baseId,baseId,...> extracts each entry, checks it is
@@ -450,9 +457,7 @@ int run(HINSTANCE hInstance, int cmd_show) {
                 }
             }
         } catch (const std::exception& ex) { log("load exception: %s\n", ex.what()); }
-        castlemist::vid::shutdown();
-        if (lf) std::fclose(lf);
-        return 0;
+        return finish_test(lf);
     }
 
     // Debug: GW2_PIMGTEST=<mftIndex> composites a PIMG atlas and writes the RGBA
@@ -540,8 +545,7 @@ int run(HINSTANCE hInstance, int cmd_show) {
                 if (f) { std::fwrite(bmp.data(), 1, bmp.size(), f); std::fclose(f); }
             }
         } catch (const std::exception& ex) { if (lf) std::fprintf(lf, "exception: %s\n", ex.what()); }
-        if (lf) std::fclose(lf);
-        return 0;
+        return finish_test(lf);
     }
 
 
