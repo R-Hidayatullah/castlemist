@@ -315,6 +315,8 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
     std::wstring text(buf, static_cast<size_t>(written > 0 ? written : 0));
     if (auto refs = db::api_references(mft_index + 1); !refs.empty())
         text += L"\r\n=== API references ===\r\n" + refs;
+    if (auto refs = db::archive_references(mft_index + 1); !refs.empty())
+        text += L"\r\n=== Archive names and hints ===\r\n" + refs;
 
     if (entry.is_image && !entry.text_preview.empty()) text += entry.text_preview;
 

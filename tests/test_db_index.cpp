@@ -17,6 +17,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <string>
 
@@ -31,6 +32,7 @@ public:
         path_ = buf;
         std::remove(path_.c_str());
     }
+    explicit TempDb(const std::filesystem::path& path) : path_(path.string()) {}
     ~TempDb() {
         castlemist::db::close();
         std::remove(path_.c_str());
@@ -89,6 +91,61 @@ CM_TEST(index_db, starts_closed) {
     CHECK(castlemist::db::types().empty());
 }
 
+CM_TEST(index_db, archive_names_show_in_the_list_and_search_without_overriding_the_api) {
+    using namespace castlemist::db;
+    const std::filesystem::path dir = "gw2b_test_recovered_names";
+    CHECK(std::filesystem::create_directory(dir));
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::error_code ec; std::filesystem::remove(path, ec); }
+    } cleanup{dir};
+    TempDb index(dir / "gw2_index.db"), names(dir / "gw2_names.db");
+    index.exec(kSchema);
+    index.exec("INSERT INTO meta VALUES ('dat_size','123'),('mft_entries','4');");
+    names.exec(R"(
+        CREATE TABLE meta(key,value);
+        INSERT INTO meta VALUES ('dat_path','C:\Games\Gw2.dat'),('dat_size','123'),('mft_entries','4');
+        CREATE TABLE refs(base_id,type,data_id,text_id,file_id);
+        INSERT INTO refs VALUES (100,66,12,42,2440959),(100,35,9,43,2440959);
+        CREATE TABLE localized(text_id, name);
+        INSERT INTO localized VALUES (42,'Grove'),(43,'Other alias');
+        CREATE TABLE hints(base_id,mesh_tokens,material_names);
+        INSERT INTO hints VALUES (100,'leaf','bark'),(101,'','shimmer');
+    )");
+    std::string err;
+    CHECK(open(index.wpath(), err));
+    auto catalog = load_api_catalog();
+    CHECK(catalog.labels.at(100) == L"Grove [cntc]");
+    CHECK(catalog.labels.at(101) == L"shimmer [material]");
+    CHECK(catalog.names.at(ApiCatalog::key(66, 12)) == L"Grove");
+    CHECK(archive_references(100).find(L"leaf [mesh]") != std::wstring::npos);
+    ContentFilter filter;
+    auto results = [&]() { return query_base_ids("", "", filter, 0, false, false, 10); };
+    filter.api_name = L"ALIAS";
+    CHECK(results() == std::vector<uint32_t>{100});
+    filter.named_models = true;
+    filter.api_name.clear();
+    CHECK(results() == std::vector<uint32_t>{100});
+    close();
+    index.exec(R"(
+        CREATE TABLE api_objects(type,data_id,name);
+        CREATE TABLE api_assets(type,data_id,file_id);
+        INSERT INTO api_objects VALUES (66,12,'Live name');
+        INSERT INTO api_assets VALUES (66,12,2440959);
+    )");
+    CHECK(open(index.wpath(), err));
+    CHECK(load_api_catalog().labels.at(100) == L"Live name");
+    filter.api_name = L"leaf";
+    CHECK(results() == std::vector<uint32_t>{100});
+    filter.api_name = L"Live";
+    CHECK(results() == std::vector<uint32_t>{100});
+    close();
+    names.exec("UPDATE meta SET value='456' WHERE key='dat_size'");
+    CHECK(open(index.wpath(), err));
+    CHECK(archive_references(100).empty());
+    CHECK_EQ(load_api_catalog().labels.size(), size_t{1});
+}
+
 CM_TEST(index_db, dump_links_keep_roles_string_ids_and_shared_names) {
     using namespace castlemist::db;
     TempDb fixture("api_roles");
@@ -97,7 +154,7 @@ CM_TEST(index_db, dump_links_keep_roles_string_ids_and_shared_names) {
     const std::filesystem::path folder = fixture.path() + ".dump";
     std::filesystem::create_directories(folder / "data");
     std::ofstream(folder / "data/specializations.json") << R"([
-        {"id":1,"name":"Dueling","major_traits":[706],
+        {"id":1,"name":"Dueling","profession":"Mesmer","major_traits":[706],
          "icon":"https://render.guildwars2.com/file/A/1012003.png",
          "background":"https://render.guildwars2.com/file/B/1012057.png"}
     ])";
@@ -118,8 +175,9 @@ CM_TEST(index_db, dump_links_keep_roles_string_ids_and_shared_names) {
     auto catalog = load_api_catalog();
     CHECK(catalog.names.empty());
     CHECK_EQ(catalog.labels.size(), size_t{2});
-    CHECK(catalog.labels.at(101) == L"Dueling [icon]");
-    CHECK(catalog.labels.at(103) == L"Dueling [background]");
+    CHECK(catalog.labels.at(101) == L"Dueling [Mesmer] [icon]");
+    CHECK(catalog.labels.at(103) == L"Dueling [Mesmer] [background]");
+    CHECK(api_references(101).find(L"Dueling [Mesmer] [icon]") != std::wstring::npos);
     CHECK(api_references(101).find(L"Another name [skins.0.icon - Gold]") != std::wstring::npos);
     ContentFilter filter;
     auto results = [&]() { return query_base_ids("", "", filter, 0, false, false, 10); };
@@ -128,6 +186,12 @@ CM_TEST(index_db, dump_links_keep_roles_string_ids_and_shared_names) {
     filter.api_name = L"Another name";
     CHECK(results() == std::vector<uint32_t>{101});
     filter.api_name = L"Dueling background";
+    CHECK(results() == std::vector<uint32_t>{103});
+    filter.api_name = L"mesmer";
+    CHECK(results() == (std::vector<uint32_t>{101,103}));
+    filter.api_name = L"Dueling [Mesmer] [icon]";
+    CHECK(results() == std::vector<uint32_t>{101});
+    filter.api_name = L"Dueling Mesmer background";
     CHECK(results() == std::vector<uint32_t>{103});
 }
 

@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 
 namespace castlemist::db {
 namespace {
@@ -14,6 +15,49 @@ std::wstring g_path;
 // gw2index schema later); older indexes only have `size_final`, which holds the
 // same value, so queries fall back to it rather than failing.
 bool g_has_usize_col = false;
+bool g_archive_names = false;
+
+// Shared by the list, search and details. The live index supplies API names.
+// A snapshot's API import may be older or missing entirely.
+constexpr const char* archive_labels = R"(
+    SELECT r.base_id, l.name, 'cntc' AS source, r.type, r.data_id, r.text_id, r.file_id,
+           CASE r.type WHEN 66 THEN 0 WHEN 302 THEN 1 ELSE 2 END AS priority
+    FROM recovered.refs r JOIN recovered.localized l USING(text_id)
+    WHERE l.name <> ''
+    UNION ALL
+    SELECT base_id, mesh_tokens, 'mesh', NULL, NULL, NULL, NULL, 3
+    FROM recovered.hints WHERE mesh_tokens <> ''
+    UNION ALL
+    SELECT base_id, material_names, 'material', NULL, NULL, NULL, NULL, 4
+    FROM recovered.hints WHERE material_names <> ''
+)";
+
+bool attach_archive_names(const std::filesystem::path& index) {
+    auto path = index.parent_path() / L"gw2_names.db";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec)) return false;
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(g_db, "ATTACH DATABASE ? AS recovered", -1, &st, nullptr) != SQLITE_OK)
+        return false;
+    sqlite3_bind_text16(st, 1, path.c_str(), -1, SQLITE_TRANSIENT);
+    bool attached = sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_finalize(st);
+    if (!attached) return false;
+
+    // Base IDs belong to one particular archive. Ignore incomplete catalogs
+    // and catalogs from another installation or patch.
+    const std::string check = std::string(R"(
+        SELECT 1 WHERE 3 = (
+            SELECT count(DISTINCT m.key) FROM main.meta m JOIN recovered.meta r
+              ON m.key=r.key AND m.value=r.value
+            WHERE m.key IN ('dat_path','dat_size','mft_entries')
+        ) AND EXISTS (SELECT 1 FROM ()") + archive_labels + "))";
+    bool ok = sqlite3_prepare_v2(g_db, check.c_str(), -1, &st, nullptr) == SQLITE_OK &&
+              sqlite3_step(st) == SQLITE_ROW;
+    sqlite3_finalize(st);
+    if (!ok) sqlite3_exec(g_db, "DETACH DATABASE recovered", nullptr, nullptr, nullptr);
+    return ok;
+}
 
 // Name of the decompressed-size column to read for this DB.
 const char* usize_col() { return g_has_usize_col ? "uncompressed_size" : "size_final"; }
@@ -37,6 +81,15 @@ bool table_has_column(const char* table, const char* column) {
 const char* col_text(sqlite3_stmt* st, int i) {
     const unsigned char* t = sqlite3_column_text(st, i);
     return t ? reinterpret_cast<const char*>(t) : "";
+}
+
+// Use one expression for the list, details and searches. Older dumps may
+// lack the profession qualifiers, the image roles, or both.
+std::string api_label(bool roles) {
+    std::string sql = "o.name";
+    if (table_has_column("api_objects", "name_suffix")) sql += " || o.name_suffix";
+    if (roles) sql += " || CASE WHEN a.role<>'' THEN ' [' || a.role || ']' ELSE '' END";
+    return sql;
 }
 
 std::vector<std::string> distinct(const char* col) {
@@ -72,6 +125,7 @@ bool open(const std::wstring& db_path, std::string& err) {
     if (!ok) { err = "not a gw2index database (no 'entries' table)"; close(); return false; }
     g_path = db_path;
     g_has_usize_col = table_has_column("entries", "uncompressed_size");
+    g_archive_names = attach_archive_names(db_path);
     return true;
 }
 
@@ -79,6 +133,7 @@ void close() {
     if (g_db) { sqlite3_close(g_db); g_db = nullptr; }
     g_path.clear();
     g_has_usize_col = false;
+    g_archive_names = false;
 }
 
 bool is_open() { return g_db != nullptr; }
@@ -100,6 +155,7 @@ ApiCatalog load_api_catalog() {
     sql += roles ? "a.role" : "''";
     sql += table_has_column("api_objects", "equipment_kind") ? ",o.equipment_kind" : ",''";
     sql += table_has_column("api_objects", "skin_id") ? ",o.skin_id" : ",0";
+    sql += "," + api_label(roles);
     sql += R"(
         FROM api_objects o LEFT JOIN api_assets a USING(type,data_id)
         LEFT JOIN file_ids f USING(file_id) LEFT JOIN entries e USING(base_id)
@@ -117,9 +173,8 @@ ApiCatalog load_api_catalog() {
             if (content) catalog.names.try_emplace(ApiCatalog::key(type, id), name);
             auto base = uint32_t(sqlite3_column_int64(st, 3));
             if (base) {
-                auto [it, added] = catalog.labels.try_emplace(base, name);
-                auto role = static_cast<const wchar_t*>(sqlite3_column_text16(st, 6));
-                if (added && role && *role) it->second.append(L" [").append(role).append(L"]");
+                auto label = static_cast<const wchar_t*>(sqlite3_column_text16(st, 9));
+                if (label) catalog.labels.try_emplace(base, label);
             }
             const auto file = uint32_t(sqlite3_column_int64(st, 4));
             if (type == 35 || type == 51 || type == 66 || type == 302) {
@@ -134,18 +189,31 @@ ApiCatalog load_api_catalog() {
         }
     }
     sqlite3_finalize(st);
+    if (g_archive_names) {
+        sql = std::string("SELECT base_id,name,source,type,data_id FROM (") + archive_labels +
+              ") ORDER BY priority,type,data_id,name";
+        if (sqlite3_prepare_v2(g_db, sql.c_str(), -1, &st, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(st) == SQLITE_ROW) {
+                auto base = uint32_t(sqlite3_column_int64(st, 0));
+                auto name = static_cast<const wchar_t*>(sqlite3_column_text16(st, 1));
+                if (!base || !name || !*name) continue;
+                auto id = uint32_t(sqlite3_column_int64(st, 4));
+                if (id) catalog.names.try_emplace(ApiCatalog::key(sqlite3_column_int(st, 3), id), name);
+                auto [it, added] = catalog.labels.try_emplace(base, name);
+                if (added) {
+                    auto source = static_cast<const wchar_t*>(sqlite3_column_text16(st, 2));
+                    it->second.append(L" [").append(source).append(L"]");
+                }
+            }
+        }
+        sqlite3_finalize(st);
+    }
     return catalog;
 }
 
-std::wstring api_references(uint32_t base_id) {
+static std::wstring references(uint32_t base_id, const char* sql) {
     std::wstring result;
     sqlite3_stmt* st = nullptr;
-    const char* sql = R"(
-        SELECT DISTINCT o.name || CASE WHEN a.role='' THEN '' ELSE ' [' || a.role || ']' END
-            || ' (' || o.endpoint || ' ' || o.data_id || ', file ' || a.file_id || ')'
-        FROM file_ids f JOIN api_assets a USING(file_id) JOIN api_objects o USING(type,data_id)
-        WHERE f.base_id=? ORDER BY 1
-    )";
     if (g_db && sqlite3_prepare_v2(g_db, sql, -1, &st, nullptr) == SQLITE_OK) {
         sqlite3_bind_int64(st, 1, base_id);
         while (sqlite3_step(st) == SQLITE_ROW) {
@@ -155,6 +223,25 @@ std::wstring api_references(uint32_t base_id) {
     }
     sqlite3_finalize(st);
     return result;
+}
+
+std::wstring api_references(uint32_t base_id) {
+    auto sql = "SELECT DISTINCT " + api_label(table_has_column("api_assets", "role")) + R"(
+            || ' (' || o.endpoint || ' ' || o.data_id || ', file ' || a.file_id || ')'
+        FROM file_ids f JOIN api_assets a USING(file_id) JOIN api_objects o USING(type,data_id)
+        WHERE f.base_id=? ORDER BY 1
+    )";
+    return references(base_id, sql.c_str());
+}
+
+std::wstring archive_references(uint32_t base_id) {
+    if (!g_archive_names) return {};
+    std::string sql = std::string(R"(
+        SELECT DISTINCT name || ' [' || source || ']' ||
+            CASE WHEN text_id IS NULL THEN '' ELSE
+                ' (type ' || type || ', ID ' || data_id || ', text ' || text_id || ', file ' || file_id || ')' END
+        FROM ()") + archive_labels + ") WHERE base_id=? ORDER BY 1";
+    return references(base_id, sql.c_str());
 }
 
 DyeSlots default_dyes(uint32_t model_base, const std::wstring& race, uint32_t skin_id) {
@@ -266,12 +353,31 @@ std::vector<uint32_t> query_base_ids(const std::string& type, const std::string&
         sql += " AND base_id NOT IN (SELECT base_id FROM chunks WHERE fourcc=?)";
     if (content.named_models) sql += " AND container='MODL' AND base_id IN (SELECT base_id FROM chunks WHERE fourcc='GEOM')";
     if (content.named_models || !content.api_name.empty()) {
-        sql += " AND base_id IN (SELECT f.base_id FROM api_objects o JOIN api_assets a USING(type,data_id)"
-               " JOIN file_ids f USING(file_id)";
-        if (!content.api_name.empty())
-            sql += table_has_column("api_assets", "role")
-                ? " WHERE instr(lower(o.name || ' ' || a.role),lower(?))>0"
-                : " WHERE instr(lower(o.name),lower(?))>0";
+        const bool api = table_has_column("api_objects", "name") && table_has_column("api_assets", "file_id");
+        if (!api && !g_archive_names) return out;
+        sql += " AND base_id IN (SELECT base_id FROM (";
+        if (api) {
+            const bool roles = table_has_column("api_assets", "role");
+            sql += "SELECT f.base_id, o.name";
+            if (roles) sql += " || ' ' || a.role";
+            if (!content.api_name.empty()) {
+                // Keep "Dueling background" searchable along with the full
+                // displayed label and its unbracketed form.
+                const auto label = api_label(roles);
+                sql += " || char(10) || " + label +
+                       " || char(10) || replace(replace(" + label + ",'[',''),']','')";
+            }
+            sql += " AS label FROM api_objects o JOIN api_assets a USING(type,data_id)"
+                   " JOIN file_ids f USING(file_id) WHERE o.name<>''";
+        }
+        if (g_archive_names) {
+            if (api) sql += " UNION ALL ";
+            sql += "SELECT base_id, name AS label FROM (";
+            sql += archive_labels;
+            sql += ")";
+        }
+        sql += ")";
+        if (!content.api_name.empty()) sql += " WHERE instr(lower(label),lower(?))>0";
         sql += ")";
     }
     if (id_active) {

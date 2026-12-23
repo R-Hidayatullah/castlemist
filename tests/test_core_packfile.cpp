@@ -7,6 +7,7 @@
 
 #include "test_framework.h"
 
+#include "castlemist/core/content_pack.h"
 #include "castlemist/core/packfile.h"
 
 #include <cstring>
@@ -56,6 +57,37 @@ std::vector<uint8_t> make_packfile(const char* container, bool wide64,
 }
 
 } // namespace
+
+CM_TEST(packfile, content_name_ids_are_type_specific_and_bounded_by_each_record) {
+    // Four records, each containing one file fixup. Index zero is valid.
+    constexpr uint32_t data = 216;
+    std::vector<uint8_t> main(data + 4 * 112);
+    auto write = [&](size_t p, uint32_t v) { std::memcpy(main.data() + p, &v, 4); };
+    auto array = [&](size_t field, uint32_t count, uint32_t start) {
+        size_t p = 4 + field * 12;
+        write(p, count);
+        write(p + 4, start - (p + 4));
+    };
+    array(3, 4, 136);
+    array(6, 4, 200);
+    array(10, 4 * 112, data);
+    const uint32_t types[] = {66, 64, 35, 999};
+    for (size_t i = 0; i < 4; ++i) {
+        uint32_t offset = i * 112;
+        write(136 + i * 16, types[i]);
+        write(140 + i * 16, offset);
+        write(200 + i * 4, offset + 48);
+        write(data + offset + 16, types[i]);
+        write(data + offset + 52, 700);
+        write(data + offset + 104, 800);
+    }
+    auto result = read_content_pack(make_packfile("cntc", true, {{"Main", main}}));
+    CHECK_EQ(result.records.size(), size_t{4});
+    CHECK_EQ(result.records[0].name_text_id, 800u);
+    CHECK_EQ(result.records[1].name_text_id, 700u);
+    CHECK_EQ(result.records[2].name_text_id, 0u); // item +128 would read the next type
+    CHECK_EQ(result.records[3].name_text_id, 0u);
+}
 
 CM_TEST(packfile, rejects_non_packfiles) {
     std::vector<uint8_t> junk{'M', 'Z', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};

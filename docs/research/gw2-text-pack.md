@@ -17,6 +17,12 @@ GW2 localization is a family of PF packfiles that [[gw2-strs-decrypt]] string ta
 
 Relationship: txtm/txtv/txtV are all keyed by the same global **textId** (txtm resolves textId→localized string in a strs file — VERIFIED, e.g. English file 0 = fileId 2440724 yields "Wildflame Caverns"; txtv→voice audio id; txtV→gendered variant textIds).
 
-**CORRECTION (2026-07-25): the cntc→txt* link is NOT established.** An earlier note here claimed cntc content objects "store textIds resolved through txtm" — that was inference, and testing contradicted the specific mechanism assumed. `PackContent.stringIndices` (the obvious candidate) is a **`PackContentStringIndexFixup`** — confirmed by the client's own reflection table at `0x142360f20` — and dereferencing it over a live cntc yields values **0..21996, exactly matching the file's own `strings` count of 21997**, i.e. an index into the cntc's INTERNAL codename table (`vl8Av.4gynM`), not a global textId. All 32 cntc in this build have `typeInfos`/`namespaces`/`fileRefs` count **0** (schema lives compiled into the client, not reflected as pack structs), so the per-content-type field holding a name textId has not been located. Reaching localized cntc names needs IDA work on the individual content-type C++ structs. See [[castlemist-app]] for what the browser shows instead (codenames). Wire format = self-relative pointers, ptr width from `pfVersion & 4` (v5=64-bit, v1=32-bit); array_ptr = {u32 count, ptr rel}, tightly packed (no alignment padding — e.g. PackEulaLanguageV0 stride = 1+ptr). filename decode = fileId = 0xFF00*hi + lo - 0xFF00FF.
+**Updated 2026-12-23.** The link from cntc to txtm is type-specific.
+The original experiment located local codenames through
+`PackContent.stringIndices`. Those indices only address the pack's own
+string table. The global name textId is a separate dword within the
+object, e.g. at +104 for skins and +128 for items on the tested build.
+The root pack supplies the shared fileRefs table for the shards. See
+[offline asset names](asset-names.md) for measurements and queries.
 
 Also: **ABIX** container / chunk `BIDX` v0 = `BankIndexDataV0` (audio bank index, per-language bankFileName filerefs, PF **v1/32-bit**); **CSCN** = cinematic `SceneDataV0..V36`. castlemist parses eula/ABIX/CSCN/txt* into readable text-preview summaries.

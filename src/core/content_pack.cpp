@@ -6,6 +6,35 @@
 
 namespace castlemist::core {
 namespace {
+// Offsets in the serialized 64-bit content object, measured against English
+// API names. See docs/research/asset-names.md. Never guess from an arbitrary
+// in-range dword: file indices, fixups and public IDs overlap the text ID space.
+size_t name_offset(uint32_t type) {
+    switch (type) {
+    case 0: return 104;   // achievement
+    case 1: return 68;    // achievement category
+    case 9: return 72;    // color
+    case 14: return 64;   // currency
+    case 23: return 44;   // glider
+    case 27: return 48;   // guild upgrade
+    case 30: return 144;  // homestead decoration
+    case 35: return 128;  // item
+    case 44: return 88;   // mail carrier
+    case 45: return 360;  // map
+    case 51: return 60;   // outfit
+    case 54: return 64;   // PvP amulet
+    case 64: return 52;   // skill
+    case 66: return 104;  // skin
+    case 75: return 80;   // mastery
+    case 77: return 100;  // trait
+    case 81: return 56;   // WvW ability
+    case 302: return 76;  // mount skin
+    case 386: return 44;  // specialization
+    case 410: return 44;  // novelty
+    default: return 0;
+    }
+}
+
 struct Array {
     size_t start = 0;
     uint32_t count = 0;
@@ -86,6 +115,8 @@ ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strin
         if (end > data.count || o >= end || end - o < 24) continue;
         const size_t p = data.start + o;
         ContentRecord rec{type, r.u32(p + 20), end - o >= 44 ? r.u32(p + 40) : 0, {}, {}};
+        if (auto off = name_offset(type); off && off + 4 <= end - o && r.u32(p + 16) == type)
+            rec.name_text_id = r.u32(p + off);
         for (auto f = std::lower_bound(fi.begin(), fi.end(), o); f != fi.end() && *f <= end - 4; ++f)
             rec.file_indices.push_back(r.u32(data.start + *f));
         for (auto s = std::lower_bound(si.begin(), si.end(), o);

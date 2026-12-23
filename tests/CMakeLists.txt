@@ -75,6 +75,10 @@ if (CASTLEMIST_BUILD_TOOLS)
                  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/texture_index.py"
                          $<TARGET_FILE:gw2index>)
         set_tests_properties(cli_texture_index PROPERTIES TIMEOUT 60)
+        add_test(NAME cli_asset_names
+                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/asset_names.py"
+                         $<TARGET_FILE:gw2index> $<TARGET_FILE:gw2names>)
+        set_tests_properties(cli_asset_names PROPERTIES TIMEOUT 60)
     endif()
 endif()
 

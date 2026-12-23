@@ -479,7 +479,7 @@ void apply_filters() {
 
         if (by_name) content.api_name = buf;
         if ((by_name || content.named_models) && g_app->api.labels.empty()) {
-            SetWindowTextW(g_app->hwnd_status_label, L"To search names, use File > Import GW2 API dump.");
+            SetWindowTextW(g_app->hwnd_status_label, L"Import a GW2 API dump or build gw2_names.db beside the index.");
             return;
         }
         if (!id_active && type.empty() && cont.empty() && content.empty()) {
@@ -497,7 +497,7 @@ void apply_filters() {
     }
 
     if (by_name) {
-        SetWindowTextW(g_app->hwnd_status_label, L"Open the archive index and import a GW2 API dump to search names.");
+        SetWindowTextW(g_app->hwnd_status_label, L"Open the archive index to search names.");
         return;
     }
     // Parse mode: id search only (no type/container without an index).

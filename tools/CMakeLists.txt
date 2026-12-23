@@ -37,6 +37,11 @@ castlemist_add_tool(gw2index
     SOURCES gw2index/gw2index.cpp
     DEPS    castlemist::db)
 
+# Build a separate, offline catalog of names and model references.
+castlemist_add_tool(gw2names
+    SOURCES gw2names/main.cpp
+    DEPS    castlemist::format ext::sqlite)
+
 # -----------------------------------------------------------------------------
 # gw2dat_cli -- extract, decompress, decode and re-compress single entries
 #

@@ -63,6 +63,23 @@ std::string field(const Json& obj, const char* key) {
     return it != obj.end() && it->is_string() ? it->get<std::string>() : "";
 }
 
+// Specializations carry one profession, skills may list several. Keep the
+// qualifier separate from the original name and from the asset's role.
+std::string name_suffix(const Json& obj, const std::string& name) {
+    std::string suffix;
+    auto add = [&](const std::string& value) {
+        if (value.empty() || value == name) return;
+        auto tag = " [" + value + "]";
+        if (suffix.find(tag) == std::string::npos) suffix += tag;
+    };
+    add(field(obj, "profession"));
+    auto professions = obj.find("professions");
+    if (professions != obj.end() && professions->is_array())
+        for (const auto& value : *professions)
+            if (value.is_string()) add(value.get_ref<const std::string&>());
+    return suffix;
+}
+
 // Keep array positions and nested names (e.g. mastery levels). Public IDs
 // such as minor_traits[] are not archive file IDs.
 void collect_images(const Json& node, const std::string& path, const std::string& name,
@@ -102,7 +119,7 @@ bool contains_render_url(std::ifstream& stream) {
 
 void read_dump(sqlite3* db, fs::path dir) {
     if (fs::is_directory(dir / "gw2_data")) dir /= "gw2_data";
-    auto insert = prepare(db, "INSERT OR REPLACE INTO api_objects VALUES(?,?,?,?,?,?,?)");
+    auto insert = prepare(db, "INSERT OR REPLACE INTO api_objects VALUES(?,?,?,?,?,?,?,?)");
     auto image = prepare(db, "INSERT OR IGNORE INTO images VALUES(?,?,?,?)");
     int total = 0;
     std::vector<fs::path> paths;
@@ -181,6 +198,7 @@ void read_dump(sqlite3* db, fs::path dir) {
                 kind += "/" + field(obj["details"], "type");
             if (type == 35 || type == 66 || type == 51) bind_text(st, 7, kind);
             else sqlite3_bind_null(st, 7);
+            bind_text(st, 8, name_suffix(obj, name));
             step(st);
             ++total;
             for (const auto& [file, role] : images) {
@@ -254,7 +272,8 @@ bool import_api(const fs::path& index, const fs::path& dump, std::string& report
             DROP TABLE IF EXISTS api_assets;
             DROP TABLE IF EXISTS api_objects;
             CREATE TABLE api_objects(type, data_id, name TEXT NOT NULL, skin_id,
-                endpoint TEXT NOT NULL, dyes TEXT, equipment_kind TEXT, PRIMARY KEY(type,data_id)) WITHOUT ROWID;
+                endpoint TEXT NOT NULL, dyes TEXT, equipment_kind TEXT, name_suffix TEXT NOT NULL,
+                PRIMARY KEY(type,data_id)) WITHOUT ROWID;
             CREATE TABLE api_assets(type, data_id, file_id INTEGER, role TEXT NOT NULL,
                 PRIMARY KEY(type,data_id,file_id,role)) WITHOUT ROWID;
             CREATE TEMP TABLE images(type, data_id, file_id INTEGER, role TEXT,

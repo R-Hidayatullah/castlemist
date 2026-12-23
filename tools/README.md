@@ -5,7 +5,7 @@ castlemist -- the application reads a `.dat` on its own -- but most of what is
 in [`dumps/`](../dumps) and most of what is written up in
 [`docs/research/`](../docs/research) came out of these.
 
-Four of them build with the project. The rest have their own instructions
+Several build with the project. The rest have their own instructions
 below, because they need a running game process, IDA, or a Python interpreter.
 
 ## Built by CMake
@@ -15,6 +15,7 @@ Switch the whole set off with `-DCASTLEMIST_BUILD_TOOLS=OFF`.
 | tool | what it does |
 | ---- | ------------ |
 | `gw2index`    | scans a `Gw2.dat` once into a queryable SQLite index |
+| [`gw2names`](../docs/research/asset-names.md) | looks up English content names and model references offline |
 | `gw2dat_cli`  | extract / decompress / decode / re-compress single entries; JSON on stdout |
 | `gw2viewer`   | prototype model + texture viewer, hand-written HLSL |
 | `gw2gsviewer` | the same viewer, but driving the game's own DXBC shaders |

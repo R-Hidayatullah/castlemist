@@ -14,6 +14,8 @@ struct ContentRecord {
     uint32_t type, uid, data_id;
     std::vector<uint32_t> file_indices;
     std::vector<std::string> strings;
+    // Global txtm ID, independent of the pack's local string fixups.
+    uint32_t name_text_id = 0;
 };
 
 struct ContentPack {

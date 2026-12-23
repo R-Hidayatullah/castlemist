@@ -56,14 +56,21 @@ Garden Sword**, then select a row to preview it. An empty search with this
 filter lists all matched meshes. Numbers still search base IDs or file IDs.
 Shared models can match several names. The table prefers the skin name.
 The details panel lists all **API references** with endpoint, public ID and
-file ID. Search for **Dueling** to see both **Dueling [icon]** and
-**Dueling [background]**, or **Dueling background** to narrow the results.
+file ID. Reimport older dumps to include professions. Search for **Dueling**
+to see **Dueling [Mesmer] [icon]** and **Dueling [Mesmer] [background]**.
+Both **Dueling background** and **Mesmer background** narrow the results.
 
 The importer scans the dump's JSON files for GW2 render URLs, including
 nested fields. It matches public IDs to cntc references only for endpoints
 with known content types. Items also inherit their default skin's models.
 Files without a verified link stay unnamed. Importing replaces the API
 tables in one transaction.
+
+For files the API misses, [gw2names](docs/research/asset-names.md) builds
+`gw2_names.db` beside the index. Reopen the index to load it. **API name**
+prefers the API label, then a content name marked **[cntc]**, then a hint
+marked **[mesh]** or **[material]**. Search includes all of these, even
+without an API import. The details panel lists the matching sources.
 
 Include **skins/all_skins.json** (or **data/skins.json**),
 **data/mounts__skins.json** and **data/colors.json** for default dyes.

@@ -35,8 +35,9 @@ struct ApiCatalog {
     std::unordered_map<uint32_t, std::vector<uint32_t>> item_models;
     static uint64_t key(uint32_t type, uint32_t id) { return (uint64_t(type) << 32) | id; }
 };
-ApiCatalog load_api_catalog(); // empty on indexes without an API import
+ApiCatalog load_api_catalog(); // API first, then local content names and model hints
 std::wstring api_references(uint32_t base_id);
+std::wstring archive_references(uint32_t base_id);
 
 struct DyeShift {
     float brightness, contrast, hue, saturation, lightness;
