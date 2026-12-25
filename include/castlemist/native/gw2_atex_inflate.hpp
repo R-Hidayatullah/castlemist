@@ -192,6 +192,14 @@ inline std::array<uint8_t, 8> constant_color_block(uint32_t rgb, bool is_dxt1)
     }
 
 
+inline bool is_magic(const uint8_t* data, size_t size) {
+    if (!data || size < 4) return false;
+    const uint32_t magic = (uint32_t(data[0]) | uint32_t(data[1]) << 8 |
+                            uint32_t(data[2]) << 16 | uint32_t(data[3]) << 24) & 0xFFFFFFF9u;
+    return magic == 0x58455441u || magic == 0x58545441u || magic == 0x43455441u ||
+           magic == 0x50455441u || magic == 0x55455441u || magic == 0x54455441u;
+}
+
 namespace detail {
 
 struct FormatInfo { const char* cc; int fmt; uint32_t caps, bits; };
@@ -391,15 +399,14 @@ inline Texture inflate(const uint8_t* data, size_t size, size_t* consumed = null
                        size_t* required = nullptr,   // bytes the game must be given
                        size_t max_levels = 32,
                        bool keep_partial = false) {   // keep whole levels if a later one fails
+    if (!is_magic(data, size)) throw std::runtime_error("ATEX: bad magic");
     detail::Stream s{data, size};
-    const uint32_t magic = s.u32() & 0xFFFFFFF9u;
-    if (magic != 0x58455441u && magic != 0x58545441u && magic != 0x43455441u &&
-        magic != 0x50455441u && magic != 0x55455441u && magic != 0x54455441u)
-        throw std::runtime_error("ATEX: bad magic");
+    s.u32();
     const detail::FormatInfo* f = detail::find_format(s.take(4));
     if (!f) throw std::runtime_error("ATEX: unsupported format");
     const uint32_t wh = s.u32();
     Texture t; t.format = f->fmt; t.width = wh & 0xFFFF; t.height = wh >> 16;
+    if (!t.width || !t.height) throw std::runtime_error("ATEX: zero dimension");
     const uint32_t block = (f->caps & 1) ? 4 : 1;
     uint32_t w = t.width, h = t.height;
     try {

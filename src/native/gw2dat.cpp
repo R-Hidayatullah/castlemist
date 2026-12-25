@@ -1,9 +1,18 @@
 #include "castlemist/native/gw2dat.h"
 
 #include <algorithm>
+#include <cstring>
+
+#include "castlemist/native/cmp_decompress_method0.hpp"
 #include <unordered_map>
 
 namespace {
+
+constexpr uint64_t MFT_ROW_SIZE = 24;
+
+bool in_file(uint64_t offset, uint64_t size, uint64_t file_size) {
+    return offset <= file_size && size <= file_size - offset;
+}
 
 void parse_dat_header(Gw2Dat& data_gw2) {
     read_from_file(data_gw2.dat_file, data_gw2.dat_header.version);
@@ -17,6 +26,12 @@ void parse_dat_header(Gw2Dat& data_gw2) {
     read_from_file(data_gw2.dat_file, data_gw2.dat_header.mft_size);
     read_from_file(data_gw2.dat_file, data_gw2.dat_header.flag);
 
+    const auto& h = data_gw2.dat_header;
+    if (std::memcmp(h.identifier, "AN\x1a", 3) != 0)
+        throw std::runtime_error("Invalid DAT signature.");
+    if (!in_file(h.mft_offset, h.mft_size, data_gw2.file_info.file_size) ||
+        h.mft_size < sizeof(MftHeader))
+        throw std::runtime_error("MFT region lies outside DAT.");
     if (!data_gw2.dat_file.seekg(static_cast<std::streamoff>(data_gw2.dat_header.mft_offset), std::ios::beg)) {
         throw std::runtime_error("Failed to seek into MFT offset.");
     }
@@ -31,12 +46,16 @@ void parse_mft_header(Gw2Dat& data_gw2) {
 }
 
 void parse_mft_data(Gw2Dat& data_gw2) {
+    if (std::memcmp(data_gw2.mft_header.identifier, "Mft\x1a", 4) != 0)
+        throw std::runtime_error("Invalid MFT signature.");
     if (data_gw2.mft_header.mft_entry_size == 0) {
         throw std::runtime_error("MFT reports zero entries.");
     }
 
     const uint64_t entry_count = data_gw2.mft_header.mft_entry_size - 1;
-    data_gw2.mft_data_list.resize(entry_count);
+    if (entry_count > (data_gw2.dat_header.mft_size - sizeof(MftHeader)) / MFT_ROW_SIZE)
+        throw std::runtime_error("MFT entry count exceeds its region.");
+    data_gw2.mft_data_list.resize(static_cast<size_t>(entry_count));
 
     for (uint64_t i = 0; i < entry_count; i++) {
         MftData& entry = data_gw2.mft_data_list[i];
@@ -56,13 +75,8 @@ void parse_mft_data(Gw2Dat& data_gw2) {
             continue;
         }
 
-        uint32_t uncompressed_size = entry.size;
-        if (entry.size > CHUNK_SIZE) {
-            uncompressed_size -= ((entry.size % CHUNK_SIZE) + 1) * 4;
-        } else {
-            uncompressed_size -= 4;
-        }
-        entry.uncompressed_size = uncompressed_size;
+        entry.uncompressed_size = static_cast<uint32_t>(
+            castlemist::cmp::crc_stripped_size(entry.size));
     }
 }
 
@@ -72,6 +86,8 @@ void parse_mft_file_id_data(Gw2Dat& data_gw2) {
     }
 
     const MftData& index_entry = data_gw2.mft_data_list[MFT_ENTRY_INDEX_NUM];
+    if (!in_file(index_entry.offset, index_entry.size, data_gw2.file_info.file_size))
+        throw std::runtime_error("MFT file ID table lies outside DAT.");
     const size_t num_entries = index_entry.size / sizeof(MftFileIdData);
     data_gw2.mft_file_id_data_list.resize(num_entries);
 
@@ -103,14 +119,19 @@ void parse_mft_file_id_data(Gw2Dat& data_gw2) {
 
 } // namespace
 
-void load_dat_file(Gw2Dat& data_gw2, const std::string& file_path) {
+void load_dat_file(Gw2Dat& destination, const std::string& file_path) {
+    // A failed reload must not replace a previously valid archive or append aliases.
+    Gw2Dat data_gw2;
     data_gw2.dat_file.open(file_path, std::ios::binary | std::ios::ate);
     if (!data_gw2.dat_file.is_open()) {
         throw std::runtime_error("Failed to open file: " + file_path);
     }
 
     data_gw2.file_info.file_path = file_path;
-    data_gw2.file_info.file_size = static_cast<uint64_t>(data_gw2.dat_file.tellg());
+    const auto end = data_gw2.dat_file.tellg();
+    if (end < static_cast<std::streamoff>(sizeof(DatHeader)))
+        throw std::runtime_error("DAT header is truncated.");
+    data_gw2.file_info.file_size = static_cast<uint64_t>(end);
     data_gw2.dat_file.seekg(0, std::ios::beg);
 
     parse_dat_header(data_gw2);
@@ -123,6 +144,7 @@ void load_dat_file(Gw2Dat& data_gw2, const std::string& file_path) {
     // leaving a 40+ GB archive's handle open for the app's whole lifetime for
     // no reason is just asking for trouble if it ever needs to be replaced.
     data_gw2.dat_file.close();
+    destination = std::move(data_gw2);
 }
 
 std::vector<uint8_t> read_entry_bytes(const std::string& file_path, const MftData& entry) {
@@ -130,13 +152,17 @@ std::vector<uint8_t> read_entry_bytes(const std::string& file_path, const MftDat
         return {};
     }
 
-    std::ifstream file(file_path, std::ios::binary);
+    std::ifstream file(file_path, std::ios::binary | std::ios::ate);
     if (!file.is_open()) {
         throw std::runtime_error("Failed to open file: " + file_path);
     }
 
+    const auto end = file.tellg();
+    if (end < 0 || !in_file(entry.offset, entry.size, static_cast<uint64_t>(end)))
+        throw std::runtime_error("Entry lies outside DAT: " + std::to_string(entry.offset));
+    if (!file.seekg(static_cast<std::streamoff>(entry.offset)))
+        throw std::runtime_error("Failed to seek to entry.");
     std::vector<uint8_t> raw_data(entry.size);
-    file.seekg(static_cast<std::streamoff>(entry.offset));
     file.read(reinterpret_cast<char*>(raw_data.data()), entry.size);
 
     if (file.gcount() != static_cast<std::streamsize>(entry.size)) {

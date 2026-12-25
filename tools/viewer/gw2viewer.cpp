@@ -256,8 +256,6 @@ static bool load_texture_rgba(const std::string &dat, uint32_t fileId, std::vect
     try
     {
         std::vector<uint8_t> bytes = decompress_modl(dat, "file", fileId);
-        if (bytes.size() >= 4 && bytes[0] == 'C')
-            bytes[0] = 'A'; // CTEX->ATEX alias
         castlemist::atex::Texture t = castlemist::atex::parse(bytes.data(), bytes.size());
         castlemist::atex::Image im = castlemist::atex::decode(t, 0);
         if (im.width <= 0 || im.height <= 0 || im.rgba.empty())

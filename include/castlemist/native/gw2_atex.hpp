@@ -17,6 +17,7 @@
 #include <cstring>
 #include <cmath>
 #include <array>
+#include <algorithm>
 #include <vector>
 #include <string>
 #include <stdexcept>
@@ -93,6 +94,8 @@ namespace castlemist::atex
         int width, height;
         uint32_t container_flags = 0; // see ContainerFlag
         std::vector<Mip> mips;
+        bool complete = false;
+        std::string error; // set when explicitly retaining a partial mip chain
     };
     struct Image
     {
@@ -103,16 +106,11 @@ namespace castlemist::atex
     // ---------------------------------------------------------------------------
     //  Parse
     // ---------------------------------------------------------------------------
-    inline Texture parse(const uint8_t *data, size_t n)
+    inline Texture parse(const uint8_t *data, size_t n, bool keep_partial = false)
     {
-        if (n < 12)
+        if (!data || n < 12)
             throw std::runtime_error("ATEX: too short");
-        static const char *MAG[] = {"ATEX", "ATTX", "ATEC", "ATEP", "ATEU", "ATET"};
-        bool ok = false;
-        for (auto *m : MAG)
-            if (!std::memcmp(data, m, 4))
-                ok = true;
-        if (!ok)
+        if (!gw2atex::is_magic(data, n))
             throw std::runtime_error("ATEX: bad magic");
         int fe = fourcc_to_enum(data + 4);
         if (fe < 0)
@@ -127,13 +125,13 @@ namespace castlemist::atex
         t.height = data[10] | (data[11] << 8);
 
         // container_flags: port of the v22 computation in sub_140B83040. v19&2/v19&4
-        // are always 0 for the "AT.." family (first byte 'A'=0x41), so in practice this
-        // reduces to: ATEX/ATTX -> 0, ATEC -> 1, ATEP -> 2, ATEU -> 4, ATET -> 0x20.
+        // are zero for the A-family, but not for C/E/G variants accepted by
+        // the client's magic mask. The switch operates on the masked magic.
         {
-            uint32_t v19;
-            std::memcpy(&v19, data, 4);
+            const uint32_t v19 = uint32_t(data[0]) | uint32_t(data[1]) << 8 |
+                                 uint32_t(data[2]) << 16 | uint32_t(data[3]) << 24;
             uint32_t v22 = (v19 & 4) ? ((4 * (v19 & 2)) | 0x10) : (4 * (v19 & 2));
-            switch (v19)
+            switch (v19 & 0xFFFFFFF9u)
             {
             case 0x43455441u:
                 v22 |= CONT_ATEC;
@@ -154,8 +152,13 @@ namespace castlemist::atex
         }
 
         // Inflate exactly as the game does (see gw2_atex_inflate.hpp). Section sizes are
-        // ignored, sub-4-pixel mips are not produced, and a header-only buffer is allowed.
-        gw2atex::Texture g = gw2atex::inflate(data, n, nullptr, nullptr, 32, true);
+        // ignored and sub-4-pixel mips are not produced. Never silently present a
+        // partial chain as complete; callers may explicitly request recovery.
+        gw2atex::Texture g = gw2atex::inflate(data, n, nullptr, nullptr, 32, keep_partial);
+        t.complete = g.complete && !g.levels.empty();
+        t.error = g.error;
+        if (g.levels.empty() && t.error.empty()) t.error = "ATEX: no decodable mip levels";
+        if (!t.complete && !keep_partial) throw std::runtime_error(t.error);
         int level = 0;
         for (auto &lv : g.levels)
         {
@@ -586,9 +589,19 @@ namespace castlemist::atex
         }
     } // namespace detail
 
-    inline Image decode_surface(int fmt_enum, const uint8_t *surf, size_t /*surf_n*/, int W, int H)
+    inline Image decode_surface(int fmt_enum, const uint8_t *surf, size_t surf_n, int W, int H)
     {
         using namespace detail;
+        if (fmt_enum < 22 || fmt_enum > 32)
+            throw std::runtime_error("ATEX: unsupported block format");
+        if (W <= 0 || H <= 0 || W > 65535 || H > 65535)
+            throw std::runtime_error("ATEX: invalid surface dimensions");
+        const size_t stride = (fmt_enum == 22 || fmt_enum == 27) ? 8 : 16;
+        const uint64_t required = uint64_t((W + 3) / 4) * ((H + 3) / 4) * stride;
+        if (!surf || required > surf_n)
+            throw std::runtime_error("ATEX: truncated block surface");
+        if (uint64_t(W) * H * 4 > std::vector<uint8_t>().max_size())
+            throw std::runtime_error("ATEX: RGBA surface too large");
         Image im;
         im.width = W;
         im.height = H;

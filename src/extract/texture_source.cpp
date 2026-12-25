@@ -23,7 +23,6 @@ TextureSource load_texture_source(Gw2Dat& dat, uint32_t fileId, bool full) {
         const auto& entry = dat.mft_data_list.at(base - 1);
         auto bytes = cmp::decode_entry(read_entry_bytes(dat.file_info.file_path, entry),
                                        entry.compression_flag != 0);
-        if (bytes.size() >= 4 && bytes[0] == 'C') bytes[0] = 'A';
         return bytes;
     };
     TextureSource source;
@@ -45,7 +44,9 @@ TextureSource load_texture_source(Gw2Dat& dat, uint32_t fileId, bool full) {
     if (!sibling || sibling == source.baseId || sibling > dat.mft_data_list.size()) return source;
     try {
         auto other = read(sibling);
-        if (other.size() < 12 || std::memcmp(bytes.data(), other.data(), 8)) return source;
+        if (other.size() < 12 || !gw2atex::is_magic(other.data(), other.size()) ||
+            (bytes[0] & 0xF9) != (other[0] & 0xF9) ||
+            std::memcmp(bytes.data() + 1, other.data() + 1, 7)) return source;
         int w = other[8] | (other[9] << 8), h = other[10] | (other[11] << 8);
         if (full ? (w != 2*t.width || h != 2*t.height) : (2*w != t.width || 2*h != t.height))
             return source;

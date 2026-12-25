@@ -409,24 +409,6 @@ inline std::vector<uint8_t> compress_method0(std::span<const uint8_t> data) {
     return bw.finish();
 }
 
-// CRC-32C (Castagnoli, reflected poly 0x82F63B78, init/xorout 0xFFFFFFFF). This
-// is the exact checksum GW2 embeds in the .dat chunk framing -- verified against
-// live Gw2.dat entries: crc32c(content_chunk) reproduces every stored word.
-inline uint32_t crc32c(const uint8_t* data, size_t n) {
-    static const std::array<uint32_t, 256> TAB = [] {
-        std::array<uint32_t, 256> t{};
-        for (uint32_t i = 0; i < 256; ++i) {
-            uint32_t c = i;
-            for (int k = 0; k < 8; ++k) c = (c & 1) ? (c >> 1) ^ 0x82F63B78u : (c >> 1);
-            t[i] = c;
-        }
-        return t;
-    }();
-    uint32_t crc = 0xFFFFFFFFu;
-    for (size_t i = 0; i < n; ++i) crc = (crc >> 8) ^ TAB[(crc ^ data[i]) & 0xFF];
-    return crc ^ 0xFFFFFFFFu;
-}
-
 // Re-inserts the periodic CRC32C framing (exact inverse of strip_crc32): after
 // every 0xFFFC content bytes a little-endian CRC32C of that chunk, plus a
 // trailing CRC32C over the final partial chunk. `content` = 8-byte header +

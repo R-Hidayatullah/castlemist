@@ -142,31 +142,8 @@ std::vector<uint8_t> decompress_entry(const std::vector<uint8_t>& raw, uint16_t 
 // The ATEX-family texture magics gw2atex understands, plus the "C" siblings
 // (CTEX/CTTX/CTEC/CTEP/CTEU/CTET) which share the exact same on-disk layout --
 // same fourcc + width/height + mip records -- and differ only in this tag.
-// alias_texture_magic() below rewrites C->A so the same decoder handles both.
 bool is_texture_magic(const std::vector<uint8_t>& d) {
-    if (d.size() < 4) return false;
-    static const char* MAG[] = {"ATEX", "ATTX", "ATEC", "ATEP", "ATEU", "ATET",
-                                "CTEX", "CTTX", "CTEC", "CTEP", "CTEU", "CTET"};
-    for (auto* m : MAG)
-        if (std::memcmp(d.data(), m, 4) == 0) return true;
-    return false;
-}
-
-// If `d` starts with a "C" texture magic, flip byte 0 to 'A' in place so
-// castlemist::atex::parse (which whitelists only the A-family) accepts it. Returns the
-// original 4-byte magic, or "" if nothing was changed.
-std::string alias_texture_magic(std::vector<uint8_t>& d) {
-    if (d.size() >= 4 && d[0] == 'C') {
-        static const char* CVAR[] = {"CTEX", "CTTX", "CTEC", "CTEP", "CTEU", "CTET"};
-        for (auto* m : CVAR) {
-            if (std::memcmp(d.data(), m, 4) == 0) {
-                std::string orig(reinterpret_cast<char*>(d.data()), 4);
-                d[0] = 'A';
-                return orig;
-            }
-        }
-    }
-    return "";
+    return gw2atex::is_magic(d.data(), d.size());
 }
 
 const char* sniff_type(const std::vector<uint8_t>& d) {
@@ -413,10 +390,6 @@ void cmd_texture(const Args& a) {
         idx = static_cast<int>(i);
     }
 
-    // Accept the CTEX/CTEU/... siblings by aliasing their magic to the A-family
-    // the decoder whitelists; the rest of the container is identical.
-    std::string aliased = alias_texture_magic(data);
-
     try {
         castlemist::atex::Texture tex = castlemist::atex::parse(data.data(), data.size());
         castlemist::atex::Image img = castlemist::atex::decode(tex, mip);
@@ -430,8 +403,11 @@ void cmd_texture(const Args& a) {
         j["width"] = img.width;
         j["height"] = img.height;
         j["format"] = tex.fmt_name;
-        j["magic"] = aliased.empty() ? std::string(tex.magic, 4) : aliased;
-        if (!aliased.empty()) j["aliasedFrom"] = aliased; // original C-family magic
+        j["magic"] = std::string(tex.magic, 4);
+        // Retain the legacy field for API consumers, although no bytes are rewritten.
+        if (tex.magic[0] == 'C') j["aliasedFrom"] = std::string(tex.magic, 4);
+        j["containerFlags"] = tex.container_flags;
+        j["complete"] = tex.complete;
         j["mip"] = mip;
         j["mipCount"] = tex.mips.size();
 

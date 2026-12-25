@@ -80,12 +80,7 @@ void classify(const std::vector<uint8_t>& d, EntryResult& r) {
         if (d.size() >= 12) r.container = fourcc_str(d.data() + 8);
         return;
     }
-    // The ArenaNet texture family. The C-prefixed variants are listed alongside the
-    // A-prefixed ones because the archive really does carry them -- there is a CTEU
-    // entry in a retail dat that would otherwise be filed as "binary".
-    static const char* atex[] = {"ATEX", "ATTX", "ATEC", "ATEP", "ATEU", "ATET",
-                                 "CTEX", "CTTX", "CTEC", "CTEP", "CTEU", "CTET"};
-    for (const char* m : atex) if (eq(0, m, 4)) { r.type = "texture"; return; }
+    if (gw2atex::is_magic(d.data(), d.size())) { r.type = "texture"; return; }
     if (eq(0, "DDS ", 4)) { r.type = "dds"; return; }
     if (eq(0, "strs", 4)) { r.type = "strs"; return; }
     if (eq(0, "RIFF", 4)) { r.type = "riff"; return; }
@@ -171,7 +166,7 @@ void inspect_texture(const std::vector<uint8_t>& data, TextureInfo& info) {
 
 std::string fingerprint_of(const MftData& e) {
     char fp[96];
-    std::snprintf(fp, sizeof fp, "%llu|%u|%u|%u",
+    std::snprintf(fp, sizeof fp, "decode-v2|%llu|%u|%u|%u",
                   (unsigned long long)e.offset, e.size, e.crc, e.compression_flag);
     return fp;
 }
@@ -189,23 +184,16 @@ void process_entry(const std::string& dat_path, const MftData& e, uint32_t base_
     catch (const std::exception& ex) { r.error = std::string("read: ") + ex.what(); return; }
 
     // size once the CRC that ends every 64 KB block is removed
-    const size_t tail = raw.size() % 0x10000;
-    const size_t stripped_size = raw.size() / 0x10000 * 0xFFFC + (tail > 4 ? tail - 4 : 0);
-    r.size_stripped = (uint32_t)stripped_size;
+    r.size_stripped = static_cast<uint32_t>(castlemist::cmp::crc_stripped_size(raw.size()));
 
     std::vector<uint8_t> final_bytes;
-    if (e.compression_flag != 0 && stripped_size >= 8) {
-        try {
-            final_bytes = castlemist::cmp::decompress_entry(raw);
-            r.actually_compressed = 1;
-        } catch (const std::exception&) {
-            // Flagged compressed but the payload is not a valid Method0 stream.
-            r.actually_compressed = 0;
-            r.error = "flagged-compressed-but-not";
-            final_bytes = castlemist::cmp::strip_crc32(raw); // index what it actually is
-        }
-    } else {
-        final_bytes = castlemist::cmp::strip_crc32(raw);
+    try {
+        final_bytes = castlemist::cmp::decode_entry(raw, e.compression_flag != 0);
+        r.actually_compressed = e.compression_flag != 0;
+    } catch (const std::exception& ex) {
+        r.type = "binary";
+        r.error = std::string("decode: ") + ex.what();
+        return; // compressed bytes are not a substitute for a decoded asset
     }
     r.size_final = (uint32_t)final_bytes.size();
 

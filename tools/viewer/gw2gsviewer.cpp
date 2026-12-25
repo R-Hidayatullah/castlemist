@@ -256,7 +256,7 @@ static MatGPU build_material(Gw2Dat& dat, const nlohmann::json& tpl, const castl
         printf("File Id : %d\n", fid);
         printf("Base Id : %d\n", tb);
         if(!tb){std::fprintf(stderr,"  slot%d idx%d fid=%u NOBASE\n",b.textureSlot,b.textureIndex,fid);continue;}
-        try{ std::vector<uint8_t> tx=decomp(dat,tb-1); if(tx.size()>=4&&tx[0]=='C')tx[0]='A';
+        try{ std::vector<uint8_t> tx=decomp(dat,tb-1);
              castlemist::atex::Texture t=castlemist::atex::parse(tx.data(),tx.size()); castlemist::atex::Image im=castlemist::atex::decode(t,0);
              if(im.width>0){ g.srv[b.textureSlot]=make_tex(im.rgba,im.width,im.height);
                std::fprintf(stderr,"  slot%d idx%d fid=%u base=%u %dx%d fmt=%s\n",b.textureSlot,b.textureIndex,fid,tb,im.width,im.height,t.fmt_name.c_str());

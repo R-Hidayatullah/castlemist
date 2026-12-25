@@ -36,6 +36,8 @@
 #define GW2CMP_DECOMPRESS_METHOD0_HPP
 
 #include <algorithm>
+#include <array>
+#include <type_traits>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -50,6 +52,57 @@ class decode_error : public std::runtime_error {
 public:
     explicit decode_error(const std::string &what) : std::runtime_error(what) {}
 };
+
+// DAT entries contain at most 0xFFFC payload bytes followed by a LE CRC32C.
+// Keep framing arithmetic independent of the compressed/uncompressed codec.
+inline constexpr size_t DAT_BLOCK_SIZE = 0x10000;
+inline constexpr size_t DAT_PAYLOAD_SIZE = DAT_BLOCK_SIZE - 4;
+inline constexpr size_t crc_stripped_size(size_t stored) noexcept {
+    const size_t tail = stored % DAT_BLOCK_SIZE;
+    return stored / DAT_BLOCK_SIZE * DAT_PAYLOAD_SIZE + (tail > 4 ? tail - 4 : 0);
+}
+
+enum class CrcPolicy { Verify, Ignore }; // Ignore is for deliberate recovery only.
+
+// CRC-32C (Castagnoli, reflected poly 0x82F63B78, init/xorout 0xFFFFFFFF). This
+// is the exact checksum GW2 embeds in the .dat chunk framing -- verified against
+// live Gw2.dat entries: crc32c(content_chunk) reproduces every stored word.
+inline uint32_t crc32c(const uint8_t* data, size_t n) {
+    static const std::array<uint32_t, 256> TAB = [] {
+        std::array<uint32_t, 256> t{};
+        for (uint32_t i = 0; i < 256; ++i) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; ++k) c = (c & 1) ? (c >> 1) ^ 0x82F63B78u : (c >> 1);
+            t[i] = c;
+        }
+        return t;
+    }();
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; ++i) crc = (crc >> 8) ^ TAB[(crc ^ data[i]) & 0xFF];
+    return crc ^ 0xFFFFFFFFu;
+}
+
+inline void validate_crc_block(std::span<const uint8_t> block,
+                               CrcPolicy policy = CrcPolicy::Verify) {
+    if (block.size() < 4 || block.size() > DAT_BLOCK_SIZE)
+        throw decode_error("invalid DAT CRC32C block size");
+    if (policy == CrcPolicy::Ignore) return;
+    const size_t n = block.size() - 4;
+    const uint8_t* p = block.data() + n;
+    const uint32_t expected = uint32_t(p[0]) | uint32_t(p[1]) << 8 |
+                              uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+    if (crc32c(block.data(), n) != expected)
+        throw decode_error("DAT CRC32C mismatch");
+}
+
+inline void validate_crc_framing(std::span<const uint8_t> raw,
+                                 CrcPolicy policy = CrcPolicy::Verify) {
+    for (size_t at = 0; at < raw.size();) {
+        const size_t n = std::min(DAT_BLOCK_SIZE, raw.size() - at);
+        validate_crc_block(raw.subspan(at, n), policy);
+        at += n;
+    }
+}
 
 namespace detail {
 
@@ -307,7 +360,7 @@ public:
         }
 
         uint32_t code = 0;
-        for (int length = 1; length <= 24; length++) {
+        for (int length = 1; length <= 31; length++) {
             code = (code << 1) | br.read(1);
             HuffEntry key{code, 0, static_cast<uint8_t>(length)};
             auto it = std::lower_bound(entries_.begin(), entries_.end(), key,
@@ -341,7 +394,10 @@ template <class Source> class StreamBits {
 public:
     explicit StreamBits(Source &src) : src_(src), buf_(CHUNK) {}
     uint32_t peek32() { fill(); return static_cast<uint32_t>(acc_ >> 32); }
-    void skip(int n) { acc_ <<= n; bits_ -= n; }
+    void skip(int n) {
+        if (n > bits_) throw decode_error("truncated input");
+        acc_ <<= n; bits_ -= n;
+    }
     uint32_t read(int n) {               // 0 <= n <= 32
         if (n == 0) return 0;
         uint32_t v = peek32() >> (32 - n);
@@ -357,8 +413,9 @@ private:
             const uint8_t *p = buf_.data() + pos_;
             w = uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
             pos_ += 4;
-        } else if (++padding_ > 4) {
-            throw decode_error("truncated input");
+        } else {
+            // Lookahead may be zero-extended; skip() must never consume it.
+            return;
         }
         acc_ |= uint64_t(w) << (32 - bits_);
         bits_ += 32;
@@ -367,7 +424,9 @@ private:
         std::memmove(buf_.data(), buf_.data() + pos_, end_ - pos_);
         end_ -= pos_; pos_ = 0;
         while (end_ < 4) {
-            size_t got = src_(buf_.data() + end_, buf_.size() - end_);
+            const size_t cap = buf_.size() - end_;
+            size_t got = src_(buf_.data() + end_, cap);
+            if (got > cap) throw decode_error("invalid stream read count");
             if (!got) break;
             end_ += got;
         }
@@ -376,7 +435,7 @@ private:
     std::vector<uint8_t> buf_;
     size_t pos_ = 0, end_ = 0;
     uint64_t acc_ = 0;
-    int bits_ = 0, padding_ = 0;
+    int bits_ = 0;
 };
 
 template <class Bits> uint8_t stream_meta(Bits &br) {
@@ -393,7 +452,7 @@ template <class Bits> uint8_t stream_meta(Bits &br) {
 
 // Same code assignment as HuffTable::build, decoded by table lookup.
 struct FastTable {
-    static constexpr int ROOT = 11, MAXLEN = 24;
+    static constexpr int ROOT = 11, MAXLEN = 31; // code lengths are five-bit values
     uint32_t fast[1 << ROOT];            // (symbol << 8) | length; 0 = longer code
     uint32_t first[MAXLEN + 1], count[MAXLEN + 1], base[MAXLEN + 1];
     std::vector<uint16_t> syms;
@@ -502,20 +561,27 @@ void decompress_method0_stream(Source &&src, size_t output_size, Sink &&sink) {
 // Streams a raw MFT entry: drops the CRC that ends every 64 KB block (and the
 // last one) on the fly, then parses the 8-byte header.
 // read: size_t(uint8_t *dst, size_t cap), may return short counts, 0 at EOF.
-// Stops after about max_output bytes (rounded up to the chunk size).
+// Stops after at most max_output decoded bytes. CRCs are verified for blocks
+// actually read; a prefix decode does not validate unread blocks.
 template <class Read, class Sink>
-void decompress_entry_stream(Read &&read, Sink &&sink, size_t max_output = SIZE_MAX) {
+void decompress_entry_stream(Read &&read, Sink &&sink, size_t max_output = SIZE_MAX,
+                             CrcPolicy crc_policy = CrcPolicy::Verify) {
     std::vector<uint8_t> block(detail::CHUNK);
     size_t have = 0, off = 0;
     auto payload = [&](uint8_t *out, size_t cap) -> size_t {
         if (off == have) {
             size_t n = 0;
             while (n < block.size()) {
-                size_t got = read(block.data() + n, block.size() - n);
+                const size_t cap = block.size() - n;
+                size_t got = read(block.data() + n, cap);
+                if (got > cap) throw decode_error("invalid stream read count");
                 if (!got) break;
                 n += got;
             }
-            have = n > 4 ? n - 4 : 0; off = 0;
+            if (!n) return 0;
+            validate_crc_block(std::span<const uint8_t>(block.data(), n), crc_policy);
+            have = n - 4; off = 0;
+            if (have % 4) throw decode_error("unaligned Method 0 payload");
         }
         size_t k = std::min(cap, have - off);
         std::memcpy(out, block.data() + off, k);
@@ -532,8 +598,9 @@ void decompress_entry_stream(Read &&read, Sink &&sink, size_t max_output = SIZE_
     decompress_method0_stream(payload, std::min(size, max_output), sink);
 }
 
-// One-shot wrapper, same signature and behaviour as before.
+// One-shot wrapper for a bare, dword-aligned Method 0 bitstream.
 inline std::vector<uint8_t> decompress_method0(std::span<const uint8_t> comp, size_t output_size) {
+    if (comp.size() % 4) throw decode_error("unaligned Method 0 bitstream");
     size_t at = 0;
     auto src = [&](uint8_t *dst, size_t cap) {
         size_t n = std::min(cap, comp.size() - at);
@@ -551,9 +618,11 @@ inline std::vector<uint8_t> decompress_method0(std::span<const uint8_t> comp, si
 }
 
 // Removes the CRC that ends every 0x10000-byte block and the entry. O(n).
-inline std::vector<uint8_t> strip_crc32(std::span<const uint8_t> raw) {
+inline std::vector<uint8_t> strip_crc32(std::span<const uint8_t> raw,
+                                        CrcPolicy crc_policy = CrcPolicy::Verify) {
+    validate_crc_framing(raw, crc_policy);
     std::vector<uint8_t> data;
-    data.reserve(raw.size());
+    data.reserve(crc_stripped_size(raw.size()));
     for (size_t at = 0; at < raw.size(); at += 0x10000) {
         size_t n = std::min<size_t>(0x10000, raw.size() - at);
         if (n > 4) data.insert(data.end(), raw.begin() + at, raw.begin() + at + n - 4);
@@ -562,8 +631,8 @@ inline std::vector<uint8_t> strip_crc32(std::span<const uint8_t> raw) {
 }
 
 // ---- fastest path: whole entry already in memory ----------------------------
-// No cleanup pass and no intermediate copies: CRCs are stepped over while bits
-// are read, and output is written straight into the result.
+// CRCs are verified in-place before decoding; there is no stripped input copy.
+// The bit reader steps over checksums and writes directly to the result.
 
 namespace detail {
 
@@ -579,15 +648,18 @@ public:
             if (end_ - p_ >= 4 || next_block()) {
                 w = uint32_t(p_[0]) | uint32_t(p_[1]) << 8 | uint32_t(p_[2]) << 16 | uint32_t(p_[3]) << 24;
                 p_ += 4;
-            } else if (++padding_ > 4) {
-                throw decode_error("truncated input");
+            } else {
+                return static_cast<uint32_t>(acc_ >> 32);
             }
             acc_ |= uint64_t(w) << (32 - bits_);
             bits_ += 32;
         }
         return static_cast<uint32_t>(acc_ >> 32);
     }
-    void skip(int n) { acc_ <<= n; bits_ -= n; }
+    void skip(int n) {
+        if (n > bits_) throw decode_error("truncated input");
+        acc_ <<= n; bits_ -= n;
+    }
     uint32_t read(int n) {
         if (n == 0) return 0;
         uint32_t v = peek32() >> (32 - n);
@@ -607,14 +679,17 @@ private:
     size_t at_ = 0;
     const uint8_t *p_ = nullptr, *end_ = nullptr;
     uint64_t acc_ = 0;
-    int bits_ = 0, padding_ = 0;
+    int bits_ = 0;
 };
 
 } // namespace detail
 
 // Raw MFT entry of a compressed file -> its first min(size, max_output) bytes.
-inline std::vector<uint8_t> decompress_entry(std::span<const uint8_t> raw, size_t max_output = SIZE_MAX) {
-    if (raw.size() < 12) throw decode_error("input too small to contain the 8-byte header");
+inline std::vector<uint8_t> decompress_entry(std::span<const uint8_t> raw, size_t max_output = SIZE_MAX,
+                                             CrcPolicy crc_policy = CrcPolicy::Verify) {
+    if (raw.size() < 16) throw decode_error("input too small to contain the Method 0 header");
+    validate_crc_framing(raw, crc_policy);
+    if (crc_stripped_size(raw.size()) % 4) throw decode_error("unaligned Method 0 payload");
     const size_t size = std::min<size_t>(
         uint32_t(raw[4]) | uint32_t(raw[5]) << 8 | uint32_t(raw[6]) << 16 | uint32_t(raw[7]) << 24, max_output);
 
@@ -659,9 +734,10 @@ inline std::vector<uint8_t> decompress_entry(std::span<const uint8_t> raw, size_
 
 // Any MFT entry -> plaintext. This is what callers should use.
 inline std::vector<uint8_t> decode_entry(std::span<const uint8_t> raw, bool compressed,
-                                         size_t max_output = SIZE_MAX) {
-    if (compressed) return decompress_entry(raw, max_output);
-    std::vector<uint8_t> data = strip_crc32(raw);
+                                         size_t max_output = SIZE_MAX,
+                                         CrcPolicy crc_policy = CrcPolicy::Verify) {
+    if (compressed) return decompress_entry(raw, max_output, crc_policy);
+    std::vector<uint8_t> data = strip_crc32(raw, crc_policy);
     if (data.size() > max_output) data.resize(max_output);
     return data;
 }

@@ -23,7 +23,7 @@ One executable per layer, so a failure names the layer immediately and a
 
 | Suite | Covers |
 |-------|--------|
-| `native` | method-0 round trips: single-symbol input, incompressible input, payloads crossing the CRC framing stride |
+| `native` | Method 0 round trips, long Huffman codes, CRC framing/corruption, archive bounds, ATEX dimensions/planes, masked magic, partial mips and dictionary blocks |
 | `core` | `Bytes` bounds behaviour, packfile traversal, pointer width, text conversion, env hooks |
 | `format` | DDS header and pitch, chat-link decoding, strs framing |
 | `db` | The index SQL, on a fixture DB **and** on the real index |
@@ -77,6 +77,25 @@ The curated entry ids they assert against are in
 `docs/research/curated-test-ids.txt`. They are
 **baseIds** (MFT index + 1), not fileIds — mixing the two up is the most common
 reason a "known good" id suddenly resolves to something else.
+
+### Decoder regression fixtures (optional)
+
+Set `GW2_TEST_DECODER_SAMPLES` to a directory with the eight raw `compbaseid*.bin`
+fixtures (IDs 16, 311, 2864, 2907, 19950, 120117, 167074, 281146) and
+`decompbaseid16.txt`. No game assets are checked into the repository.
+
+Run `cm_test_native.exe native_samples` to compare the full decompressed files,
+25 BC mip surfaces and six RGBA top levels with the pinned pre-change output
+checksums. ID 16 is compared byte-for-byte to the supplied plaintext. These
+regressions establish output stability, not independently verified client
+texture accuracy. Without the environment variable this test is skipped.
+
+CRC32C verification is enabled for normal archive decoding. Recovery tools can
+explicitly pass `cmp::CrcPolicy::Ignore`; this bypasses checksum verification,
+not framing or bitstream bounds. `atex::parse(data, size, true)` explicitly
+retains valid earlier mips and exposes `complete`/`error` if a later mip fails.
+The index fingerprint changes to `decode-v2`, so the next index build will
+refresh entries rather than retain metadata from the previous decoder.
 
 ## Headless hooks
 

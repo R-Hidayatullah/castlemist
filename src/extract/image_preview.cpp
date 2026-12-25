@@ -19,25 +19,7 @@ bool starts_with_magic(const std::vector<uint8_t>& data, const char (&magic)[5])
 }
 
 bool is_atex_family(const std::vector<uint8_t>& data) {
-    // Every ATE*/CTE* container castlemist::atex::parse() understands. The C-prefixed
-    // variants (CTEX/CTEU/CTEP/CTEC/CTET/CTTX) are the same format with a 'C'
-    // magic instead of 'A' -- fill_preview_from_atex() aliases C->A before
-    // parsing (matching gw2viewer.cpp's load_texture_rgba).
-    if (data.size() < 4) {
-        return false;
-    }
-    char c0 = static_cast<char>(data[0]);
-    if (c0 != 'A' && c0 != 'C') {
-        return false;
-    }
-    static const char* suffixes[] = {"TEX", "TTX", "TEC", "TEP", "TEU", "TET"};
-    for (const char* s : suffixes) {
-        if (data[1] == static_cast<uint8_t>(s[0]) && data[2] == static_cast<uint8_t>(s[1]) &&
-            data[3] == static_cast<uint8_t>(s[2])) {
-            return true;
-        }
-    }
-    return false;
+    return gw2atex::is_magic(data.data(), data.size());
 }
 
 bool is_png(const std::vector<uint8_t>& data) {
@@ -105,14 +87,6 @@ bool fill_preview_from_atex(ExtractedEntry& result) {
     if (result.decompressed.empty()) {
         return false;
     }
-    // CTEX/CTEU/CTEP/... share the ATEX layout but start with 'C'; alias to 'A'
-    // just for the parse, then restore so "Export Decompressed" stays byte-exact.
-    uint8_t saved0 = result.decompressed[0];
-    bool aliased = (saved0 == 'C');
-    if (aliased) {
-        result.decompressed[0] = 'A';
-    }
-
     bool ok = false;
     try {
         castlemist::atex::Texture tex = castlemist::atex::parse(result.decompressed.data(), result.decompressed.size());
@@ -130,16 +104,13 @@ bool fill_preview_from_atex(ExtractedEntry& result) {
         ok = false;
     }
 
-    if (aliased) {
-        result.decompressed[0] = saved0;
-    }
     return ok;
 }
 
 
 bool is_normal_format(const std::string& fmt) {
     return fmt.find("3DC") != std::string::npos || fmt.find("BC5") != std::string::npos ||
-           fmt.find("ATI2") != std::string::npos;
+           fmt.find("ATI2") != std::string::npos || fmt.find("DXTN") != std::string::npos;
 }
 
 // Grayscale texture with large near-black regions -> used as a glow/alpha mask

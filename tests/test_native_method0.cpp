@@ -111,3 +111,114 @@ CM_TEST(method0, truncated_entry_is_rejected) {
     }
     CHECK(threw);
 }
+
+CM_TEST(method0, crc32c_and_framing_boundaries) {
+    using namespace castlemist::cmp;
+    const uint8_t data[] = {'1','2','3','4','5','6','7','8','9'};
+    CHECK_EQ(crc32c(data, sizeof data), 0xE3069283u);
+    CHECK_EQ(crc_stripped_size(0), size_t(0));
+    CHECK_EQ(crc_stripped_size(4), size_t(0));
+    CHECK_EQ(crc_stripped_size(65536), size_t(65532));
+    CHECK_EQ(crc_stripped_size(65636), size_t(65628));
+    CHECK_EQ(crc_stripped_size(131072), size_t(131064));
+    for (size_t n : {size_t(1), size_t(65532), size_t(65533), size_t(131064)}) {
+        auto input = noise(n, 123);
+        auto raw = add_crc32_framing(input);
+        CHECK_EQ(crc_stripped_size(raw.size()), input.size());
+        CHECK_EQ(decode_entry(raw, false), input);
+    }
+}
+
+CM_TEST(method0, bad_crc_rejected_even_for_prefix) {
+    using namespace castlemist::cmp;
+    auto input = noise(0x30000, 0xCAFE);
+    const auto raw = compress_entry(input);
+    for (size_t at : {size_t(65532), raw.size() - 1}) {
+        auto damaged = raw;
+        damaged[at] ^= 1;
+        bool threw = false;
+        try { (void)decompress_entry(damaged, 32); }
+        catch (const decode_error&) { threw = true; }
+        CHECK(threw);
+        CHECK_EQ(decompress_entry(damaged, SIZE_MAX, CrcPolicy::Ignore), input);
+    }
+}
+
+CM_TEST(method0, short_stream_reads_and_prefixes) {
+    using namespace castlemist::cmp;
+    auto input = noise(200000, 0x1234);
+    auto raw = compress_entry(input);
+    for (size_t limit : {size_t(1), size_t(65537), input.size()}) {
+        size_t pos = 0;
+        std::vector<uint8_t> streamed;
+        decompress_entry_stream([&](uint8_t* dst, size_t cap) {
+            const size_t n = std::min({cap, size_t(997), raw.size() - pos});
+            if (n) std::memcpy(dst, raw.data() + pos, n);
+            pos += n; return n;
+        }, [&](const uint8_t* p, size_t n) {
+            streamed.insert(streamed.end(), p, p + n); return true;
+        }, limit);
+        CHECK_EQ(streamed, std::vector<uint8_t>(input.begin(), input.begin() + limit));
+        CHECK_EQ(decompress_entry(raw, limit), streamed);
+    }
+    raw.back() ^= 1;
+    size_t pos = 0;
+    bool threw = false;
+    try {
+        decompress_entry_stream([&](uint8_t* dst, size_t cap) {
+            const size_t n = std::min(cap, raw.size() - pos);
+            if (n) std::memcpy(dst, raw.data() + pos, n);
+            pos += n; return n;
+        }, [](const uint8_t*, size_t) { return true; });
+    } catch (const decode_error&) { threw = true; }
+    CHECK(threw);
+}
+
+CM_TEST(method0, lookahead_may_not_consume_missing_bits) {
+    using namespace castlemist::cmp;
+    const std::vector<uint8_t> word(4, 0);
+    auto raw = add_crc32_framing(std::vector<uint8_t>{8,0,0,0,1,0,0,0,0,0,0,0});
+    bool threw = false;
+    try { (void)decompress_entry(raw); } catch (const decode_error&) { threw = true; }
+    CHECK(threw);
+    detail::EntryBits entry_bits(raw, 8);
+    entry_bits.read(31);
+    CHECK_EQ(entry_bits.peek32(), 0u);
+    CHECK_EQ(entry_bits.read(1), 0u);
+    threw = false;
+    try { entry_bits.read(1); } catch (const decode_error&) { threw = true; }
+    CHECK(threw);
+    size_t pos = 0;
+    auto source = [&](uint8_t* dst, size_t cap) {
+        const size_t n = std::min(cap, word.size() - pos);
+        if (n) std::memcpy(dst, word.data() + pos, n);
+        pos += n; return n;
+    };
+    detail::StreamBits<decltype(source)> bits(source);
+    bits.read(31);
+    CHECK_EQ(bits.peek32(), 0u);
+    CHECK_EQ(bits.read(1), 0u);
+    threw = false;
+    try { bits.read(1); } catch (const decode_error&) { threw = true; }
+    CHECK(threw);
+}
+
+CM_TEST(method0, canonical_codes_up_to_31_bits) {
+    using namespace castlemist::cmp;
+    // Complete prefix alphabet: one code per length 1..30, two at 31.
+    std::vector<uint8_t> lengths;
+    for (uint8_t n = 1; n <= 31; ++n) lengths.push_back(n);
+    lengths.push_back(31);
+    detail::BitWriter writer;
+    writer.write(0, 4); writer.write(0, 4);
+    auto codes = detail::write_table(writer, lengths);
+    detail::write_table(writer, {0});
+    writer.write(0, 4);
+    const std::vector<uint8_t> expected{24,29,30,31,0};
+    for (uint8_t sym : expected) writer.write(codes[sym], lengths[sym]);
+    auto bits = writer.finish();
+    CHECK_EQ(decompress_method0(bits, expected.size()), expected);
+    std::vector<uint8_t> payload{8,0,0,0,5,0,0,0};
+    payload.insert(payload.end(), bits.begin(), bits.end());
+    CHECK_EQ(decompress_entry(add_crc32_framing(payload)), expected);
+}

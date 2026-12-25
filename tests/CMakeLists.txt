@@ -41,7 +41,9 @@ function(castlemist_add_test layer)
 endfunction()
 
 castlemist_add_test(native
-    SOURCES test_native_method0.cpp test_native_amat.cpp test_native_pose.cpp
+    SOURCES test_native_method0.cpp test_native_atex.cpp test_native_dat.cpp
+            test_native_samples.cpp
+            test_native_amat.cpp test_native_pose.cpp
             test_native_variant.cpp
     DEPS    castlemist::native)
 
