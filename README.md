@@ -2,6 +2,8 @@
 
 # castlemist
 
+[![GitHub Discussions](https://img.shields.io/badge/Discussions-Join%20the%20community-238636?logo=github)](https://github.com/R-Hidayatullah/castlemist/discussions)
+
 An explorer for the Guild Wars 2 `.dat` archive: browse the MFT, decode the
 formats inside it, and preview textures, models, maps, audio and video without
 launching the game.
@@ -124,6 +126,10 @@ preview the Snow Garden Sword variants. Numeric skin IDs also work.
 The dialog's clip list controls a new character. The toolbar
 controls an existing model. Changing archive entries clears the assembly.
 
+The default character editor opens the
+[textured Hero Equipment panel](docs/research/gw2-hero-panel-rendering.md);
+the original controls remain available under Editor tools.
+
 See [Character rendering](docs/research/bgfx-character.md) for the rig and
 texture lookup, frame tests and differences from in-game equipment preview.
 
@@ -222,6 +228,22 @@ the ATEX container, MODL geometry and skinning, the map heightmap tiling, the
 particle and cloth solvers, the string-table RC4, the shader cache layout. Each
 one explains what the code does and, more usefully, why it looks the way it does.
 
+## Community
+
+[GitHub Discussions](https://github.com/R-Hidayatullah/castlemist/discussions)
+is the main place for questions, ideas, reverse-engineering findings and
+general discussion about castlemist.
+
+There is currently no official Discord server or dedicated social media
+community.
+
+English is not my first language. Both English and Bahasa Indonesia are
+welcome.
+
+Technical feedback, corrections, research and contributions are appreciated.
+For reproducible bugs and specific feature requests, use
+[GitHub Issues](https://github.com/R-Hidayatullah/castlemist/issues).
+
 ## Licence
 
 MIT -- see [LICENSE](LICENSE).
@@ -229,5 +251,3 @@ MIT -- see [LICENSE](LICENSE).
 Not affiliated with or endorsed by ArenaNet or NCSOFT. Guild Wars 2 and its
 assets are their property; castlemist ships none of them and reads only files
 you already have.
-
-The default character editor now opens the [textured Hero Equipment panel](docs/research/gw2-hero-panel-rendering.md); the original controls remain available under Editor tools.
