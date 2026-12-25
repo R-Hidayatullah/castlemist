@@ -131,3 +131,81 @@ Structs in `tools/structs/gw2_ida_types_subsystems.h`.
 
 See also: [[filetypes]], [[gw2index-tool]], [[gw2-granny-64bit]],
 [[gw2-ida-naming-coverage]].
+
+## Stream-chain reader and retail verification
+
+`gw2dat.h` now exposes the Archive3 view of each row through `extra_bytes()`,
+`flags()`, `stream_id()`, and `next_stream()`. The old field names stay in place
+for source/database compatibility. In particular, the assertion-derived
+`extraBytes` interpretation is **not yet a verified replacement** for the
+retail DAT decoder's `compression_flag != 0` convention. The reader does not
+subtract it from the allocation size or automatically change compression mode.
+
+Native Archive3 index 0 is the MFT header row. Castlemist consumes that row
+separately, so native index N corresponds to `mft_data_list[N - 1]` (and the
+current CLI's `--base-id N`). The new reader accepts zero-based vector indices
+and performs that conversion for every `nextStream` link. Native index 0 ends
+the chain; native indices below 16 are reserved. It checks used/head flags,
+file bounds, cycles, duplicate stream IDs and `extraBytes <= size`. A linked
+head must have FIRST_STREAM; an ordinary unlinked used row is also accepted.
+
+The stream reader selects the actual byte-valued stream ID, not a position in
+the chain. `read_archive_stream()` returns the selected physical row index and
+its payload, with an explicit read mode. Each decoded row uses its own CRC
+framing; no streams are silently concatenated or assumed to be successive
+pieces of one compressed stream. The existing GUI, indexer and unqualified
+entry extraction still read individual physical rows. This is a read-only
+implementation; it does not repack or modify an archive.
+
+### Test against a real Gw2.dat
+
+Run these commands from the repository root (Windows CMD; adjust the path):
+
+```bat
+set "DAT=C:\Program Files (x86)\Steam\steamapps\common\Guild Wars 2\Gw2.dat"
+build\debug\bin\gw2dat_cli.exe scanstreams --dat "%DAT%" --limit 20 > archive-streams.json
+```
+
+`scanstreams` reads only metadata, never the asset contents. It reports
+linked heads, structurally valid and invalid chains, longest chain, linked
+rows not claimed by a valid head, and rows shared by multiple chains. A chain
+may be individually valid but share a row with another chain; `sharedRows`
+reports that separately. The `--limit` caps examples and errors (up to 10000),
+not the total scan. A zero result is useful evidence too. Unexpected flags or
+links should be investigated rather than treating the scan as proof of client
+compatibility. The JSON includes each example's headBaseId, fileIds, stream IDs,
+native indices, offsets, sizes, raw extraBytes and CRCs.
+
+Use actual values from that JSON in place of HEAD and STREAM:
+
+```bat
+build\debug\bin\gw2dat_cli.exe streams --dat "%DAT%" --base-id HEAD
+build\debug\bin\gw2dat_cli.exe extract --dat "%DAT%" --base-id HEAD --stream STREAM --codec raw --out stream.raw.bin
+build\debug\bin\gw2dat_cli.exe extract --dat "%DAT%" --base-id HEAD --stream STREAM --codec legacy --out stream.dec.bin
+```
+
+Other modes are `stored` (verify and strip CRC32C framing without inflation)
+and `method0` (verify framing and inflate using Method 0). `legacy` follows the
+old `compression_flag != 0` choice. `raw` returns exact on-disk bytes including
+any checksums, without CRC validation. If the chain layout is rejected, `list`
+can inspect a physical row, and `extract --index N --codec raw` can dump that
+row directly without interpreting any links. For a successful selection,
+`sniff`, `texture` and `parse` also accept `--stream` / `--codec` through their
+shared DAT extraction helper. The `index` in extraction results identifies the
+selected row, not necessarily the head.
+
+For regression testing:
+
+```bat
+cmake --build --preset debug
+build\debug\bin\cm_test_native.exe native_dat
+set "GW2_TEST_DECODER_SAMPLES=C:\path\to\samples"
+build\debug\bin\cm_test_native.exe native_samples
+```
+
+Synthetic fixtures exercise non-contiguous chains, arbitrary stream IDs,
+stored/Method 0 streams, independent CRC validation, invalid/cyclic references,
+and bounded metadata scans. They do not prove that retail secondary streams
+use the same CRC framing, or that the client loads their bytes in the same way.
+The next verification step is to collect a real linked head and raw payloads
+for each of its streams, then compare the higher-level client read path.

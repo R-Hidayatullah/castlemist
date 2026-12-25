@@ -8,7 +8,10 @@
 //   info     --dat <path>
 //   list     --dat <path> [--limit N] [--offset K]
 //   lookup   --dat <path> (--file-id N | --base-id N | --search-file-id N | --search-base-id N)
-//   extract  --dat <path> (--index N | --file-id N) --out <file>
+//   streams  --dat <path> (--index N | --base-id N | --file-id N)
+//   scanstreams --dat <path> [--limit N]
+//   extract  --dat <path> (--index N | --base-id N | --file-id N) --out <file>
+//            [--stream N] [--codec legacy|raw|stored|method0]
 //   texture  --dat <path> (--index N | --file-id N) --out <png> [--mip L]
 //   parse    (--dat <path> (--index N | --file-id N) | --data <bin>) --template <json>
 //                                            [--max-depth D] [--max-nodes N] [--out <json>]
@@ -139,6 +142,31 @@ std::vector<uint8_t> decompress_entry(const std::vector<uint8_t>& raw, uint16_t 
     return castlemist::cmp::decode_entry(raw, compression_flag != 0);
 }
 
+ArchiveStreamMode stream_mode(const Args& a) {
+    if (!has(a, "codec") || a.at("codec") == "legacy") return ArchiveStreamMode::Legacy;
+    if (a.at("codec") == "raw") return ArchiveStreamMode::Raw;
+    if (a.at("codec") == "stored") return ArchiveStreamMode::Stored;
+    if (a.at("codec") == "method0") return ArchiveStreamMode::Method0;
+    fail("--codec must be legacy, raw, stored, or method0");
+}
+
+uint8_t parse_stream_id(const std::string& text) {
+    if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos)
+        fail("--stream must be an integer from 0 to 255");
+    const auto id = to_u64(text);
+    if (id > 255) fail("--stream must be an integer from 0 to 255");
+    return static_cast<uint8_t>(id);
+}
+
+json stream_row(const Gw2Dat& dat, uint32_t index) {
+    const auto& e = dat.mft_data_list.at(index);
+    return {{"index", index}, {"nativeMftIndex", index + 1}, {"baseId", index + 1},
+            {"offset", e.offset}, {"size", e.size}, {"extraBytes", e.extra_bytes()},
+            {"flags", e.flags()}, {"streamId", e.stream_id()}, {"nextStream", e.next_stream()},
+            {"used", e.used()}, {"firstStream", e.first_stream()}, {"crc", e.crc}};
+}
+
+
 // The ATEX-family texture magics gw2atex understands, plus the "C" siblings
 // (CTEX/CTTX/CTEC/CTEP/CTEU/CTET) which share the exact same on-disk layout --
 // same fourcc + width/height + mip records -- and differ only in this tag.
@@ -238,6 +266,11 @@ void cmd_list(const Args& a) {
                            {"size", e.size},
                            {"compressionFlag", e.compression_flag},
                            {"entryFlag", e.entry_flag},
+                           {"nativeMftIndex", i + 1},
+                           {"extraBytes", e.extra_bytes()},
+                           {"flags", e.flags()},
+                           {"streamId", e.stream_id()},
+                           {"nextStream", e.next_stream()},
                            {"uncompressedSize", e.uncompressed_size},
                            {"crc", e.crc}});
     }
@@ -332,13 +365,57 @@ void cmd_resolve(const Args& a) {
     emit(j);
 }
 
+void cmd_streams(const Args& a) {
+    Gw2Dat dat;
+    load_dat_file(dat, need(a, "dat"));
+    const auto head = resolve_index(dat, a);
+    const auto chain = collect_archive_stream_chain(dat, head);
+    json streams = json::array();
+    uint64_t stored = 0;
+    for (auto index : chain) {
+        streams.push_back(stream_row(dat, index));
+        stored += dat.mft_data_list[index].size;
+    }
+    emit({{"ok", true}, {"headIndex", head}, {"headBaseId", head + 1},
+          {"fileIds", get_by_file_id(dat, head + 1)}, {"streamCount", chain.size()},
+          {"totalStoredBytes", stored}, {"streams", std::move(streams)}});
+}
+
+void cmd_scanstreams(const Args& a) {
+    Gw2Dat dat;
+    load_dat_file(dat, need(a, "dat"));
+    const size_t limit = has(a, "limit") ? static_cast<size_t>(std::min<uint64_t>(to_u64(a.at("limit")), 10000)) : 20;
+    const auto scan = scan_archive_streams(dat, limit);
+    json examples = json::array(), errors = json::array();
+    for (const auto& example : scan.examples) {
+        json streams = json::array();
+        for (auto index : example.indices) streams.push_back(stream_row(dat, index));
+        examples.push_back({{"headIndex", example.head_index}, {"headBaseId", example.head_index + 1},
+                            {"fileIds", get_by_file_id(dat, example.head_index + 1)},
+                            {"streams", std::move(streams)}});
+    }
+    for (const auto& error : scan.errors)
+        errors.push_back({{"head", stream_row(dat, error.head_index)}, {"error", error.error}});
+    emit({{"ok", true}, {"mftEntryCount", dat.mft_data_list.size()}, {"usedRows", scan.used_rows},
+          {"usedRowsWithLinks", scan.used_rows_with_links},
+          {"usedRowsWithNonzeroStream", scan.used_rows_with_nonzero_stream},
+          {"linkedHeads", scan.linked_heads}, {"validChains", scan.valid_chains},
+          {"invalidChains", scan.invalid_chains}, {"longestChain", scan.longest_chain},
+          {"unclaimedLinkedRows", scan.unclaimed_linked_rows}, {"sharedRows", scan.shared_rows},
+          {"examples", std::move(examples)}, {"errors", std::move(errors)}});
+}
+
 // Extract + decompress one entry, returning the decompressed file bytes.
 std::vector<uint8_t> extract_bytes(Gw2Dat& dat, const Args& a, uint32_t& idx_out) {
-    uint32_t idx = resolve_index(dat, a);
+    const uint32_t idx = resolve_index(dat, a);
+    const auto mode = stream_mode(a);
+    if (has(a, "stream")) {
+        auto selected = read_archive_stream(dat, idx, parse_stream_id(a.at("stream")), mode);
+        idx_out = selected.mft_index;
+        return std::move(selected.bytes);
+    }
     idx_out = idx;
-    const MftData& e = dat.mft_data_list[idx];
-    std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
-    return decompress_entry(raw, e.compression_flag);
+    return read_archive_entry(dat.file_info.file_path, dat.mft_data_list[idx], mode);
 }
 
 void cmd_extract(const Args& a) {
@@ -350,12 +427,17 @@ void cmd_extract(const Args& a) {
     std::ofstream of(out, std::ios::binary);
     if (!of) fail("cannot write output file: " + out);
     of.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+    of.close();
+    if (!of) fail("failed to write output file: " + out);
     json j;
     j["ok"] = true;
     j["index"] = idx;
+    j["nativeMftIndex"] = idx + 1;
+    j["streamId"] = dat.mft_data_list[idx].stream_id();
+    j["codec"] = has(a, "codec") ? a.at("codec") : "legacy";
     j["out"] = out;
     j["bytesWritten"] = data.size();
-    j["type"] = sniff_type(data);
+    j["type"] = stream_mode(a) == ArchiveStreamMode::Raw ? "raw" : sniff_type(data);
     emit(j);
 }
 
@@ -1519,7 +1601,7 @@ void cmd_encode_texture(const Args& a) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        fail("usage: gw2dat_cli <info|list|lookup|resolve|extract|texture|parse|gen-template|sniff|"
+        fail("usage: gw2dat_cli <info|list|lookup|resolve|streams|scanstreams|extract|texture|parse|gen-template|sniff|"
              "compress|decompress|encode-texture|scananim> [--flags]");
     }
     std::string cmd = argv[1];
@@ -1528,6 +1610,8 @@ int main(int argc, char** argv) {
         if (cmd == "info") cmd_info(a);
         else if (cmd == "list") cmd_list(a);
         else if (cmd == "lookup") cmd_lookup(a);
+        else if (cmd == "streams") cmd_streams(a);
+        else if (cmd == "scanstreams") cmd_scanstreams(a);
         else if (cmd == "extract") cmd_extract(a);
         else if (cmd == "texture") cmd_texture(a);
         else if (cmd == "parse") cmd_parse(a);

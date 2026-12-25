@@ -1,6 +1,7 @@
 #include "castlemist/native/gw2dat.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 
 #include "castlemist/native/cmp_decompress_method0.hpp"
@@ -15,16 +16,10 @@ bool in_file(uint64_t offset, uint64_t size, uint64_t file_size) {
 }
 
 void parse_dat_header(Gw2Dat& data_gw2) {
-    read_from_file(data_gw2.dat_file, data_gw2.dat_header.version);
-    read_from_file(data_gw2.dat_file, data_gw2.dat_header.identifier);
-    read_from_file(data_gw2.dat_file, data_gw2.dat_header.header_size);
-    read_from_file(data_gw2.dat_file, data_gw2.dat_header.unknown_field);
-    read_from_file(data_gw2.dat_file, data_gw2.dat_header.chunk_size);
-    read_from_file(data_gw2.dat_file, data_gw2.dat_header.crc);
-    read_from_file(data_gw2.dat_file, data_gw2.dat_header.unknown_field_2);
-    read_from_file(data_gw2.dat_file, data_gw2.dat_header.mft_offset);
-    read_from_file(data_gw2.dat_file, data_gw2.dat_header.mft_size);
-    read_from_file(data_gw2.dat_file, data_gw2.dat_header.flag);
+    // Read the packed object as bytes, not references to packed members.
+    // The uint64_t at MFT header +4 is not naturally aligned.
+    static_assert(sizeof(DatHeader) == 40);
+    read_from_file(data_gw2.dat_file, data_gw2.dat_header);
 
     const auto& h = data_gw2.dat_header;
     if (std::memcmp(h.identifier, "AN\x1a", 3) != 0)
@@ -38,11 +33,8 @@ void parse_dat_header(Gw2Dat& data_gw2) {
 }
 
 void parse_mft_header(Gw2Dat& data_gw2) {
-    read_from_file(data_gw2.dat_file, data_gw2.mft_header.identifier);
-    read_from_file(data_gw2.dat_file, data_gw2.mft_header.unknown_field);
-    read_from_file(data_gw2.dat_file, data_gw2.mft_header.mft_entry_size);
-    read_from_file(data_gw2.dat_file, data_gw2.mft_header.unknown_field_2);
-    read_from_file(data_gw2.dat_file, data_gw2.mft_header.unknown_field_3);
+    static_assert(sizeof(MftHeader) == MFT_ROW_SIZE);
+    read_from_file(data_gw2.dat_file, data_gw2.mft_header);
 }
 
 void parse_mft_data(Gw2Dat& data_gw2) {
@@ -177,6 +169,105 @@ std::vector<uint8_t> extract_compressed_data(Gw2Dat& data_gw2, uint32_t mft_inde
         throw std::out_of_range("MFT index out of range: " + std::to_string(mft_index));
     }
     return read_entry_bytes(data_gw2.file_info.file_path, data_gw2.mft_data_list[mft_index]);
+}
+
+std::vector<uint32_t> collect_archive_stream_chain(const Gw2Dat& dat, uint32_t head_index) {
+    const auto& rows = dat.mft_data_list;
+    if (head_index >= rows.size() || head_index < ARCHIVE_FIRST_FILE_INDEX - 1)
+        throw std::out_of_range("Invalid Archive3 file index: " + std::to_string(head_index));
+
+    std::vector<uint32_t> chain;
+    std::array<bool, 256> seen_streams{};
+    uint32_t index = head_index;
+    for (;;) {
+        if (std::find(chain.begin(), chain.end(), index) != chain.end())
+            throw std::runtime_error("Archive3 stream chain cycle at native index " + std::to_string(index + 1));
+        const auto& row = rows[index];
+        if (!row.used())
+            throw std::runtime_error("Archive3 stream points to an unused row: " + std::to_string(index + 1));
+        if (chain.empty() && row.next_stream() && !row.first_stream())
+            throw std::runtime_error("Archive3 linked head is missing FIRST_STREAM: " + std::to_string(index + 1));
+        if (!chain.empty() && row.first_stream())
+            throw std::runtime_error("Archive3 stream chain points to another head: " + std::to_string(index + 1));
+        if (!in_file(row.offset, row.size, dat.file_info.file_size))
+            throw std::runtime_error("Archive3 stream lies outside DAT: " + std::to_string(index + 1));
+        if (row.extra_bytes() > row.size)
+            throw std::runtime_error("Archive3 extraBytes exceeds row size: " + std::to_string(index + 1));
+        if (seen_streams[row.stream_id()])
+            throw std::runtime_error("Duplicate Archive3 stream ID: " + std::to_string(row.stream_id()));
+        seen_streams[row.stream_id()] = true;
+        chain.push_back(index);
+
+        const uint32_t next = row.next_stream();
+        if (next == 0) return chain;
+        // Native index 0 is the MFT header, not mft_data_list[0].
+        if (next < ARCHIVE_FIRST_FILE_INDEX || next > rows.size())
+            throw std::runtime_error("Archive3 nextStream out of range: " + std::to_string(next));
+        index = next - 1;
+    }
+}
+
+uint32_t select_archive_stream(const Gw2Dat& dat, uint32_t head_index, uint8_t stream_id) {
+    // Validate the entire chain, even when the requested stream is the head.
+    for (uint32_t index : collect_archive_stream_chain(dat, head_index))
+        if (dat.mft_data_list[index].stream_id() == stream_id) return index;
+    throw std::runtime_error("Archive3 stream ID not found: " + std::to_string(stream_id));
+}
+
+std::vector<uint8_t> read_archive_entry(const std::string& file_path, const MftData& entry,
+                                        ArchiveStreamMode mode) {
+    auto raw = read_entry_bytes(file_path, entry);
+    switch (mode) {
+    case ArchiveStreamMode::Raw: return raw;
+    case ArchiveStreamMode::Legacy: return castlemist::cmp::decode_entry(raw, entry.compression_flag != 0);
+    case ArchiveStreamMode::Stored: return castlemist::cmp::decode_entry(raw, false);
+    case ArchiveStreamMode::Method0: return castlemist::cmp::decode_entry(raw, true);
+    }
+    throw std::invalid_argument("Unknown Archive3 stream read mode");
+}
+
+ArchiveStreamData read_archive_stream(const Gw2Dat& dat, uint32_t head_index, uint8_t stream_id,
+                                      ArchiveStreamMode mode) {
+    const uint32_t index = select_archive_stream(dat, head_index, stream_id);
+    return {index, read_archive_entry(dat.file_info.file_path, dat.mft_data_list[index], mode)};
+}
+
+ArchiveStreamScan scan_archive_streams(const Gw2Dat& dat, size_t example_limit) {
+    ArchiveStreamScan result;
+    const auto& rows = dat.mft_data_list;
+    // One byte per MFT row, independent of asset size. A valid chain cannot
+    // exceed 256 entries (the stream ID is one byte and must be unique).
+    std::vector<uint8_t> claimed(rows.size(), 0);
+    for (size_t i = ARCHIVE_FIRST_FILE_INDEX - 1; i < rows.size(); ++i) {
+        const auto& row = rows[i];
+        if (!row.used()) continue;
+        ++result.used_rows;
+        if (row.stream_id()) ++result.used_rows_with_nonzero_stream;
+        if (!row.next_stream()) continue;
+        ++result.used_rows_with_links;
+        if (!row.first_stream()) continue;
+        ++result.linked_heads;
+        const uint32_t index = static_cast<uint32_t>(i);
+        try {
+            auto chain = collect_archive_stream_chain(dat, index);
+            ++result.valid_chains;
+            result.longest_chain = std::max(result.longest_chain, chain.size());
+            for (uint32_t link : chain) {
+                if (claimed[link] == 1) ++result.shared_rows;
+                if (claimed[link] < 2) ++claimed[link];
+            }
+            if (result.examples.size() < example_limit)
+                result.examples.push_back({index, std::move(chain), {}});
+        } catch (const std::runtime_error& ex) {
+            ++result.invalid_chains;
+            if (result.errors.size() < example_limit)
+                result.errors.push_back({index, {}, ex.what()});
+        }
+    }
+    for (size_t i = ARCHIVE_FIRST_FILE_INDEX - 1; i < rows.size(); ++i)
+        if (rows[i].used() && rows[i].next_stream() && !claimed[i])
+            ++result.unclaimed_linked_rows;
+    return result;
 }
 
 std::vector<uint32_t> search_by_base_id(Gw2Dat& data_gw2, uint32_t base_id) {
