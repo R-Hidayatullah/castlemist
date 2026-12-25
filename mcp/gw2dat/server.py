@@ -161,7 +161,7 @@ def gw2_lookup(
 ) -> dict[str, Any]:
     """Map between GW2 file-ids, base-ids, and MFT indices.
 
-    - `file_id`: resolve a fileId to its baseId (== MFT index for extraction).
+    - `file_id`: resolve a fileId to its baseId and zero-based MFT index (baseId - 1).
     - `base_id`: list the fileIds sharing a baseId.
     - `search_file_id` / `search_base_id`: suffix-search ids (ArenaNet style).
     Provide exactly one.
@@ -203,8 +203,8 @@ def gw2_sniff(
 def gw2_resolve(id: int, dat_path: Optional[str] = None, local: bool = False) -> dict[str, Any]:
     """Disambiguate a raw id by showing how it decodes under BOTH id namespaces.
 
-    GW2 ids live in two namespaces that can collide: `baseId` (== physical MFT
-    index, used directly) and `fileId` (game logical id, resolved via a table).
+    GW2 ids live in two namespaces that can collide: `baseId` (one-based,
+    physical MFT index + 1) and `fileId` (game logical id, resolved via a table).
     The same number is often valid as both but points to different files. This
     returns `asBaseId` and `asFileId`, each with the resulting magic/type (and
     containerType for packfiles), so you can tell which reading a curated id

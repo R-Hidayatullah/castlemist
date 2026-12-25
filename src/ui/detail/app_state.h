@@ -393,6 +393,8 @@ struct AppState {
     HWND hwnd_mode_gw2bgfx = nullptr;
     HWND hwnd_character = nullptr;
     HWND character_dialog = nullptr;
+    // Hero owns the existing bgfx surface temporarily; main layout must not move it.
+    HWND hero_panel = nullptr;
     HWND hwnd_mode_full = nullptr;
     HWND hwnd_mode_plain = nullptr;
     HWND hwnd_mode_wire = nullptr;

@@ -110,9 +110,8 @@ std::vector<uint8_t> read_file(const std::string& path) {
 // ---------------------------------------------------------------------------
 
 // Resolve --index / --base-id / --file-id (in `a`) to a concrete MFT index.
-// NOTE: in this archive model the "baseId" stored in the file-id table *is*
-// the physical MFT entry index, so --index and --base-id are the same thing;
-// --file-id is the game's logical id and must be looked up first.
+// The file-id table stores one-based base IDs; physical MFT indexes are
+// zero-based. --file-id resolves through the table before subtracting one.
 uint32_t resolve_index(Gw2Dat& dat, const Args& a) {
     if (has(a, "index")) {
         uint64_t idx = to_u64(a.at("index"));
@@ -283,9 +282,10 @@ void cmd_lookup(const Args& a) {
         uint32_t file_id = static_cast<uint32_t>(to_u64(a.at("file-id")));
         uint32_t base_id = get_by_base_id(dat, file_id);
         j["fileId"] = file_id;
-        j["baseId"] = base_id;        // == MFT index used by extract/texture/parse
-        j["mftIndex"] = base_id;
-        j["found"] = base_id != 0;
+        j["baseId"] = base_id;
+        const bool found = base_id != 0 && base_id <= dat.mft_data_list.size();
+        j["mftIndex"] = found ? json(base_id - 1) : json(nullptr);
+        j["found"] = found;
     } else if (has(a, "base-id")) {
         uint32_t base_id = static_cast<uint32_t>(to_u64(a.at("base-id")));
         j["baseId"] = base_id;
@@ -337,16 +337,16 @@ void cmd_resolve(const Args& a) {
     j["ok"] = true;
     j["id"] = id;
 
-    // (1) as a baseId / direct MFT index
-    j["asBaseId"] = probe_index(dat, id);
+    // (1) as a one-based baseId, not a physical array index.
+    j["asBaseId"] = probe_index(dat, id ? id - 1 : UINT64_MAX);
 
     // (2) as a game fileId -> look up its baseId, then probe that
     json as_file;
-    uint32_t base = get_by_base_id(dat, static_cast<uint32_t>(id)); // fileId -> baseId
-    if (base == 0) {
+    uint32_t base = id <= UINT32_MAX ? get_by_base_id(dat, static_cast<uint32_t>(id)) : 0;
+    if (base == 0 || base > dat.mft_data_list.size()) {
         as_file["found"] = false;
     } else {
-        as_file = probe_index(dat, base);
+        as_file = probe_index(dat, base - 1);
         as_file["found"] = true;
         as_file["fileId"] = id;
         as_file["baseId"] = base;

@@ -2,6 +2,10 @@
 #include "detail/app_state.h"
 #include "detail/character_ids.h"
 #include "detail/character_lookup.h"
+#include "detail/hero_art.h"
+#include "detail/hero_texture.h"
+
+#include <windowsx.h>
 #include "detail/wardrobe.h"
 
 #include "castlemist/core/text.h"
@@ -10,18 +14,31 @@
 #include <algorithm>
 #include <commdlg.h>
 #include <cwchar>
+#include <deque>
 #include <dxgiformat.h>
 
 namespace castlemist::ui {
 namespace {
 namespace view = castlemist::gw2bgfxview;
 using view::Slot;
+namespace hs = hero_surface;
 
 constexpr const wchar_t* slots[] = {
     L"Main hand", L"Off hand", L"Shield", L"Back", L"Head", L"Hair", L"Face",
     L"Shoulders", L"Chest", L"Gloves", L"Legs", L"Boots", L"Outfit", L"Ears / horns"
 };
 static_assert(std::size(slots) == size_t(Slot::Count));
+static_assert(std::size(hs::defaultSlotArt) == size_t(Slot::Count));
+static_assert(std::size(hs::slotRects) == size_t(Slot::Count));
+// The dialog resource positions controls by these CastleMist enum ordinals.
+static_assert(unsigned(Slot::MainHand) == 0 && unsigned(Slot::OffHand) == 1 &&
+              unsigned(Slot::Shield) == 2 && unsigned(Slot::Back) == 3 &&
+              unsigned(Slot::Head) == 4 && unsigned(Slot::Hair) == 5 &&
+              unsigned(Slot::Face) == 6 && unsigned(Slot::Shoulders) == 7 &&
+              unsigned(Slot::Chest) == 8 && unsigned(Slot::Gloves) == 9 &&
+              unsigned(Slot::Legs) == 10 && unsigned(Slot::Boots) == 11 &&
+              unsigned(Slot::Outfit) == 12 && unsigned(Slot::Ears) == 13 &&
+              unsigned(Slot::Count) == 14);
 constexpr uint32_t types[] = {0, cmap::CONTENT_TYPE_SKIN, cmap::CONTENT_TYPE_OUTFIT, cmap::CONTENT_TYPE_ITEM};
 constexpr int wardrobeSource = 4;
 
@@ -29,6 +46,20 @@ struct Editor {
     std::vector<WardrobeChoice> wardrobe, results;
     std::vector<const WardrobeChoice*> visible;
     std::array<WardrobeChoice, size_t(Slot::Count)> worn{};
+    Slot selected = Slot::MainHand;
+    // Art choices are cosmetic and never used to resolve equipment models.
+    std::array<uint32_t, size_t(Slot::Count)> slotArt{};
+    HWND hero = nullptr, heroSearch = nullptr;
+    int heroScroll = 0, heroHoverX = -1, heroHoverY = -1, heroPressed = -1;
+    bool heroSync = false, heroBackgroundOk = false, heroEquipmentBrowse = false;
+    int heroWheel = 0;
+    LONG_PTR heroModelExStyle = 0;
+    uint32_t heroPage = hs::pageArt;
+    std::unique_ptr<hs::Surface> heroBackground;
+    std::unordered_map<uint32_t, hs::Texture> heroChrome, heroIcons;
+    std::deque<uint32_t> heroChromeOrder, heroIconOrder;
+    HFONT heroFont = nullptr;
+    std::unordered_map<uint32_t, hero_art::Image> heroImages;
     // Keep decoded, small icons only for the lifetime of this editor.
     std::unordered_map<uint32_t, std::vector<uint32_t>> icons;
     extract::DyeColors defaults = extract::original_colors;
@@ -42,7 +73,7 @@ Editor& editor(HWND dlg) {
 
 Slot selectedSlot(HWND dlg) {
     if (editor(dlg).mount) return Slot::Count;
-    return static_cast<Slot>(SendDlgItemMessageW(dlg, IDC_PARTS, LB_GETCURSEL, 0, 0));
+    return editor(dlg).selected;
 }
 
 int channel(HWND dlg) {
@@ -134,8 +165,25 @@ COLORREF activeColor(HWND dlg, bool skin) {
     return ch ? item.dyes[ch-1] : item.color;
 }
 
+void invalidateHero(HWND dlg, bool syncSearch = false) {
+    auto& s = editor(dlg);
+    if (!s.hero) return;
+    if (syncSearch && s.heroSearch) {
+        wchar_t a[128]{}, b[128]{};
+        GetDlgItemTextW(dlg, IDC_ASSET_ID, a, 128);
+        GetWindowTextW(s.heroSearch, b, 128);
+        if (std::wcscmp(a,b)) {
+            s.heroSync = true;
+            SetWindowTextW(s.heroSearch, a);
+            s.heroSync = false;
+        }
+    }
+    InvalidateRect(s.hero, nullptr, FALSE);
+}
+
 void status(HWND dlg, const std::wstring& text) {
     SetDlgItemTextW(dlg, IDC_CHARACTER_STATUS, text.c_str());
+    invalidateHero(dlg, true);
 }
 
 void refresh() {
@@ -240,34 +288,164 @@ const std::vector<uint32_t>& thumbnail(HWND dlg, uint32_t file) {
     if (auto found = cache.find(file); found != cache.end()) return found->second;
     if (cache.size() >= 512) cache.clear();
     auto& pixels = cache[file];
-    auto& dat = g_app->data_gw2;
-    auto base = get_by_base_id(dat, file);
-    if (!base || base > dat.mft_data_list.size()) return pixels;
-    try {
-        auto image = extract_entry(dat.file_info.file_path, dat.mft_data_list[base-1]);
-        auto w = image.preview_width, h = image.preview_height;
-        if (image.preview_dxgi_format != DXGI_FORMAT_R8G8B8A8_UNORM || !w || !h ||
-            w > 2048 || h > 2048 || image.preview_pixels.size() != w*h*4) return pixels;
-        pixels.resize(48*48);
-        for (unsigned y = 0; y < 48; ++y) {
-            for (unsigned x = 0; x < 48; ++x) {
-                auto* p = image.preview_pixels.data() + ((y*h/48)*w + x*w/48)*4;
-                auto blend = [&](int c) { return (p[c]*p[3] + 36*(255-p[3]))/255; };
-                pixels[y*48+x] = (blend(0)<<16) | (blend(1)<<8) | blend(2);
-            }
-        }
-    } catch (const std::exception&) {} // The name and file ID remain usable.
+    auto image = hs::load(g_app->data_gw2,file,128);
+    if (!image.ready()) return pixels;
+    pixels.resize(48*48);
+    for (unsigned y=0;y<48;++y) for(unsigned x=0;x<48;++x) {
+        auto p=image.rgba.data()+4*(size_t(y*image.h/48)*image.w+x*image.w/48);
+        pixels[y*48+x]=hero_art::over(0x242424,p);
+    }
     return pixels;
+}
+
+// Read the exact file reference from the opened archive, not a neighboring
+// mip/alias or a model ID. Missing and unsupported images remain cached as
+// empty entries so repaint never repeatedly tries a failing extraction.
+const hero_art::Image& heroImage(HWND dlg, uint32_t file) {
+    static const hero_art::Image empty;
+    if (!file) return empty;
+    auto& cache = editor(dlg).heroImages;
+    auto [it, inserted] = cache.try_emplace(file);
+    auto& result = it->second;
+    if (!inserted) return result;
+    auto& dat = g_app->data_gw2;
+    result.baseId = get_by_base_id(dat, file);
+    if (!result.baseId || result.baseId > dat.mft_data_list.size()) return result;
+    auto image = hs::load(dat,file,128);
+    if (image.ready()) result.rgba = hero_art::normalize(image.rgba,image.w,image.h,image.w*4);
+    return result;
+}
+
+bool heroSlotControl(unsigned id) {
+    return id >= IDC_HERO_SLOT_FIRST && id < IDC_HERO_SLOT_FIRST + unsigned(Slot::Count);
+}
+
+void repaintHeroSlots(HWND dlg) {
+    for (unsigned i = 0; i < unsigned(Slot::Count); ++i)
+        InvalidateRect(GetDlgItem(dlg, IDC_HERO_SLOT_FIRST + i), nullptr, FALSE);
+    invalidateHero(dlg);
+}
+
+void drawHeroSlot(HWND dlg, const DRAWITEMSTRUCT& button) {
+    auto& state = editor(dlg);
+    const auto index = button.CtlID - IDC_HERO_SLOT_FIRST;
+    const auto& choice = state.worn[index];
+    const bool selected = state.selected == static_cast<Slot>(index);
+    const int bg = selected ? COLOR_HIGHLIGHT : COLOR_BTNFACE;
+    const int fg = selected ? COLOR_HIGHLIGHTTEXT : COLOR_BTNTEXT;
+    RECT rect = button.rcItem;
+    FillRect(button.hDC, &rect, GetSysColorBrush(bg));
+    FrameRect(button.hDC, &rect, GetSysColorBrush(selected ? COLOR_HIGHLIGHTTEXT : COLOR_3DSHADOW));
+    const auto& art = heroImage(dlg, state.slotArt[index]);
+    const auto& icon = heroImage(dlg, choice.icon);
+    const int side = std::max(1L, std::min(rect.bottom - rect.top - 4, rect.right - rect.left - 4));
+    RECT imageRect{rect.left + 2, rect.top + 2, rect.left + 2 + side, rect.top + 2 + side};
+    const int saved = SaveDC(button.hDC);
+    SetBkMode(button.hDC, TRANSPARENT);
+    SetTextColor(button.hDC, GetSysColor(fg));
+    if (art.ready() || icon.ready()) {
+        const auto color = GetSysColor(bg);
+        const uint32_t rgb = (uint32_t(GetRValue(color)) << 16) |
+                             (uint32_t(GetGValue(color)) << 8) | GetBValue(color);
+        auto pixels = hero_art::compose(art, icon, rgb);
+        BITMAPINFO info{};
+        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = hero_art::side;
+        info.bmiHeader.biHeight = -int(hero_art::side);
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        StretchDIBits(button.hDC, imageRect.left, imageRect.top, side, side,
+                      0, 0, hero_art::side, hero_art::side, pixels.data(),
+                      &info, DIB_RGB_COLORS, SRCCOPY);
+    } else {
+        InflateRect(&imageRect, -1, -1);
+        FrameRect(button.hDC, &imageRect, GetSysColorBrush(fg));
+        DrawTextW(button.hDC, choice.file ? L"+" : L"-", -1, &imageRect,
+                  DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+    }
+    rect.left += side + 4;
+    rect.right -= 2;
+    RECT line = rect;
+    line.bottom = (rect.top + rect.bottom) / 2;
+    DrawTextW(button.hDC, slots[index], -1, &line,
+              DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    line.top = line.bottom;
+    line.bottom = rect.bottom;
+    if (!selected) SetTextColor(button.hDC, GetSysColor(COLOR_GRAYTEXT));
+    DrawTextW(button.hDC, choice.file ? choice.name.c_str() : L"Empty", -1, &line,
+              DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    if (button.itemState & ODS_FOCUS) {
+        RECT focus = button.rcItem;
+        InflateRect(&focus, -2, -2);
+        DrawFocusRect(button.hDC, &focus);
+    }
+    RestoreDC(button.hDC, saved);
+}
+
+void initHeroArt(HWND dlg) {
+    HWND combo = GetDlgItem(dlg, IDC_HERO_ART);
+    auto add = [&](uint32_t file, const std::wstring& label) {
+        auto index = SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+        if (index >= 0) SendMessageW(combo, CB_SETITEMDATA, index, file);
+    };
+    add(0, L"None / item icon");
+    for (auto file : hero_art::candidates) {
+        auto base = get_by_base_id(g_app->data_gw2, file);
+        auto label = L"File " + std::to_wstring(file);
+        if (base && base <= g_app->data_gw2.mft_data_list.size())
+            label += L" / Base " + std::to_wstring(base);
+        else label += L" / missing";
+        add(file, label);
+    }
+    RECT width{0, 0, 185, 0};
+    MapDialogRect(dlg, &width);
+    SendMessageW(combo, CB_SETDROPPEDWIDTH, width.right, 0);
+}
+
+void syncHeroArt(HWND dlg) {
+    auto& state = editor(dlg);
+    const auto file = state.slotArt[size_t(state.selected)];
+    HWND combo = GetDlgItem(dlg, IDC_HERO_ART);
+    int count = int(SendMessageW(combo, CB_GETCOUNT, 0, 0));
+    for (int i = 0; i < count; ++i) {
+        if (SendMessageW(combo, CB_GETITEMDATA, i, 0) == file) {
+            SendMessageW(combo, CB_SETCURSEL, i, 0);
+            return;
+        }
+    }
+    SendMessageW(combo, CB_SETCURSEL, 0, 0);
+}
+
+void changeHeroArt(HWND dlg) {
+    auto& state = editor(dlg);
+    HWND combo = GetDlgItem(dlg, IDC_HERO_ART);
+    auto index = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+    if (index == CB_ERR) return;
+    auto data = SendMessageW(combo, CB_GETITEMDATA, index, 0);
+    if (data == CB_ERR) return;
+    auto file = uint32_t(data);
+    state.slotArt[size_t(state.selected)] = file;
+    if (!file) status(dlg, L"Slot art cleared. The worn item icon is still shown when available.");
+    else {
+        const auto& image = heroImage(dlg, file);
+        auto label = L"File " + std::to_wstring(file);
+        if (image.baseId && image.baseId <= g_app->data_gw2.mft_data_list.size()) {
+            label += L" / Base " + std::to_wstring(image.baseId) + L" / MFT " + std::to_wstring(image.baseId - 1);
+            label += image.ready() ? L" (candidate art)" : L" (no RGBA preview)";
+        } else label += L" (not in archive)";
+        status(dlg, label);
+    }
+    InvalidateRect(GetDlgItem(dlg, IDC_HERO_SLOT_FIRST + unsigned(state.selected)), nullptr, FALSE);
+    invalidateHero(dlg);
 }
 
 void drawRow(HWND dlg, const DRAWITEMSTRUCT& row) {
     auto& state = editor(dlg);
-    const bool part = row.CtlID == IDC_PARTS;
     bool selected = row.itemState & ODS_SELECTED;
     RECT rect = row.rcItem;
     FillRect(row.hDC, &rect, GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
-    if (row.itemID >= (part ? state.worn.size() : state.visible.size())) return;
-    const auto& choice = part ? state.worn[row.itemID] : *state.visible[row.itemID];
+    if (row.itemID >= state.visible.size()) return;
+    const auto& choice = *state.visible[row.itemID];
     int side = rect.bottom - rect.top - 4;
     if (choice.icon) {
         const auto& image = thumbnail(dlg, choice.icon);
@@ -290,31 +468,28 @@ void drawRow(HWND dlg, const DRAWITEMSTRUCT& row) {
     };
     rect.left += side+7;
     rect.right -= 3;
-    if (part) {
-        std::wstring name = slots[row.itemID];
-        if (choice.file) name += L"   " + choice.name;
-        label(name, rect);
-    } else {
-        RECT line = rect;
-        line.bottom = (rect.top + rect.bottom)/2;
-        label(choice.name, line);
-        line.top = line.bottom;
-        line.bottom = rect.bottom;
-        if (!selected) SetTextColor(row.hDC, GetSysColor(COLOR_GRAYTEXT));
-        std::wstring detail = slots[int(choice.slot)];
-        if (choice.id) {
-            detail += choice.type == 66 ? L"   Skin " : choice.type == 51 ? L"   Outfit " : L"   Item ";
-            detail += std::to_wstring(choice.id);
-        }
-        label(detail + L"   File " + std::to_wstring(choice.file), line);
+    RECT line = rect;
+    line.bottom = (rect.top + rect.bottom)/2;
+    label(choice.name, line);
+    line.top = line.bottom;
+    line.bottom = rect.bottom;
+    if (!selected) SetTextColor(row.hDC, GetSysColor(COLOR_GRAYTEXT));
+    std::wstring detail = slots[int(choice.slot)];
+    if (choice.id) {
+        detail += choice.type == 66 ? L"   Skin " : choice.type == 51 ? L"   Outfit " : L"   Item ";
+        detail += std::to_wstring(choice.id);
     }
+    label(detail + L"   File " + std::to_wstring(choice.file), line);
     if (row.itemState & ODS_FOCUS) DrawFocusRect(row.hDC, &row.rcItem);
     RestoreDC(row.hDC, saved);
 }
 
 void populateSlots(HWND dlg, Slot active) {
     auto& state = editor(dlg);
-    SendDlgItemMessageW(dlg, IDC_PARTS, LB_RESETCONTENT, 0, 0);
+    // Trim decoded icon cache as the wardrobe changes; references never escape
+    // a single paint. At most 34 candidate assets plus worn icons are needed.
+    if (state.heroImages.size() >= 128) state.heroImages.clear();
+    state.selected = active;
     for (size_t i = 0; i < std::size(slots); ++i) {
         const auto slot = static_cast<Slot>(i);
         auto equipped = view::equipped(slot);
@@ -331,11 +506,12 @@ void populateSlots(HWND dlg, Slot active) {
                 }
             }
         }
+        // Native button text is also the accessible name of the control.
         std::wstring label = slots[i];
-        if (id) label += L"   " + worn.name;
-        SendDlgItemMessageW(dlg, IDC_PARTS, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+        label += id ? L" - " + worn.name : L" - Empty";
+        SetDlgItemTextW(dlg, IDC_HERO_SLOT_FIRST + i, label.c_str());
     }
-    SendDlgItemMessageW(dlg, IDC_PARTS, LB_SETCURSEL, int(active), 0);
+    repaintHeroSlots(dlg);
 }
 
 void bones(HWND dlg, int control, const wchar_t* automatic, const std::vector<std::string>& names,
@@ -393,6 +569,10 @@ void displayRows(HWND dlg, int selected = -1) {
     auto count = std::to_wstring(rows.size()) + (rows.size() == 1 ? L" result" : L" results");
     SetDlgItemTextW(dlg, IDC_RESULTS, count.c_str());
     for (int id : {IDC_NEXT_SKIN, IDC_PREV_SKIN}) EnableWindow(GetDlgItem(dlg, id), !rows.empty());
+    editor(dlg).heroPressed = -1;
+    if (editor(dlg).hero && GetCapture()==editor(dlg).hero) ReleaseCapture();
+    editor(dlg).heroScroll = selected >= 0 ? std::clamp(selected / hs::columns, 0, hs::maxScroll(rows.size())) : 0;
+    invalidateHero(dlg,true);
 }
 
 void showWardrobe(HWND dlg) {
@@ -405,7 +585,10 @@ void showWardrobe(HWND dlg) {
     state.visible.clear();
     int selected = -1;
     for (const auto& row : state.wardrobe) {
-        if ((!all && row.slot != slot) || !row.matches(text)) continue;
+        if (state.heroEquipmentBrowse && !hs::equipmentSlot(unsigned(row.slot))) continue;
+        const bool matchesSlot = state.heroEquipmentBrowse
+            ? hs::sameEquipmentSlot(unsigned(row.slot),unsigned(slot)) : row.slot == slot;
+        if ((!all && !matchesSlot) || !row.matches(text)) continue;
         if (row.slot == slot && row.file == equipped.file && row.id == equipped.id)
             selected = int(state.visible.size());
         state.visible.push_back(&row);
@@ -440,6 +623,7 @@ void resetSource(HWND dlg, int index) {
 void selectSlot(HWND dlg, bool browse = true) {
     const auto slot = selectedSlot(dlg);
     if (slot < Slot::MainHand || slot >= Slot::Count) return;
+    syncHeroArt(dlg);
     const auto item = view::equipped(slot);
     number(dlg, IDC_ATLAS, item.baseAtlas);
     number(dlg, IDC_NORMAL, item.normalAtlas);
@@ -474,7 +658,10 @@ bool findModels(HWND dlg, bool completed = false) {
         if (!state.visible.empty()) {
             const WardrobeChoice* match = nullptr;
             for (auto row : state.visible) {
-                if (row->file != id || row->slot != selectedSlot(dlg)) continue;
+                const bool same = state.heroEquipmentBrowse
+                    ? hs::sameEquipmentSlot(unsigned(row->slot),unsigned(selectedSlot(dlg)))
+                    : row->slot == selectedSlot(dlg);
+                if (row->file != id || !same) continue;
                 match = row;
                 if (row->type == cmap::CONTENT_TYPE_SKIN) break;
             }
@@ -496,6 +683,9 @@ bool findModels(HWND dlg, bool completed = false) {
     }
     const auto type = types[src];
     const auto slot = selectedSlot(dlg);
+    auto sameSlot = [&](Slot other) {
+        return state.heroEquipmentBrowse ? hs::sameEquipmentSlot(unsigned(other),unsigned(slot)) : other==slot;
+    };
     auto add = [&](uint32_t file) {
         for (const auto& entry : state.results) if (entry.file == file) return;
         auto key = db::ApiCatalog::key(type, id);
@@ -507,14 +697,14 @@ bool findModels(HWND dlg, bool completed = false) {
     };
     if (src == 0) {
         for (const auto& row : state.wardrobe) {
-            if (row.slot != slot || row.file != id) continue;
+            if (!sameSlot(row.slot) || row.file != id) continue;
             state.results.assign(1, row);
             if (row.type == cmap::CONTENT_TYPE_SKIN) break;
         }
         if (state.results.empty()) add(id);
     } else {
         for (const auto& row : state.wardrobe)
-            if (row.type == type && row.id == id && row.slot == slot) state.results.push_back(row);
+            if (row.type == type && row.id == id && sameSlot(row.slot)) state.results.push_back(row);
         if (state.results.empty()) {
             if (completed && !cmap::built()) {
                 status(dlg, L"The archive's content map could not be built.");
@@ -549,6 +739,9 @@ void apply(HWND dlg) {
     }
     if (size_t(index) >= state.visible.size()) return;
     const auto& choice = *state.visible[index];
+    if (state.heroEquipmentBrowse && !hs::equipmentSlot(unsigned(choice.slot))) {
+        status(dlg,L"Appearance and outfits are edited through Editor tools."); return;
+    }
     const auto slot = choice.slot;
     const auto current = view::equipped(slot);
     // Switching to another skin starts with its own defaults. Reapplying
@@ -569,6 +762,10 @@ void apply(HWND dlg) {
     bool ok = view::equip(g_app->data_gw2, slot, item, error);
     SetCursor(old);
     if (ok) {
+        // Hero has a single offhand slot. Keep the distinct shield socket in
+        // the model backend, but only remove the alternative after equip succeeds.
+        if (state.heroEquipmentBrowse && slot == Slot::Shield) view::unequip(Slot::OffHand);
+        if (state.heroEquipmentBrowse && slot == Slot::OffHand) view::unequip(Slot::Shield);
         state.worn[int(slot)] = choice;
         populateSlots(dlg, slot);
         selectSlot(dlg, false);
@@ -655,6 +852,7 @@ void buildCharacter(HWND dlg) {
     }
     SetCursor(cursor);
     updateCharacter(dlg);
+    if (editor(dlg).hero && view::character_race() >= 0) view::reset_paper_doll_view();
     status(dlg, core::from_ascii(error.empty() ? view::last_status() : error));
     relayout();
     refresh();
@@ -666,6 +864,8 @@ void resolvePreview(HWND dlg, bool completed = false) {
 }
 
 void showEditor(bool mount);
+void showHero(HWND dlg);
+void resumeHero(HWND dlg);
 
 INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -683,9 +883,8 @@ INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         RECT heights{0, 0, 0, 23};
         MapDialogRect(dlg, &heights);
         SendDlgItemMessageW(dlg, IDC_VARIANT, LB_SETITEMHEIGHT, 0, heights.bottom);
-        RECT parts{};
-        GetClientRect(GetDlgItem(dlg, IDC_PARTS), &parts);
-        SendDlgItemMessageW(dlg, IDC_PARTS, LB_SETITEMHEIGHT, 0, parts.bottom / std::size(slots));
+        std::copy(std::begin(hs::defaultSlotArt), std::end(hs::defaultSlotArt), editor(dlg).slotArt.begin());
+        initHeroArt(dlg);
         for (auto mode : {L"Full", L"Plain", L"Wireframe", L"Shader", L"Game 1:1"})
             SendDlgItemMessageW(dlg, IDC_CHARACTER_MODE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(mode));
         SendDlgItemMessageW(dlg, IDC_ASSET_ID, EM_SETLIMITTEXT, 127, 0);
@@ -712,8 +911,12 @@ INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             if (GetWindowLongPtrW(dlg, DWLP_USER)) drawChannel(dlg, button);
             return TRUE;
         }
-        if (button.CtlID == IDC_PARTS || button.CtlID == IDC_VARIANT) {
-            drawRow(dlg, button);
+        if (heroSlotControl(button.CtlID)) {
+            if (GetWindowLongPtrW(dlg, DWLP_USER)) drawHeroSlot(dlg, button);
+            return TRUE;
+        }
+        if (button.CtlID == IDC_VARIANT) {
+            if (GetWindowLongPtrW(dlg, DWLP_USER)) drawRow(dlg, button);
             return TRUE;
         }
         bool skin;
@@ -736,6 +939,14 @@ INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         resolvePreview(dlg, true);
         return TRUE;
     case WM_COMMAND: {
+        if (heroSlotControl(LOWORD(wp))) {
+            if (HIWORD(wp) == BN_CLICKED) {
+                editor(dlg).selected = static_cast<Slot>(LOWORD(wp) - IDC_HERO_SLOT_FIRST);
+                repaintHeroSlots(dlg);
+                selectSlot(dlg);
+            }
+            return TRUE;
+        }
         bool skin;
         COLORREF color;
         if (swatch(LOWORD(wp), skin, color)) {
@@ -753,8 +964,8 @@ INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 refresh();
             }
             break;
-        case IDC_PARTS:
-            if (HIWORD(wp) == LBN_SELCHANGE) selectSlot(dlg);
+        case IDC_HERO_ART:
+            if (HIWORD(wp) == CBN_SELCHANGE) changeHeroArt(dlg);
             break;
         case IDC_SOURCE:
             if (HIWORD(wp) == CBN_SELCHANGE) resetSource(dlg, source(dlg));
@@ -855,13 +1066,21 @@ INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             DestroyWindow(dlg);
             showEditor(false);
             break;
-        case IDCANCEL: DestroyWindow(dlg); break;
+        case IDCANCEL:
+            if (editor(dlg).hero) resumeHero(dlg);
+            else DestroyWindow(dlg);
+            break;
         default: return FALSE;
         }
         return TRUE;
     }
-    case WM_CLOSE: DestroyWindow(dlg); return TRUE;
+    case WM_CLOSE:
+        if (editor(dlg).hero) resumeHero(dlg);
+        else DestroyWindow(dlg);
+        return TRUE;
     case WM_DESTROY:
+        if (GetWindowLongPtrW(dlg,DWLP_USER))
+            if (auto h = editor(dlg).hero) DestroyWindow(h);
         if (g_app) g_app->character_dialog = nullptr;
         return TRUE;
     case WM_NCDESTROY:
@@ -895,7 +1114,7 @@ void open_character_dialog(bool startNew) {
         DestroyWindow(g_app->character_dialog);
     if (g_app->character_dialog) {
         relayout();
-        SetForegroundWindow(g_app->character_dialog);
+        SetForegroundWindow(g_app->hero_panel ? g_app->hero_panel : g_app->character_dialog);
         return;
     }
     if (!view::initialize(g_app->hwnd_model_bgfx)) {
@@ -937,6 +1156,8 @@ void open_character_dialog(bool startNew) {
 }
 
 namespace {
+#include "detail/hero_panel.inl"
+
 void showEditor(bool mount) {
     auto resource = mount ? IDD_MOUNT : IDD_CHARACTER;
     g_app->character_dialog = CreateDialogParamW(g_hinstance, MAKEINTRESOURCEW(resource),
@@ -958,7 +1179,8 @@ void showEditor(bool mount) {
             auto y = std::clamp(pane.top, area.top, std::max(area.top, area.bottom - height));
             SetWindowPos(dlg, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
         }
-        ShowWindow(dlg, SW_SHOW);
+        if (!mount) showHero(dlg);
+        else ShowWindow(dlg, SW_SHOW);
     } else MessageBoxW(g_app->hwnd_main, L"Could not load the character dialog.", L"Character", MB_ICONERROR);
 }
 

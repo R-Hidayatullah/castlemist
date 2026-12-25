@@ -265,6 +265,7 @@ LRESULT CALLBACK BgfxWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         return 1;
     case WM_SIZE:
         castlemist::gw2bgfxview::on_resize(LOWORD(lparam), HIWORD(lparam));
+        InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     case WM_MOUSEWHEEL: {
         int notches = GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA;
@@ -1737,6 +1738,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         }
         return 0;
     case WM_DESTROY:
+        if (g_app && g_app->character_dialog) DestroyWindow(g_app->character_dialog);
         KillTimer(hwnd, TIMER_ANIM);
         KillTimer(hwnd, TIMER_AUDIO);
         KillTimer(hwnd, TIMER_VIDEO);

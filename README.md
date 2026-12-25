@@ -229,3 +229,5 @@ MIT -- see [LICENSE](LICENSE).
 Not affiliated with or endorsed by ArenaNet or NCSOFT. Guild Wars 2 and its
 assets are their property; castlemist ships none of them and reads only files
 you already have.
+
+The default character editor now opens the [textured Hero Equipment panel](docs/research/gw2-hero-panel-rendering.md); the original controls remain available under Editor tools.

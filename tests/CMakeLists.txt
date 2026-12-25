@@ -79,6 +79,10 @@ if (CASTLEMIST_BUILD_TOOLS)
                  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/asset_names.py"
                          $<TARGET_FILE:gw2index> $<TARGET_FILE:gw2names>)
         set_tests_properties(cli_asset_names PROPERTIES TIMEOUT 60)
+        add_test(NAME cli_hero_ui_ids
+                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/hero_ui_ids.py"
+                         $<TARGET_FILE:gw2dat_cli>)
+        set_tests_properties(cli_hero_ui_ids PROPERTIES TIMEOUT 60)
     endif()
 endif()
 
@@ -113,6 +117,6 @@ castlemist_add_test(render
     PRIVATE_HEADERS "${PROJECT_SOURCE_DIR}/src/render")
 
 castlemist_add_test(ui
-    SOURCES test_ui_layout.cpp
+    SOURCES test_ui_layout.cpp test_ui_hero_art.cpp test_ui_hero_surface.cpp
     DEPS    castlemist::ui
     PRIVATE_HEADERS "${PROJECT_SOURCE_DIR}/src/ui")

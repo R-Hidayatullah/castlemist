@@ -116,7 +116,7 @@ void layout_children(int client_w, int client_h) {
     // camera and model untouched.
     const bool use_bgfx = character || (show_model && g_app->bgfx_view_active && g_app->hwnd_model_bgfx != nullptr);
     ShowWindow(g_app->hwnd_model, (show_model && !use_bgfx) ? SW_SHOW : SW_HIDE);
-    if (g_app->hwnd_model_bgfx != nullptr)
+    if (g_app->hwnd_model_bgfx != nullptr && !g_app->hero_panel)
         ShowWindow(g_app->hwnd_model_bgfx, use_bgfx ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_text_preview, show_text ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_strs_list, show_strs ? SW_SHOW : SW_HIDE);
@@ -402,9 +402,11 @@ void layout_children(int client_w, int client_h) {
                 MoveWindow(g_app->hwnd_reset_parts, pane_x + pane_w, surf_y + list_h + kGap, width, kButtonH, TRUE);
             }
             if (use_bgfx) {
-                MoveWindow(g_app->hwnd_model_bgfx, pane_x, surf_y, pane_w, surf_h, TRUE);
-                castlemist::gw2bgfxview::on_resize(pane_w, surf_h);
-                castlemist::gw2bgfxview::render();
+                if (!g_app->hero_panel) {
+                    MoveWindow(g_app->hwnd_model_bgfx, pane_x, surf_y, pane_w, surf_h, TRUE);
+                    castlemist::gw2bgfxview::on_resize(pane_w, surf_h);
+                    castlemist::gw2bgfxview::render();
+                }
             } else {
                 MoveWindow(g_app->hwnd_model, pane_x, surf_y, pane_w, surf_h, TRUE);
                 castlemist::render::on_resize(pane_w, surf_h);

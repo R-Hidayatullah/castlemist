@@ -1,0 +1,1141 @@
+{
+  "executable_sha256": "15a948d0deab34418e65f762ce546ac3c2b696a0627a82be98e10fc50a963540",
+  "image_base": "0x140000000",
+  "verification": "Encoded file-reference bytes verified against uploaded executable; category and geometry from static code analysis; no DAT supplied. No visual identity claims.",
+  "priority_ids": [
+    784279,
+    156327,
+    2208340,
+    156293,
+    733262,
+    784278
+  ],
+  "assets": [
+    {
+      "file_id": 156308,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "0",
+      "reference_va": "0x14217dde0",
+      "reference_bytes": "93 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156293,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "1",
+      "reference_va": "0x14217dd70",
+      "reference_bytes": "84 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156297,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "2,14",
+      "reference_va": "0x14217dd88",
+      "reference_bytes": "88 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156300,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "3,15",
+      "reference_va": "0x14217dd90",
+      "reference_bytes": "8b 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156306,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "4,16",
+      "reference_va": "0x14217ddd0",
+      "reference_bytes": "91 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156307,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "5,17",
+      "reference_va": "0x14217ddd8",
+      "reference_bytes": "92 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156309,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "6,18",
+      "reference_va": "0x14217dde8",
+      "reference_bytes": "94 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156311,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "7",
+      "reference_va": "0x14217ddf8",
+      "reference_bytes": "96 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156298,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "19",
+      "reference_va": "0x14217dd78",
+      "reference_bytes": "89 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156299,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "20",
+      "reference_va": "0x14217dd80",
+      "reference_bytes": "8a 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156301,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "21",
+      "reference_va": "0x14217dd98",
+      "reference_bytes": "8c 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156302,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "22",
+      "reference_va": "0x14217dda0",
+      "reference_bytes": "8d 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156310,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "23",
+      "reference_va": "0x14217ddf0",
+      "reference_bytes": "95 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156313,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "24,25",
+      "reference_va": "0x14217de00",
+      "reference_bytes": "98 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156316,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "29,31",
+      "reference_va": "0x14217de08",
+      "reference_bytes": "9b 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156320,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "30,32",
+      "reference_va": "0x14217de10",
+      "reference_bytes": "9f 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156312,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "33",
+      "reference_va": "0x14217d7c0",
+      "reference_bytes": "97 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156303,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "34",
+      "reference_va": "0x141b4bbf8",
+      "reference_bytes": "8e 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156304,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "35",
+      "reference_va": "0x14217dda8",
+      "reference_bytes": "8f 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156305,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "36",
+      "reference_va": "0x14217ddb0",
+      "reference_bytes": "90 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 2630951,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "60",
+      "reference_va": "0x14217ddb8",
+      "reference_bytes": "26 4e 28 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 2630952,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "61",
+      "reference_va": "0x14217ddc0",
+      "reference_bytes": "27 4e 28 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 2630953,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "62",
+      "reference_va": "0x14217ddc8",
+      "reference_bytes": "28 4e 28 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 2630946,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "63",
+      "reference_va": "0x14217de18",
+      "reference_bytes": "21 4e 28 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 2630947,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "64",
+      "reference_va": "0x141b40638",
+      "reference_bytes": "22 4e 28 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 2630948,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "65",
+      "reference_va": "0x14217de20",
+      "reference_bytes": "23 4e 28 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 2630949,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "66",
+      "reference_va": "0x14217de28",
+      "reference_bytes": "24 4e 28 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 3126780,
+      "base_id": null,
+      "category": "slot",
+      "slot_enums": "67",
+      "reference_va": "0x141afdaa4",
+      "reference_bytes": "fb e5 2f 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Default artwork lookup branch; slot name unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156314,
+      "base_id": null,
+      "category": "slot_variant",
+      "slot_enums": "24,25",
+      "reference_va": "0x14217de30",
+      "reference_bytes": "99 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Alternate lookup branch, third argument nonzero; visual meaning unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156315,
+      "base_id": null,
+      "category": "slot_variant",
+      "slot_enums": "24,25",
+      "reference_va": "0x14217de38",
+      "reference_bytes": "9a 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Alternate lookup branch, third argument zero; visual meaning unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156317,
+      "base_id": null,
+      "category": "slot_variant",
+      "slot_enums": "29,31",
+      "reference_va": "0x14217de40",
+      "reference_bytes": "9c 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Alternate lookup branch, third argument nonzero; visual meaning unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156318,
+      "base_id": null,
+      "category": "slot_variant",
+      "slot_enums": "29,31",
+      "reference_va": "0x14217de48",
+      "reference_bytes": "9d 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Alternate lookup branch, third argument zero; visual meaning unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156321,
+      "base_id": null,
+      "category": "slot_variant",
+      "slot_enums": "30,32",
+      "reference_va": "0x14217de50",
+      "reference_bytes": "a0 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Alternate lookup branch, third argument nonzero; visual meaning unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156322,
+      "base_id": null,
+      "category": "slot_variant",
+      "slot_enums": "30,32",
+      "reference_va": "0x14217de58",
+      "reference_bytes": "a1 65 02 01 00 00 00 00",
+      "instruction_xrefs": "",
+      "note": "Alternate lookup branch, third argument zero; visual meaning unverified.",
+      "authored_dimensions": [
+        128,
+        128
+      ],
+      "anchor_rect": [
+        37,
+        37,
+        91,
+        91
+      ]
+    },
+    {
+      "file_id": 156319,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2d5b8",
+      "reference_bytes": "9e 65 02 01 00 00 00 00",
+      "instruction_xrefs": "0x14058c0f0",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 733262,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2d5c0",
+      "reference_bytes": "4d 3c 0b 01 00 00 00 00",
+      "instruction_xrefs": "0x14058d741, 0x1405bfc2a, 0x1405c163a",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": [
+        64,
+        64
+      ],
+      "anchor_rect": null
+    },
+    {
+      "file_id": 2163909,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2d5c8",
+      "reference_bytes": "c4 26 21 01 00 00 00 00",
+      "instruction_xrefs": "0x14058d8e1",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 2378287,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2d5d0",
+      "reference_bytes": "2e 6f 24 01 00 00 00 00",
+      "instruction_xrefs": "0x14058d956",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 2630950,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2d5d8",
+      "reference_bytes": "25 4e 28 01 00 00 00 00",
+      "instruction_xrefs": "0x14058da26",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 784279,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2f028",
+      "reference_bytes": "96 04 0c 01 00 00 00 00",
+      "instruction_xrefs": "0x140593175, 0x14059653a, 0x1405a09f9",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": [
+        1024,
+        1024
+      ],
+      "anchor_rect": [
+        0,
+        341,
+        685,
+        1023
+      ]
+    },
+    {
+      "file_id": 156327,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2edf4",
+      "reference_bytes": "a6 65 02 01 00 00 00 00",
+      "instruction_xrefs": "0x140596716",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": [
+        256,
+        128
+      ],
+      "anchor_rect": null
+    },
+    {
+      "file_id": 2208340,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2edfc",
+      "reference_bytes": "53 d4 21 01 00 00 00 00",
+      "instruction_xrefs": "0x1405968b0",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": [
+        156,
+        60
+      ],
+      "anchor_rect": null
+    },
+    {
+      "file_id": 1711839,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee04",
+      "reference_bytes": "de 39 1a 01 00 00 00 00",
+      "instruction_xrefs": "0x140596c70",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 1711838,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee0c",
+      "reference_bytes": "dd 39 1a 01 00 00 00 00",
+      "instruction_xrefs": "0x140596c99",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 1711841,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee14",
+      "reference_bytes": "e0 39 1a 01 00 00 00 00",
+      "instruction_xrefs": "0x140596d4b",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 1711840,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee1c",
+      "reference_bytes": "df 39 1a 01 00 00 00 00",
+      "instruction_xrefs": "0x140596d74",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 2566363,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee24",
+      "reference_bytes": "da 50 27 01 00 00 00 00",
+      "instruction_xrefs": "0x140596e28",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 2566362,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee2c",
+      "reference_bytes": "d9 50 27 01 00 00 00 00",
+      "instruction_xrefs": "0x140596e51",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 3680721,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee34",
+      "reference_bytes": "d0 62 38 01 00 00 00 00",
+      "instruction_xrefs": "0x140596f05",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 3680720,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee3c",
+      "reference_bytes": "cf 62 38 01 00 00 00 00",
+      "instruction_xrefs": "0x140596f2e",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 1711842,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee44",
+      "reference_bytes": "e1 39 1a 01 00 00 00 00",
+      "instruction_xrefs": "0x140596fcf",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 2630964,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee4c",
+      "reference_bytes": "33 4e 28 01 00 00 00 00",
+      "instruction_xrefs": "0x14059715b",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 605026,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee54",
+      "reference_bytes": "61 45 09 01 00 00 00 00",
+      "instruction_xrefs": "0x1405971cf, 0x1405a182b, 0x1405a69ea",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 2229699,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee74",
+      "reference_bytes": "c2 28 22 01 00 00 00 00",
+      "instruction_xrefs": "0x140597885, 0x14059d69d",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 2229700,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee7c",
+      "reference_bytes": "c3 28 22 01 00 00 00 00",
+      "instruction_xrefs": "0x140597893, 0x14059d6a8",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 784284,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee84",
+      "reference_bytes": "9b 04 0c 01 00 00 00 00",
+      "instruction_xrefs": "0x140597b95",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 784283,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee8c",
+      "reference_bytes": "9a 04 0c 01 00 00 00 00",
+      "instruction_xrefs": "0x140597c21",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 784282,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee94",
+      "reference_bytes": "99 04 0c 01 00 00 00 00",
+      "instruction_xrefs": "0x140597cad",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 784281,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2ee9c",
+      "reference_bytes": "98 04 0c 01 00 00 00 00",
+      "instruction_xrefs": "0x140597d39",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 784285,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2eea4",
+      "reference_bytes": "9c 04 0c 01 00 00 00 00",
+      "instruction_xrefs": "0x140597ff6, 0x1405c87b7, 0x1405c9fe6, 0x1405d0f6c",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 784286,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2eeac",
+      "reference_bytes": "9d 04 0c 01 00 00 00 00",
+      "instruction_xrefs": "0x140597ffd, 0x1405c87cb, 0x1405c9ffa, 0x1405d0f80",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 784308,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2eeb4",
+      "reference_bytes": "b3 04 0c 01 00 00 00 00",
+      "instruction_xrefs": "0x1405980f3",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 2208335,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2efdc",
+      "reference_bytes": "4e d4 21 01 00 00 00 00",
+      "instruction_xrefs": "0x14059ed46, 0x1405a21d1",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 2229701,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2f030",
+      "reference_bytes": "c4 28 22 01 00 00 00 00",
+      "instruction_xrefs": "0x14059d687",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 2229702,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b2f038",
+      "reference_bytes": "c5 28 22 01 00 00 00 00",
+      "instruction_xrefs": "0x14059d696",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 156295,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b31284",
+      "reference_bytes": "86 65 02 01 00 00 00 00",
+      "instruction_xrefs": "0x1405bb9e8",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": null,
+      "anchor_rect": null
+    },
+    {
+      "file_id": 784268,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b319a4",
+      "reference_bytes": "8b 04 0c 01 00 00 00 00",
+      "instruction_xrefs": "0x1405be8a1",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": [
+        32,
+        32
+      ],
+      "anchor_rect": null
+    },
+    {
+      "file_id": 784278,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b319d0",
+      "reference_bytes": "95 04 0c 01 00 00 00 00",
+      "instruction_xrefs": "0x1405be4c0",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": [
+        32,
+        32
+      ],
+      "anchor_rect": null
+    },
+    {
+      "file_id": 784280,
+      "base_id": null,
+      "category": "equipment_page",
+      "slot_enums": "",
+      "reference_va": "0x141b319d8",
+      "reference_bytes": "97 04 0c 01 00 00 00 00",
+      "instruction_xrefs": "0x1405be5ee",
+      "note": "Referenced by equipment UI code; artwork identity unverified.",
+      "authored_dimensions": [
+        32,
+        32
+      ],
+      "anchor_rect": null
+    }
+  ]
+}

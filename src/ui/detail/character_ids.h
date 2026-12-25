@@ -43,3 +43,6 @@
 #define IDC_QUERY_LABEL 4260
 #define IDC_ATTACH 4261
 #define IDC_CHARACTER_MODE 4262
+// Hero slot buttons use CastleMist's own Slot ordinal, never the GW2 enum.
+#define IDC_HERO_ART 4263
+#define IDC_HERO_SLOT_FIRST 4270

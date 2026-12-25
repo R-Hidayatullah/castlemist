@@ -24,6 +24,10 @@ bool available() { return false; }
 bool initialize(HWND) { return false; }
 void shutdown() {}
 void on_resize(int, int) {}
+bool set_paper_doll_background(unsigned, unsigned, const std::vector<uint8_t>&) { return false; }
+void clear_paper_doll_background() {}
+void reset_paper_doll_view() {}
+void refresh_paper_doll_surface() {}
 bool set_model(Gw2Dat&, uint32_t, std::string& error) { error = kUnavailable; return false; }
 void clear_model() {}
 bool has_model() { return false; }
@@ -114,6 +118,7 @@ const std::string& last_status() { return kUnavailable; }
 #include "detail/equipment.h"
 #include "detail/cloth_geometry.h"
 #include "detail/character_preview.h"
+#include "detail/paper_doll_background.h"
 #include "detail/composite.h"
 
 using namespace gw2bgfx;
@@ -345,6 +350,7 @@ struct State {
     HWND hwnd = nullptr;
     int width = 16, height = 16;
     bool sizeDirty = false;
+    bool paperDollRefresh = false;
     std::unique_ptr<std::FILE, decltype(&std::fclose)> trace{nullptr, &std::fclose};
 
     std::unique_ptr<Part> body;
@@ -354,6 +360,7 @@ struct State {
     int race = -1;
     CharacterMode mode = CharacterMode::Game;
     detail::CharacterPreview preview;
+    detail::PaperDollBackground paperDollBackground;
     COLORREF skinColor = CLR_INVALID;
     bool timeDependent = false;
     bool hasParticles = false;
@@ -711,6 +718,7 @@ void shutdown() {
     if (!g.inited) return;
     destroyDraws();
     g.preview.release();
+    g.paperDollBackground.release();
     for (auto& kv : g.uniforms)
         if (bgfx::isValid(kv.second)) bgfx::destroy(kv.second);
     g.uniforms.clear();
@@ -726,6 +734,8 @@ void shutdown() {
     bgfx::shutdown();
     g.inited = false;
     g.hwnd = nullptr;
+    g.sizeDirty = false;
+    g.paperDollRefresh = false;
 }
 
 void on_resize(int width, int height) {
@@ -734,6 +744,35 @@ void on_resize(int width, int height) {
     g.width = width;
     g.height = height;
     g.sizeDirty = true;
+}
+
+bool set_paper_doll_background(unsigned w, unsigned h, const std::vector<uint8_t>& rgba) {
+    if (!g.inited) return false;
+    const bool ok = g.paperDollBackground.set(w,h,rgba);
+    g.paperDollRefresh = true;
+    // If the new shader is unavailable, match the backdrop's centre color.
+    if (!ok && w && h && w<=2048 && h<=2048 && rgba.size()==size_t(w)*h*4) {
+        const auto* p=rgba.data()+4*(size_t(h/2)*w+w/2);
+        uint32_t color=(uint32_t(p[0])<<24)|(uint32_t(p[1])<<16)|(uint32_t(p[2])<<8)|255u;
+        bgfx::setViewClear(kPreviewView,BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH,color,1.0f,0);
+    } else bgfx::setViewClear(kPreviewView,BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH,0x20242bff,1.0f,0);
+    return ok;
+}
+void clear_paper_doll_background() {
+    if (g.inited) {
+        g.paperDollBackground.clear();
+        g.paperDollRefresh = true;
+        bgfx::setViewClear(kPreviewView,BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH,0x20242bff,1.0f,0);
+    }
+}
+
+void refresh_paper_doll_surface() {
+    if (!g.inited || !g.hwnd) return;
+    // A reparent can retain an old front buffer even if the new dimensions
+    // happen to match. Request a reset and a follow-up frame after presentation.
+    g.sizeDirty = true;
+    g.paperDollRefresh = true;
+    InvalidateRect(g.hwnd, nullptr, FALSE);
 }
 
 void clear_model() {
@@ -772,6 +811,13 @@ void reset_view() {
     bx::mtxIdentity(g.rot);
     g.distMul = 3.0f;
     buildWorld();
+}
+
+void reset_paper_doll_view() {
+    if (!g.inited) return;
+    reset_view();
+    // Approximate Hero portrait framing, not a recovered native camera value.
+    g.distMul = 2.15f;
 }
 
 void set_rotation_trim(float x_deg, float y_deg, float z_deg) {
@@ -1918,6 +1964,22 @@ bool prepareOpaqueScene() {
 void render() {
     if (!g.inited) return;
 
+    // WM_SIZE may arrive while the old host is still active. Always use the
+    // actual drawable client rectangle for both reset and projection.
+    RECT client{};
+    if (g.hwnd && GetClientRect(g.hwnd, &client)) {
+        if (client.right <= client.left || client.bottom <= client.top) return;
+        on_resize(client.right - client.left, client.bottom - client.top);
+    }
+    const bool presentAgain = g.sizeDirty || g.paperDollRefresh;
+    g.paperDollRefresh = false;
+    auto finishFrame = [&] {
+        bgfx::frame();
+        // A swapchain transition/background upload needs another present even
+        // if animation is stopped. Never require mouse orbit to show it.
+        if (presentAgain && g.hwnd && IsWindowVisible(g.hwnd))
+            InvalidateRect(g.hwnd, nullptr, FALSE);
+    };
     if (g.sizeDirty) {
         if (!g.trace) openTrace();
         bgfx::reset((uint32_t)g.width, (uint32_t)g.height, kResetFlags);
@@ -1925,8 +1987,9 @@ void render() {
     }
     bgfx::setViewRect(kPreviewView, 0, 0, uint16_t(g.width), uint16_t(g.height));
     bgfx::touch(kPreviewView);
+    g.paperDollBackground.draw(kPreviewView);
 
-    if (g.ordered.empty()) { g.trace.reset(); bgfx::frame(); return; }
+    if (g.ordered.empty()) { g.trace.reset(); finishFrame(); return; }
 
     const float width = float(g.width), height = float(g.height);
     // The screen-space UVs refer to this render viewport.
@@ -2233,7 +2296,7 @@ void render() {
         bgfx::submit(kPreviewView, d.program, 0, BGFX_DISCARD_ALL);
     }
 
-    bgfx::frame();
+    finishFrame();
     g.trace.reset();
 }
 

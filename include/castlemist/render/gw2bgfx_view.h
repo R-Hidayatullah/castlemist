@@ -46,6 +46,15 @@ void shutdown();
 /// @brief Call from the surface window's WM_SIZE handler.
 void on_resize(int width, int height);
 
+/// Optional opaque, top-down RGBA8 background shared with the Hero UI.
+bool set_paper_doll_background(unsigned width, unsigned height, const std::vector<uint8_t>& rgba);
+void clear_paper_doll_background();
+
+/// Reframe the portrait without changing the archive viewer's reset preset.
+void reset_paper_doll_view();
+/// Queue a new swapchain frame after a host/window transition.
+void refresh_paper_doll_surface();
+
 /// @brief Loads and frames one model.
 /// @param mft_index Index into @p dat 's MFT list -- i.e. `baseId - 1`.
 /// @return false and fills @p error if the entry is not a usable model.
