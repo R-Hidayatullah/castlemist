@@ -17,8 +17,10 @@
 #include "castlemist/native/gw2_atex.hpp"
 #include "castlemist/native/gw2_audio.hpp"
 
+#include "castlemist/core/bitmap_glyphs.h"
 #include "castlemist/core/packfile.h"
 #include "castlemist/core/text.h"
+#include "castlemist/core/web_asset.h"
 #include "castlemist/db/index_db.h"
 #include "castlemist/format/sdk_image.h"
 #include "castlemist/format/strs_keys.h"
@@ -58,6 +60,7 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t com
         fill_star_preview(result);
         return result;
     }
+    if (preview_asset_pack(result)) return result;
 
     // ---- DB-first type routing -------------------------------------------
     //
@@ -119,7 +122,7 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t com
                 // how to decode each of those -- DB only tells us "it's a
                 // packfile", the sniffers still supply the format-specific logic.
             } else if (ie.type == "texture" || ie.type == "dds" || ie.type == "png" || ie.type == "jpeg" ||
-                       ie.type == "riff") {
+                       ie.type == "webp" || ie.type == "gif" || ie.type == "bmp" || ie.type == "riff") {
                 // Image family: still runs through fill_preview_from_atex / dds /
                 // the reference image codecs below, since those are what actually
                 // decode pixels -- the DB only confirms *that* this is an image,
@@ -196,6 +199,11 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t com
         return result;
     }
 
+    if (castlemist::core::inspect_web_asset(result.decompressed, &result.text_preview)) {
+        result.kind = PreviewKind::Text;
+        return result;
+    }
+
     if (is_atex_family(result.decompressed)) {
         result.is_image = fill_preview_from_atex(result);
     } else if (starts_with_magic(result.decompressed, "DDS ")) {
@@ -225,6 +233,23 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t com
     if (castlemist::strs::is_strs(result.decompressed.data(), result.decompressed.size())) {
         result.kind = PreviewKind::Strs;
         result.text_preview = castlemist::strs::decode(result.decompressed.data(), result.decompressed.size());
+        return result;
+    }
+
+    // Check full glyph streams before looking for audio sync bytes inside them.
+    core::GlyphAtlas atlas;
+    if (core::inspect_glyphs(result.decompressed, &atlas)) {
+        result.kind = PreviewKind::Image;
+        result.is_image = true;
+        result.preview_width = atlas.width;
+        result.preview_height = atlas.height;
+        result.preview_pitch = atlas.width * 4;
+        result.preview_dxgi_format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        result.preview_pixels = std::move(atlas.rgba);
+        result.preview_format_label = "AFNT glyph atlas";
+        result.text_preview = L"\r\nBitmap font: " + std::to_wstring(atlas.count) +
+            L" glyphs, " + std::to_wstring(atlas.columns) + L" per row, scale 1:" +
+            std::to_wstring(atlas.scale) + L"\r\n";
         return result;
     }
 

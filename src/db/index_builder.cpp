@@ -7,6 +7,7 @@
 /// far enough to sniff their type -- scales across cores.
 
 #include "castlemist/db/index_builder.h"
+#include "castlemist/core/asset_type.h"
 
 #include "sqlite3.h"
 
@@ -71,24 +72,8 @@ std::string fourcc_str(const uint8_t* b) {
 // Sniff the decompressed bytes into a coarse type + (for packfiles) container fourcc.
 void classify(const std::vector<uint8_t>& d, EntryResult& r) {
     if (d.size() >= 4) r.magic = fourcc_str(d.data());
-    if (d.size() < 4) { r.type = "empty"; return; }
-    auto eq = [&](size_t off, const char* m, size_t n) {
-        return d.size() >= off + n && std::memcmp(d.data() + off, m, n) == 0;
-    };
-    if (d[0] == 'P' && d[1] == 'F') {
-        r.type = "packfile";
-        if (d.size() >= 12) r.container = fourcc_str(d.data() + 8);
-        return;
-    }
-    if (gw2atex::is_magic(d.data(), d.size())) { r.type = "texture"; return; }
-    if (eq(0, "DDS ", 4)) { r.type = "dds"; return; }
-    if (eq(0, "strs", 4)) { r.type = "strs"; return; }
-    if (eq(0, "RIFF", 4)) { r.type = "riff"; return; }
-    if (eq(0, "\x89PNG", 4)) { r.type = "png"; return; }
-    if (d[0] == 0xFF && d[1] == 0xD8) { r.type = "jpeg"; return; }
-    if (eq(0, "MZ", 2)) { r.type = "exe"; return; }
-    if (eq(0, "asnd", 4)) { r.type = "asnd"; return; }
-    r.type = "binary";
+    r.type = castlemist::core::asset_type(d);
+    if (r.type == "packfile") r.container = fourcc_str(d.data() + 8);
 }
 
 // Resolve a chunk's struct variant from the template: container-specific
@@ -319,9 +304,13 @@ bool build_index(const BuildOptions& opt,
     std::unordered_map<uint32_t, std::string> existing;
     if (!opt.full) {
         sqlite3_stmt* st = nullptr;
+        // Refresh old catch-all labels once without invalidating the much larger
+        // texture and packfile tables. The stamp is written only on completion.
         if (sqlite3_prepare_v2(db, "SELECT e.base_id, e.fingerprint FROM entries e "
-                "WHERE e.type != 'texture' OR EXISTS "
-                "(SELECT 1 FROM texture_metadata t WHERE t.base_id=e.base_id)", -1, &st, nullptr) == SQLITE_OK) {
+                "WHERE (e.type != 'texture' OR EXISTS "
+                "(SELECT 1 FROM texture_metadata t WHERE t.base_id=e.base_id)) "
+                "AND (e.type NOT IN ('binary','riff','exe','empty','jpeg') OR EXISTS "
+                "(SELECT 1 FROM meta WHERE key='asset_types' AND value='1'))", -1, &st, nullptr) == SQLITE_OK) {
             while (sqlite3_step(st) == SQLITE_ROW) {
                 const unsigned char* fp = sqlite3_column_text(st, 1);
                 existing[(uint32_t)sqlite3_column_int64(st, 0)] = fp ? reinterpret_cast<const char*>(fp) : "";
@@ -511,6 +500,7 @@ bool build_index(const BuildOptions& opt,
             put("dat_path", opt.dat_path);
             put("dat_size", std::to_string(dat.file_info.file_size));
             put("mft_entries", std::to_string(N));
+            put("asset_types", "1");
         }
         sqlite3_finalize(st);
     }

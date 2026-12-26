@@ -109,6 +109,38 @@ ExtractedEntry extract_base(uint32_t base_id) {
 
 } // namespace
 
+CM_TEST(dat, standalone_collision_and_shadow_previews) {
+    const auto is = [](const ExtractedEntry& e, const char* tag) {
+        return e.decompressed.size() >= 12 && !std::memcmp(e.decompressed.data() + 8, tag, 4);
+    };
+    auto hull = extract_base(2794);
+    if (!is(hull, "hvkC")) SKIP("collision fixture has changed");
+    CHECK(hull.kind == PreviewKind::Model);
+    CHECK(hull.model && hull.model->totalTris > 0);
+    auto shadow = extract_base(119609);
+    if (!is(shadow, "mpsd")) SKIP("shadow fixture has changed");
+    CHECK(shadow.kind == PreviewKind::Image);
+    CHECK_EQ(shadow.preview_pixels.size(), size_t(shadow.preview_pitch) * shadow.preview_height);
+    CHECK(shadow.text_preview.find(L"Detail: ") != std::wstring::npos);
+}
+
+CM_TEST(dat, descriptor_tables) {
+    struct Fixture { uint32_t id; const char* tag; const wchar_t* field; };
+    const Fixture cases[] = {
+        {18453, "AFNT", L"Basic Latin"}, {555405, "cmaC", L".amdl2"},
+        {87466, "prlt", L"Start "}, {119835, "emoc", L"intro "},
+        {820721, "mMet", L"Map ID"}, {353881, "anic", L"Steps: "},
+        {3040, "MODL", L"Track groups: "}, {4657, "hvkC", L"Blocker 0"}
+    };
+    for (auto [id, tag, field] : cases) {
+        auto e = extract_base(id);
+        if (e.decompressed.size() < 12 || std::memcmp(e.decompressed.data() + 8, tag, 4))
+            SKIP("descriptor fixture has changed");
+        CHECK(e.kind == PreviewKind::Text);
+        CHECK(e.text_preview.find(field) != std::wstring::npos);
+    }
+}
+
 CM_TEST(dat, terrain_pimg_material_bindings) {
     using namespace castlemist;
     auto& dat = shared_dat();

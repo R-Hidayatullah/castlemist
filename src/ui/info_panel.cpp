@@ -1,4 +1,5 @@
 #include "castlemist/extract/terrain.h"
+#include "castlemist/core/asset_type.h"
 #include "castlemist/ui/info_panel.h"
 
 #include <cwchar>
@@ -347,7 +348,12 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
     if (auto refs = db::archive_references(mft_index + 1); !refs.empty())
         text += L"\r\n=== Archive names and hints ===\r\n" + refs;
 
-    if (entry.is_image && !entry.text_preview.empty()) text += entry.text_preview;
+    if (entry.kind == PreviewKind::Text || entry.kind == PreviewKind::None) {
+        const auto type = core::asset_type(entry.decompressed);
+        if (type != "empty" && type != "binary")
+            text += L"File type: " + std::wstring(type.begin(), type.end()) + L"\r\n";
+    }
+    if ((entry.is_image || entry.model) && !entry.text_preview.empty()) text += entry.text_preview;
 
     // Bink cinematic: the stream facts, straight from its header.
     if (entry.kind == PreviewKind::Video && entry.video.ok) {

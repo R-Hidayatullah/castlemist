@@ -3,6 +3,7 @@
 
 #include "detail/app_state.h"
 
+#include "castlemist/core/asset_type.h"
 #include "castlemist/core/text.h"
 
 #include <algorithm>
@@ -88,13 +89,17 @@ void do_open_loose_file(HWND hwnd) {
     // "All Files" is not last by accident: an export carries whatever extension
     // the user typed, and raw MFT dumps usually have none at all.
     ofn.lpstrFilter =
-        L"Textures (ATEX family, DDS)\0*.atex;*.attx;*.atec;*.atep;*.ateu;*.atet;*.ctex;*.dds\0"
-        L"Images\0*.png;*.jpg;*.jpeg;*.bmp;*.webp\0"
+        L"Textures (ATEX family, DDS)\0*.atex;*.attx;*.atec;*.atep;*.ateu;*.atet;*.ctex;*.cttx;*.ctec;*.ctep;*.cteu;*.ctet;*.dds\0"
+        L"Images\0*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif\0"
         L"Video (Bink)\0*.bik;*.bk2\0"
+        L"Audio\0*.mp3;*.ogg;*.wav;*.flac;*.asnd;*.abnk;*.amsp;*.abix\0"
+        L"Fonts and browser data\0*.afnt;*.glyphs;*.ttf;*.woff;*.eot;*.swf;*.pak;*.dat;*.bin\0"
+        L"Maps, models and animation\0*.pf;*.mapc;*.area;*.pimg;*.mpsd;*.mmet;*.hvkc;*.cmac;*.prlt;*.modl;*.anic;*.emoc;*.star;*.cinp\0"
+        L"Text and localization\0*.txt;*.html;*.js;*.css;*.xml;*.svg;*.php;*.json;*.strs;*.txtm;*.txtv;*.txtvoice;*.eula;*.cntc\0"
         L"All Files\0*.*\0";
     ofn.lpstrFile = path;
     ofn.nMaxFile = MAX_PATH;
-    ofn.nFilterIndex = 4;
+    ofn.nFilterIndex = 8;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
     if (!GetOpenFileNameW(&ofn)) return;
 
@@ -128,6 +133,8 @@ void do_open_loose_file(HWND hwnd) {
     // inside apply_extracted_entry resolve to baseId 0, which never matches.
     PreviewKind kind = entry.kind;
     size_t shown = entry.decompressed.size();
+    ++g_app->request_generation; // A pending archive read must not replace this file.
+    g_app->current_mft_index = UINT32_MAX;
     apply_extracted_entry(UINT32_MAX, std::move(entry));
 
     const wchar_t* name = wcsrchr(path, L'\\');
@@ -413,22 +420,35 @@ void do_export(HWND hwnd, bool export_compressed) {
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = hwnd;
-    ofn.lpstrFilter = L"Binary file\0*.bin\0All Files\0*.*\0";
+    const auto ext = core::from_ascii(export_compressed ? "bin" : core::asset_extension(data));
+    if (g_app->current_mft_index != UINT32_MAX)
+        std::swprintf(path, MAX_PATH, L"%u.%ls", g_app->current_mft_index + 1, ext.c_str());
+    std::wstring filter = L"Asset (*." + ext + L")";
+    filter += L'\0';
+    filter += L"*." + ext;
+    filter += L'\0';
+    filter += L"All Files";
+    filter += L'\0';
+    filter += L"*.*";
+    filter += L'\0';
+    ofn.lpstrFilter = filter.c_str();
     ofn.lpstrFile = path;
     ofn.nMaxFile = MAX_PATH;
-    ofn.lpstrDefExt = L"bin";
+    ofn.lpstrDefExt = ext.c_str();
     ofn.Flags = OFN_OVERWRITEPROMPT;
 
     if (!GetSaveFileNameW(&ofn)) {
         return;
     }
 
-    std::ofstream out(castlemist::core::to_ansi(path), std::ios::binary);
+    std::ofstream out(path, std::ios::binary);
     if (!out) {
         MessageBoxW(hwnd, L"Failed to open the file for writing.", L"castlemist", MB_ICONERROR);
         return;
     }
     out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+    out.close();
+    if (!out) MessageBoxW(hwnd, L"Could not finish writing the file.", L"castlemist", MB_ICONERROR);
 }
 
 // The selected combo item's text ("" for item 0 = "(all)").

@@ -3,10 +3,51 @@
 
 #include "test_framework.h"
 
+#include "castlemist/core/web_asset.h"
 #include "castlemist/extract/content_types.h"
 #include "castlemist/extract/entry_extractor.h"
 
+#include <algorithm>
 #include <string>
+
+CM_TEST(web_asset, previews_flash_headers) {
+    for (char signature : {'F', 'C', 'Z'}) {
+        std::vector<uint8_t> data{uint8_t(signature), 'W', 'S', 14, 16, 0, 0, 0};
+        data.resize(16);
+        auto entry = extract_loose_file(data, "");
+        CHECK(entry.kind == PreviewKind::Text);
+        CHECK(entry.text_preview.find(L"Version: 14") != std::wstring::npos);
+        const auto compression = signature == 'F' ? L"none" : signature == 'C' ? L"zlib" : L"LZMA";
+        CHECK(entry.text_preview.find(compression) != std::wstring::npos);
+        data.resize(7);
+        CHECK(castlemist::core::inspect_web_asset(data) == nullptr);
+    }
+}
+
+CM_TEST(web_asset, previews_font_tables_and_rejects_truncated_data) {
+    for (bool woff : {false, true}) {
+        std::vector<uint8_t> data(woff ? 68 : 32);
+        if (woff) {
+            std::copy_n("wOFF", 4, data.begin());
+            data[5] = 1;
+            data[11] = 68;
+            data[13] = 1;
+            data[51] = 64; // table offset
+            data[55] = data[59] = 4;
+        } else {
+            data[1] = data[5] = 1;
+            data[23] = 28; // table offset
+            data[27] = 4;
+        }
+        std::copy_n("name", 4, data.begin() + (woff ? 44 : 12));
+        auto entry = extract_loose_file(data, "");
+        CHECK(entry.kind == PreviewKind::Text);
+        CHECK(entry.text_preview.find(woff ? L"WOFF" : L"TTF") != std::wstring::npos);
+        CHECK(entry.text_preview.find(L"name    4 bytes") != std::wstring::npos);
+        data.pop_back();
+        CHECK(castlemist::core::inspect_web_asset(data) == nullptr);
+    }
+}
 
 CM_TEST(content_type, names_the_ida_verified_types) {
     // These four are asserted by name in the client (CONTENT_TYPE_* constants).

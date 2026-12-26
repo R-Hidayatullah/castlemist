@@ -15,7 +15,7 @@
 //   texture  --dat <path> (--index N | --file-id N) --out <png> [--mip L]
 //   parse    (--dat <path> (--index N | --file-id N) | --data <bin>) --template <json>
 //                                            [--max-depth D] [--max-nodes N] [--out <json>]
-//   sniff    --dat <path> (--index N | --file-id N)
+//   sniff    (--dat <path> (--index N | --file-id N) | --data <bin>)
 //   gen-template --exe <Gw2-64.exe> --out <gw2_packfile.json>
 // Archive decoding and decompress: [--decoder fast|stream|reference|compare]
 //                                   [--crc verify|skip] (default verify)
@@ -40,6 +40,7 @@
 #include <nlohmann/json.hpp>
 
 #include "castlemist/native/gw2dat.h"
+#include "castlemist/core/asset_type.h"
 #include "castlemist/extract/texture_source.h"
 #include "castlemist/native/cmp_decompress_method0.hpp"
 #include "castlemist/native/cmp_compress_method0.hpp"
@@ -196,16 +197,8 @@ bool is_texture_magic(const std::vector<uint8_t>& d) {
     return gw2atex::is_magic(d.data(), d.size());
 }
 
-const char* sniff_type(const std::vector<uint8_t>& d) {
-    auto m4 = [&](const char* s) { return d.size() >= 4 && std::memcmp(d.data(), s, 4) == 0; };
-    if (d.size() >= 2 && d[0] == 'P' && d[1] == 'F') return "packfile";
-    if (is_texture_magic(d)) return "texture";
-    if (m4("strs")) return "strs";
-    if (m4("DDS ")) return "dds";
-    if (m4("RIFF")) return "riff";
-    if (d.size() >= 4 && d[0] == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G') return "png";
-    if (d.size() >= 3 && d[0] == 0xFF && d[1] == 0xD8 && d[2] == 0xFF) return "jpeg";
-    return "binary";
+std::string sniff_type(const std::vector<uint8_t>& d) {
+    return std::string(castlemist::core::asset_type(d));
 }
 
 // Printable 4-byte tag at `pos` (non-printable -> '.'), or "" if out of range.
@@ -227,7 +220,7 @@ json describe(const std::vector<uint8_t>& d) {
     j["magic"] = tag_at(d, 0);
     j["type"] = sniff_type(d);
     j["size"] = d.size();
-    if (d.size() >= 2 && d[0] == 'P' && d[1] == 'F') j["containerType"] = tag_at(d, 8);
+    if (j["type"] == "packfile") j["containerType"] = tag_at(d, 8);
     if (is_texture_magic(d)) j["fourcc"] = tag_at(d, 4); // DXT1/DXT5/3DCX/... without decoding
     return j;
 }
@@ -464,13 +457,20 @@ void cmd_extract(const Args& a) {
 }
 
 void cmd_sniff(const Args& a) {
-    Gw2Dat dat;
-    load_dat_file(dat, need(a, "dat"));
+    const bool loose = has(a, "data");
+    std::vector<uint8_t> data;
     uint32_t idx = 0;
-    std::vector<uint8_t> data = extract_bytes(dat, a, idx);
+    if (loose) {
+        data = read_file(a.at("data"));
+    } else {
+        Gw2Dat dat;
+        load_dat_file(dat, need(a, "dat"));
+        data = extract_bytes(dat, a, idx);
+    }
     json j = describe(data);
     j["ok"] = true;
-    j["index"] = idx;
+    if (!loose) j["index"] = idx;
+    j["extension"] = castlemist::core::asset_extension(data);
     j["decompressedSize"] = data.size();
     emit(j);
 }

@@ -44,6 +44,38 @@ The Terrain switch controls the ground and water together. See the
 [terrain notes](docs/research/gw2-terrain-heightmap.md) for supported layouts,
 measurements and visual approximations.
 
+### More archive and loose-file previews
+
+Open an archive entry or choose **File > Open File** for an exported asset.
+The following previews work without a separate packfile template.
+
+| Filter | What you can inspect |
+| --- | --- |
+| Container `hvkC` | Orbit the combined collision meshes. The info panel lists states and blocker counts. Blocker-only files list vertex coordinates. |
+| Container `mpsd` | A grayscale map shadow overview. White means lit. Detailed tiles show the midpoint of their range because their per-pixel encoding is unknown. |
+| Containers `cmaC`, `prlt`, `mMet` | Model paths and collision file IDs, portal start points and exits, or map IDs and types. Large listings stop at about one million characters. |
+| Content **Anim only** | A standalone MODL clip's name, duration, frame rate and track groups. |
+| Containers `anic`, `emoc` | Animation variants, step and trigger counts, durations, emote model IDs and timing. |
+| Container `AFNT` and type `glyphs` | Bitmap font dimensions and glyph file IDs by range. Open a glyph file to see its atlas. Large atlases are reduced to fit 4096 pixels per side. |
+| Types `ttf`, `woff`, `eot`, `swf` | TrueType and WOFF table names and sizes, Embedded OpenType names, or Flash version, compression and declared size. |
+| Types `pak`, `icu`, `v8` | Chromium resource IDs, sizes and aliases, ICU package names and sizes, or V8 snapshot headers. PAK resources stay compressed. |
+
+Choose **File > Build Index DB from .dat** and select the existing database
+to refresh the **Type** filter. It now distinguishes WebP, Bink, MP3, Ogg,
+DLLs and common web text formats such as HTML, JavaScript, CSS and JSON.
+Text labels are based on the first 4 KiB. Glyph files have no signature,
+so detection requires a complete run-length stream with a known range size.
+
+**Export Decompressed (After)** suggests the base ID and an extension
+from the file contents. It preserves the original asset bytes. **Export
+Compressed (Before)** keeps the archive framing and uses `.bin`.
+To check a loose asset from the command line, run
+`gw2dat_cli sniff --data path/to/file.bin`. The JSON result includes the
+detected type, the suggested extension and the container for PF files.
+
+File layouts and detection cues were checked against
+[webfussel/gw2rustbrowser](https://github.com/webfussel/gw2rustbrowser/tree/9177c93cdcc5b127c84f67dd0bbef10240f943de/crates/gw2dat/src).
+
 Every panel is driven by what the extractor detected, so an unrecognised entry
 falls back to a hex view rather than an error. The right-hand pane always shows
 the archive header, the raw MFT record, and -- when an index has been built --

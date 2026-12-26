@@ -23,8 +23,8 @@
 /// @brief What the Preview tab should show for a given entry.
 enum class PreviewKind {
     None,      ///< Unrecognized binary -- hex view only.
-    Image,     ///< ATEX family / DDS / PNG / JPEG / BMP / WebP.
-    Model,     ///< MODL packfile; ExtractedEntry::model may be null without a struct template.
+    Image,     ///< Textures, still images, atlases, star charts and shadow maps.
+    Model,     ///< MODL or hvkC. MODL may lack a preview without a struct template.
     Map,       ///< mapc/area packfile with placed props -> ExtractedEntry::map.
     Text,      ///< Printable text (html/css/js/xml/...) -> ExtractedEntry::text_preview.
     Strs,      ///< `strs` string table -> the string table view.
@@ -71,7 +71,7 @@ struct ExtractedEntry {
     // Metadata-only for interactive PIMG; ordinary bitmap callers still receive pixels.
     std::shared_ptr<castlemist::extract::PimgImage> pimg;
 
-    /// @brief Filled for PreviewKind::Text and PreviewKind::Strs.
+    /// @brief Text/Strs contents or a supplementary description for image/model previews.
     std::wstring text_preview;
 
     /// @brief Filled for PreviewKind::Model; null if no struct template was loaded.
@@ -119,6 +119,9 @@ struct ExtractedEntry {
 ///
 /// | Signature | Handled as |
 /// |-----------|------------|
+/// | hvkC / mpsd | collision model / tiled shadow overview |
+/// | cmaC, prlt, mMet, AFNT, anic, emoc | descriptor tables |
+/// | TTF, WOFF, EOT, SWF, Chromium PAK, ICU, V8 | header or directory preview |
 /// | `ATEX`/`ATTX`/`ATEC`/`ATEP`/`ATEU`/`ATET` | texture, via `gw2_atex.hpp` |
 /// | `DDS ` | native BCn, decoded on the GPU |
 /// | PNG / JPEG / BMP / RIFF-WebP | still image, via the reference codecs |

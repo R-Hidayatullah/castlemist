@@ -81,6 +81,10 @@ if (CASTLEMIST_BUILD_TOOLS)
                  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/texture_index.py"
                          $<TARGET_FILE:gw2index>)
         set_tests_properties(cli_texture_index PROPERTIES TIMEOUT 60)
+        add_test(NAME cli_asset_types
+                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/asset_types.py"
+                         $<TARGET_FILE:gw2index> $<TARGET_FILE:gw2dat_cli>)
+        set_tests_properties(cli_asset_types PROPERTIES TIMEOUT 60)
         add_test(NAME cli_asset_names
                  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/asset_names.py"
                          $<TARGET_FILE:gw2index> $<TARGET_FILE:gw2names>)
@@ -101,7 +105,7 @@ castlemist_add_test(media
     DEPS    castlemist::media)
 
 castlemist_add_test(extract
-    SOURCES test_extract_classify.cpp
+    SOURCES test_extract_classify.cpp test_asset_formats.cpp
             test_extract_summary.cpp test_extract_pimg.cpp test_extract_terrain.cpp
     DEPS    castlemist::extract
     PRIVATE_HEADERS "${PROJECT_SOURCE_DIR}/src/extract")

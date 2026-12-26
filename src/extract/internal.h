@@ -181,6 +181,10 @@ void bind_terrain_materials(MapTerrainSurface& grid, const std::vector<uint8_t>&
 /// @brief Turn a map's collision hull into a renderable wireframe-ish mesh.
 std::shared_ptr<ModelPreview> build_collision_model(const castlemist::model::Extractor::MapCollision& c);
 
+/// Standalone Havok meshes, shadow maps and small descriptor tables.
+/// Returns true for a handled container, including a diagnostic for bad data.
+bool preview_asset_pack(ExtractedEntry& entry);
+
 /// @brief Load a map packfile's props, terrain and collision into one scene.
 std::shared_ptr<MapScene> build_map_scene(const std::vector<uint8_t>& map_bytes,
                                           const std::string& dat_path, const nlohmann::json& tpl);

@@ -1,0 +1,214 @@
+/// @file
+/// @brief Synthetic standalone assets, including corrupt pointers and sizes.
+#include "test_framework.h"
+#include "castlemist/core/asset_type.h"
+#include "castlemist/core/web_asset.h"
+#include "castlemist/extract/entry_extractor.h"
+
+#include <algorithm>
+#include <bit>
+#include <cstring>
+
+namespace {
+using Data = std::vector<uint8_t>;
+using namespace castlemist::core;
+void put(Data& d, size_t pos, uint32_t n) {
+    for (unsigned i = 0; i < 4; ++i) d.at(pos + i) = uint8_t(n >> (8 * i));
+}
+
+Data pack(const char* container, const char* chunk, unsigned version, size_t bytes) {
+    Data d{'P','F',1,0,0,0,12,0};
+    d.insert(d.end(), container, container + 4);
+    d.insert(d.end(), chunk, chunk + 4);
+    d.resize(28 + bytes);
+    put(d, 16, uint32_t(bytes + 8));
+    d[20] = uint8_t(version);
+    d[22] = 16;
+    return d;
+}
+} // namespace
+
+CM_TEST(asset_type, signatures_and_export_names) {
+    CHECK(asset_type({}) == "empty");
+    CHECK(asset_type(Data{0, 1, 2}) == "binary");
+    CHECK(asset_type(Data{'o', 'k'}) == "text");
+    CHECK(asset_type(Data{0xff, 0xfb, 0x90, 0x00}) == "mp3");
+    CHECK(asset_type(Data{0xff, 0xfb, 0x0c, 0x00}) == "binary");
+    CHECK(asset_type(Data{'O', 'g', 'g', 'S'}) == "ogg");
+    CHECK(asset_type(Data{'R','I','F','F',0,0,0,0,'W','E','B','P'}) == "webp");
+    CHECK(asset_type(Data{'R','I','F','F',0,0,0,0,'W','A','V','E'}) == "wav");
+    CHECK(asset_type(Data{'R','I','F','F'}) == "riff");
+    CHECK(asset_extension(Data{'K','B','2','i'}) == "bk2");
+    CHECK(asset_extension(Data{'C','T','E','U'}) == "cteu");
+    CHECK(asset_extension(pack("hvkC", "havk", 16, 0)) == "hvkc");
+    CHECK(asset_extension(pack("txtv", "txtv", 0, 0)) == "txtvoice");
+    CHECK(asset_extension(pack("txtV", "vari", 0, 0)) == "txtv");
+    CHECK(asset_extension(pack("../?", "main", 0, 0)) == "pf");
+    Data pe(88);
+    pe[0] = 'M'; pe[1] = 'Z';
+    put(pe, 60, 64);
+    CHECK(asset_type(pe) == "binary");
+    pe[64] = 'P'; pe[65] = 'E';
+    CHECK(asset_type(pe) == "exe");
+    pe[87] = 0x20;
+    CHECK(asset_type(pe) == "dll");
+    CHECK(asset_extension(pe) == "bin");
+    put(pe, 60, 0xffffffff);
+    CHECK(asset_type(pe) == "binary");
+}
+
+CM_TEST(asset_type, classifies_text_and_rejects_invalid_utf8) {
+    auto type = [](std::string s) { return asset_type(Data(s.begin(), s.end())); };
+    CHECK(type("\xef\xbb\xbf <!DOCTYPE HTML>") == "html");
+    CHECK(type("YUI.add('abc',function(){})") == "js");
+    CHECK(type("/* rules */ .view { margin: 1px; }") == "css");
+    CHECK(type("  {\"a\":2}") == "json");
+    CHECK(type("<?xml version=\"1.0\"?>") == "xml");
+    CHECK(type("<svg width=\"4\">") == "svg");
+    CHECK(type("caf\xc3\xa9") == "text");
+    CHECK(type("caf\xc3") == "binary");
+    CHECK(type(std::string(4095, 'a') + "\xc3\xa9") == "text");
+}
+
+CM_TEST(web_asset, pack_resource_sizes_and_alias_bounds) {
+    Data d{5,0,0,0,1,0,0,0,1,0,1,0, 10,0,28,0,0,0, 0,0,31,0,0,0, 11,0,0,0, 'a','b','c'};
+    CHECK(asset_type(d) == "pak");
+    auto entry = extract_loose_file(d, "");
+    CHECK(entry.kind == PreviewKind::Text);
+    CHECK(entry.text_preview.find(L"10\t28\t3") != std::wstring::npos);
+    CHECK(entry.text_preview.find(L"11\talias of 10") != std::wstring::npos);
+    d[26] = 1;
+    CHECK(inspect_web_asset(d) == nullptr);
+    d[26] = 0;
+    d[20] = 27;
+    CHECK(inspect_web_asset(d) == nullptr);
+    d[20] = 32;
+    CHECK(inspect_web_asset(d) == nullptr);
+    Data v4{4,0,0,0,1,0,0,0,0, 2,0,21,0,0,0, 0,0,22,0,0,0, 1};
+    CHECK(asset_type(v4) == "pak");
+}
+
+CM_TEST(web_asset, icu_names_and_v8_version) {
+    Data icu(44);
+    icu[0] = 24; icu[2] = 0xda; icu[3] = 0x27; icu[4] = 20;
+    std::copy_n("CmnD", 4, icu.begin() + 12);
+    put(icu, 24, 1); put(icu, 28, 12); put(icu, 32, 16);
+    std::copy_n("abc", 3, icu.begin() + 36);
+    CHECK(asset_type(icu) == "icu");
+    CHECK(extract_loose_file(icu, "").text_preview.find(L"4\tabc") != std::wstring::npos);
+    icu[39] = 'z';
+    CHECK(inspect_web_asset(icu) == nullptr);
+    put(icu, 28, 0xffffffff);
+    CHECK(inspect_web_asset(icu) == nullptr);
+    Data v8(76);
+    put(v8, 0, 2);
+    std::copy_n("10.3.174.18", 11, v8.begin() + 12);
+    CHECK(asset_type(v8) == "v8");
+    CHECK(extract_loose_file(v8, "").text_preview.find(L"10.3.174.18") != std::wstring::npos);
+    v8[15] = '.';
+    CHECK(inspect_web_asset(v8) == nullptr);
+}
+
+CM_TEST(web_asset, eot_names_and_truncation) {
+    Data font(80);
+    put(font, 4, 4); put(font, 8, 0x20002); put(font, 12, 4);
+    font[34] = 'L'; font[35] = 'P';
+    for (auto name : {"Family", "Bold", "2", "Family Bold"}) {
+        font.insert(font.end(), {0,0,uint8_t(2 * std::strlen(name)),0});
+        for (const char* p = name; *p; ++p) font.insert(font.end(), {uint8_t(*p),0});
+    }
+    font.resize(font.size() + 4);
+    put(font, 0, uint32_t(font.size()));
+    CHECK(asset_type(font) == "eot");
+    auto text = extract_loose_file(font, "").text_preview;
+    CHECK(text.find(L"Family Bold") != std::wstring::npos);
+    CHECK(text.find(L"MicroType Express") != std::wstring::npos);
+    font[82] = 255;
+    CHECK(inspect_web_asset(font) == nullptr);
+}
+
+CM_TEST(asset_pack, collision_triangle_and_invalid_indices) {
+    auto d = pack("hvkC","havk",16, 32 + 8*8 + 32 + 6 + 36);
+    put(d, 60, 1); put(d, 64, 124 - 64);
+    put(d, 124, 3); put(d, 128, 156 - 128);
+    put(d, 132, 3); put(d, 136, 162 - 136);
+    d[158] = 1; d[160] = 2;
+    put(d, 174, std::bit_cast<uint32_t>(1.f));
+    put(d, 194, std::bit_cast<uint32_t>(2.f));
+    auto e = extract_loose_file(d, "");
+    CHECK(e.kind == PreviewKind::Model && e.model);
+    CHECK_EQ(e.model->totalTris, 1u);
+    CHECK_EQ(e.model->totalVerts, 3u);
+    CHECK_EQ(e.model->center[2], -32.f);
+    d[160] = 3;
+    CHECK(!extract_loose_file(d, "").model);
+    put(d, 60, 0xffffffff);
+    CHECK(!extract_loose_file(d, "").model);
+}
+
+CM_TEST(asset_pack, shadow_clips_last_tile_and_checks_bounds) {
+    auto d = pack("mpsd","shad",1, 24 + 24 + 8);
+    put(d, 28, 3); put(d, 32, 1); put(d, 36, 2); put(d, 40, 1);
+    put(d, 44, 2); put(d, 48, 4);
+    put(d, 56, 4); put(d, 60, 16);
+    put(d, 68, 4); put(d, 72, 8);
+    put(d, 80, std::bit_cast<uint32_t>(0.5f));
+    auto e = extract_loose_file(d, "");
+    CHECK(e.kind == PreviewKind::Image && e.is_image);
+    CHECK_EQ(e.preview_pitch, 12u);
+    CHECK(e.preview_pixels == Data({0,0,0,255, 0,0,0,255, 128,128,128,255}));
+    put(d, 72, 12);
+    CHECK(!extract_loose_file(d, "").is_image);
+    put(d, 36, 0);
+    CHECK(!extract_loose_file(d, "").is_image);
+}
+
+CM_TEST(asset_pack, metadata_checks_declared_chunk_boundary) {
+    auto d = pack("mMet", "Main", 0, 11);
+    put(d, 28, 1); put(d, 32, 4);
+    d[36] = 42; d[38] = 7;
+    CHECK(extract_loose_file(d, "").text_preview.find(L"42\t7") != std::wstring::npos);
+    --d[16];
+    CHECK(extract_loose_file(d, "").text_preview.find(L"malformed") != std::wstring::npos);
+    d[20] = 45;
+    CHECK(extract_loose_file(d, "").text_preview.find(L"Unsupported") != std::wstring::npos);
+}
+
+CM_TEST(asset_pack, anim_clip_uses_the_inner_blob_as_the_name_base) {
+    auto d = pack("MODL", "ANIM", 25, 20 + 28);
+    put(d, 32, 28); put(d, 36, 12);
+    put(d, 48, 24);
+    put(d, 52, std::bit_cast<uint32_t>(2.f));
+    put(d, 56, std::bit_cast<uint32_t>(0.125f));
+    put(d, 64, 3);
+    std::copy_n("run", 3, d.begin() + 72);
+    auto clip = extract_loose_file(d, "");
+    CHECK(clip.text_preview.find(L"Name: run") != std::wstring::npos);
+    CHECK(clip.text_preview.find(L"Frames: 16") != std::wstring::npos);
+    CHECK(clip.text_preview.find(L"Track groups: 3") != std::wstring::npos);
+    put(d, 48, 28);
+    CHECK(extract_loose_file(d, "").text_preview.find(L"malformed") != std::wstring::npos);
+    const auto more = pack("MODL", "GEOM", 0, 0);
+    d.insert(d.end(), more.begin() + 12, more.end());
+    CHECK(extract_loose_file(d, "").kind == PreviewKind::Model);
+}
+
+CM_TEST(asset_pack, glyph_ranges_validate_modes_lengths_and_pixel_coverage) {
+    Data glyphs;
+    for (int i = 0; i < 32; ++i) {
+        if (i % 2 == 0) glyphs.insert(glyphs.end(), {0,1,1,0,0,2}); // one dark, three white
+        else glyphs.insert(glyphs.end(), {0,1,1,1,127,255,2});
+    }
+    CHECK(asset_type(glyphs) == "glyphs");
+    auto atlas = extract_loose_file(glyphs, "");
+    CHECK(atlas.kind == PreviewKind::Image);
+    CHECK(atlas.text_preview.find(L"32 glyphs") != std::wstring::npos);
+    CHECK_EQ(atlas.preview_pixels.at(atlas.preview_pitch + 4), 0);
+    CHECK_EQ(atlas.preview_pixels.at(atlas.preview_pitch + 8), 255);
+    CHECK_EQ(atlas.preview_pixels.at(atlas.preview_pitch + 20), 127);
+    glyphs.back() = 3;
+    CHECK(asset_type(glyphs) == "binary");
+    glyphs.pop_back();
+    CHECK(asset_type(glyphs) == "binary");
+    CHECK(asset_type(Data(470)) == "binary");
+}
