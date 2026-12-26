@@ -14,12 +14,15 @@ namespace castlemist::extract {
 
 struct PimgPage {
     uint32_t x = 0, y = 0, fileId = 0, flags = 0;
-    uint32_t rgba = 0; // packed little endian RGBA; fileId==0 is a solid page
+    uint32_t rgba = 0; // packed little endian RGBA
     bool raw = false;
+    // The client uses flags bit 0 (not a null filename) for stripped solids.
+    bool is_solid() const { return (flags & 1u) != 0; }
 };
 struct PimgView {
     uint32_t layer = 0, tileW = 0, tileH = 0, format = 0;
     uint32_t minX = 0, minY = 0, maxX = 0, maxY = 0;
+    uint32_t rawFormat = 0, strippedFormat = 0, diskFormat = 0;
     std::string label;
     std::vector<PimgPage> pages;
     uint32_t width() const { return (maxX - minX + 1) * tileW; }
@@ -31,8 +34,8 @@ struct PimgImage {
 };
 
 // PGTB v3: layers, raw pages, stripped pages, flags. Pointer sizes follow
-// the PF header. Validate the complete arrays before walking them; zero file
-// pointers represent solid BGRA colors, not missing textures.
+// the PF header. Validate complete arrays before walking them. Solid colors
+// are BGRA; a missing file reference is not by itself evidence of a solid.
 inline bool parse_pimg(std::span<const uint8_t> d, PimgImage& out) {
     out = {};
     auto fits = [&](size_t p, size_t n) { return p <= d.size() && n <= d.size() - p; };
@@ -77,13 +80,13 @@ inline bool parse_pimg(std::span<const uint8_t> d, PimgImage& out) {
         if (!count) { first = 0; return true; }
         return follow(q+4,first) && first && count <= (end-first)/stride;
     };
-    struct Layer { uint32_t rw,rh,w,h,rf,f; std::vector<PimgPage> raw, stripped; };
+    struct Layer { uint32_t rw,rh,w,h,rf,f,df; std::vector<PimgPage> raw, stripped; };
     size_t first; uint32_t count;
     if (!array(start,28,64,first,count) || !count) return false;
     std::vector<Layer> layers;
     for (uint32_t i=0;i<count;++i) {
         size_t q=first+28*i;
-        layers.push_back({u32(q),u32(q+4),u32(q+8),u32(q+12),u32(q+16),u32(q+20),{}, {}});
+        layers.push_back({u32(q),u32(q+4),u32(q+8),u32(q+12),u32(q+16),u32(q+20),u32(q+24),{}, {}});
     }
     const size_t stride=20+ptr;
     for (unsigned list=0;list<2;++list) {
@@ -108,15 +111,15 @@ inline bool parse_pimg(std::span<const uint8_t> d, PimgImage& out) {
     PimgImage image; image.flags=u32(start+3*field);
     for (uint32_t i=0;i<layers.size();++i) {
         auto& l=layers[i];
-        auto add=[&](const char* suffix,uint32_t w,uint32_t h,uint32_t f,bool raw,bool stripped) {
+        auto add=[&](const char* suffix,uint32_t w,uint32_t h,uint32_t f,const std::vector<PimgPage>& pages) {
             if (!w || !h || w>8192 || h>8192) return;
-            // Raw entries first, stripped entries win on duplicate coordinates,
-            // as in GW2RustBrowser. Individual lists stay available for inspection.
+            // Raw and stripped lists are separate representations, potentially
+            // with different dimensions/formats. Never mix them into one view.
             std::map<std::pair<uint32_t,uint32_t>,PimgPage> cells;
-            if (raw) for (auto& pg:l.raw) cells[{pg.y,pg.x}]=pg;
-            if (stripped) for (auto& pg:l.stripped) cells[{pg.y,pg.x}]=pg;
+            for (const auto& pg:pages) cells[{pg.y,pg.x}]=pg;
             if (cells.empty()) return;
             PimgView v; v.layer=i; v.tileW=w; v.tileH=h; v.format=f;
+            v.rawFormat=l.rf; v.strippedFormat=l.f; v.diskFormat=l.df;
             v.label="Layer "+std::to_string(i)+suffix;
             v.minX=v.minY=UINT32_MAX;
             for (const auto& item:cells) {
@@ -130,14 +133,14 @@ inline bool parse_pimg(std::span<const uint8_t> d, PimgImage& out) {
                 (uint64_t(v.maxY)-v.minY+1)*h>16777216) return;
             image.views.push_back(std::move(v));
         };
-        if (!l.raw.empty() && !l.stripped.empty()) {
-            add(" (all pages)",l.w,l.h,l.f,true,true);
-            add(" (stripped)",l.w,l.h,l.f,false,true);
-            add(" (raw)",l.rw?l.rw:l.w,l.rh?l.rh:l.h,l.rf?l.rf:l.f,true,false);
-        } else if (!l.stripped.empty()) add(" (stripped)",l.w,l.h,l.f,false,true);
-        else add(" (raw)",l.rw?l.rw:l.w,l.rh?l.rh:l.h,l.rf?l.rf:l.f,true,false);
+        if (!l.stripped.empty()) add(" (stripped)",l.w,l.h,l.f,l.stripped);
+        if (!l.raw.empty()) add(" (raw)",l.rw?l.rw:l.w,l.rh?l.rh:l.h,l.rf?l.rf:l.f,l.raw);
     }
     if (image.views.empty()) return false;
+    // The runtime selects stripped pages. Raw views are for inspection.
+    std::stable_partition(image.views.begin(),image.views.end(),[](const PimgView& v) {
+        return !v.pages.front().raw;
+    });
     out=std::move(image); return true;
 }
 

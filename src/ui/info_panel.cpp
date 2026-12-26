@@ -95,16 +95,29 @@ bool is_block_compressed(uint32_t format) { return format != 28; }
 void append_image_info(std::wstring& text, const ExtractedEntry& entry) {
     if(entry.pimg) {
         text+=L"\r\n--- PIMG / PGTB v3 ---\r\nIndependent tiles, streamed at viewport resolution.\r\n";
-        text+=L"Composite preserves alpha. RGB ignores alpha.\r\n";
+        text+=L"RGB and individual channels show stored data. Composite treats A as opacity.\r\n";
+        wchar_t flags[32]{}; swprintf(flags,32,L"0x%08X",entry.pimg->flags);
+        text+=L"Table flags: "; text+=flags; text+=L"\r\n";
         text+=L"Select a layer/page list in the preview toolbar.\r\n";
         for(const auto& v:entry.pimg->views) {
-            size_t solids=0; for(const auto& pg:v.pages) if(!pg.fileId) ++solids;
+            size_t solids=0, absent=0;
+            for(const auto& pg:v.pages) {
+                if(pg.is_solid()) ++solids;
+                else if(!pg.fileId) ++absent;
+            }
             text+=L"\r\n"+std::wstring(v.label.begin(),v.label.end())+L"\r\n";
             text+=L"Dimensions: "+std::to_wstring(v.width())+L" x "+std::to_wstring(v.height())+L"\r\n";
             text+=L"Page size: "+std::to_wstring(v.tileW)+L" x "+std::to_wstring(v.tileH)+L"\r\n";
-            text+=L"Pages: "+std::to_wstring(v.pages.size())+L" ("+std::to_wstring(solids)+L" solid)\r\n";
-            wchar_t fmt[5]{}; for(int i=0;i<4;++i) fmt[i]=wchar_t((v.format>>(8*i))&255);
-            text+=L"Format: "; text+=fmt; text+=L"\r\n";
+            text+=L"Pages: "+std::to_wstring(v.pages.size())+L" ("+std::to_wstring(solids)+L" solid, "+std::to_wstring(absent)+L" no reference)\r\n";
+            auto format=[&](const wchar_t* name,uint32_t f) {
+                wchar_t fmt[5]{}; for(int i=0;i<4;++i) {
+                    uint32_t c=(f>>(8*i))&255; fmt[i]=(c>=32 && c<=126)?wchar_t(c):L'.';
+                }
+                text+=name; text+=fmt; text+=L"\r\n";
+            };
+            format(L"Raw format: ",v.rawFormat);
+            format(L"Stripped format: ",v.strippedFormat);
+            format(L"Disk format: ",v.diskFormat);
         }
         return;
     }

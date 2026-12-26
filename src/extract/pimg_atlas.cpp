@@ -16,7 +16,8 @@ std::string composite_pimg(const PimgView& a,Gw2Dat& dat,ExtractedEntry& result)
         if (x0==x1 || y0==y1) continue;
         PimgPixels tile;
         try {
-            if (pg.fileId) {
+            if (!pg.is_solid()) {
+                if (!pg.fileId) continue;
                 uint32_t base=get_by_base_id(dat,pg.fileId);
                 if (!base || base>dat.mft_data_list.size()) continue;
                 tile=decode_pimg_page(dat.file_info.file_path,dat.mft_data_list[base-1],std::max(x1-x0,y1-y0));

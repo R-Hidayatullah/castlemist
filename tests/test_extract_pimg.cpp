@@ -31,7 +31,7 @@ std::vector<uint8_t> fixture(bool wide) {
     put(b,refs+6,0x101,2);put(b,refs+8,0x100,2); // id 2
     auto pg=[&](size_t p,uint32_t layer,uint32_t x,uint32_t y,size_t ref,uint32_t color) {
         put(b,p,layer);put(b,p+4,x);put(b,p+8,y); if(ref)rel(p+12,ref);
-        put(b,p+12+ptr,7);put(b,p+16+ptr,color);
+        put(b,p+12+ptr,ref?6u:7u);put(b,p+16+ptr,color);
     };
     pg(raw,0,3,5,refs,0); pg(raw+page,0,3,6,refs,0);
     pg(stripped,0,3,5,refs+6,0);pg(stripped+page,0,4,5,0,0x7f112233);
@@ -62,14 +62,17 @@ std::vector<uint8_t> mip_texture() {
 CM_TEST(pimg, layers_raw_stripped_solids_and_signed_pointers) {
     for(bool wide:{false,true}) {
         PimgImage im;CHECK(parse_pimg(fixture(wide),im));CHECK_EQ(im.flags,9u);
-        CHECK_EQ(im.views.size(),size_t(4));
-        auto& all=im.views[0];CHECK_EQ(all.width(),1024u);CHECK_EQ(all.height(),1024u);
-        CHECK_EQ(all.pages.size(),size_t(3));CHECK_EQ(all.pages[0].fileId,2u);
-        CHECK_EQ(all.pages[1].fileId,0u);CHECK_EQ(all.pages[1].rgba,0x7f332211u);
-        CHECK_EQ(all.pages[2].fileId,1u);CHECK(all.pages[2].raw);
+        CHECK_EQ(im.views.size(),size_t(3));
+        auto& stripped=im.views[0];CHECK_EQ(stripped.width(),1024u);CHECK_EQ(stripped.height(),512u);
+        CHECK_EQ(stripped.pages.size(),size_t(2));CHECK_EQ(stripped.pages[0].fileId,2u);
+        CHECK_FALSE(stripped.pages[0].is_solid());
+        CHECK_EQ(stripped.pages[1].fileId,0u);CHECK_EQ(stripped.pages[1].rgba,0x7f332211u);
+        CHECK(stripped.pages[1].is_solid());
+        CHECK_EQ(im.views[1].layer,1u);CHECK_EQ(im.views[1].width(),512u);
+        CHECK_EQ(im.views[1].pages[0].rgba,0xffccbbaau);
         CHECK_EQ(im.views[2].tileW,256u);CHECK_EQ(im.views[2].pages[0].fileId,1u);
-        CHECK_EQ(im.views[3].layer,1u);CHECK_EQ(im.views[3].width(),512u);
-        CHECK_EQ(im.views[3].pages[0].rgba,0xffccbbaau);
+        CHECK(im.views[2].pages[0].raw);
+        CHECK_EQ(stripped.diskFormat,stripped.format);
     }
 }
 CM_TEST(pimg, rejects_truncated_and_invalid_arrays) {
@@ -86,14 +89,17 @@ CM_TEST(pimg, viewport_shared_edges_and_rotation) {
     PimgTransform off(v.width(),v.height(),1001,701,10,100,100,0);CHECK_FALSE(off.visible(off.page(v,v.pages[0])));
     CHECK_EQ(pimg_page_target(19,512),32u);CHECK_EQ(pimg_page_target(4000,512),512u);
 }
-CM_TEST(pimg, native_mip_selection_and_alpha_resize) {
+CM_TEST(pimg, native_mip_selection_and_channel_resize) {
     TempPage tmp(mip_texture());
     auto high=decode_pimg_page(tmp.path.string(),tmp.entry,8);
     auto low=decode_pimg_page(tmp.path.string(),tmp.entry,4);
     CHECK_EQ(high.width,8u);CHECK_EQ(int(high.rgba[0]),255);
     CHECK_EQ(low.width,4u);CHECK_EQ(int(low.rgba[0]),0);CHECK_EQ(int(low.rgba[1]),255);
     auto blend=resize_pimg_page({2,1,{255,0,0,255,0,255,0,0}},1,1);
-    CHECK_EQ(int(blend.rgba[0]),255);CHECK_EQ(int(blend.rgba[1]),0);CHECK_EQ(int(blend.rgba[3]),128);
+    CHECK_EQ(int(blend.rgba[0]),128);CHECK_EQ(int(blend.rgba[1]),128);CHECK_EQ(int(blend.rgba[3]),128);
+    PimgPage solidWithRef{0,0,42,1,0xff123456,false};
+    PimgPage absentRef{};
+    CHECK(solidWithRef.is_solid()); CHECK_FALSE(absentRef.is_solid());
 }
 CM_TEST(pimg, streaming_worker_and_generation_reset) {
     TempPage tmp(mip_texture());PimgStream stream;stream.reset(1);

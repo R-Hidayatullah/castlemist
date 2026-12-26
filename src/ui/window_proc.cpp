@@ -712,7 +712,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         g_app->hwnd_alpha = CreateWindowExW(
             0, L"COMBOBOX", L"", WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST,
             0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(ID_ALPHA_TOGGLE), g_hinstance, nullptr);
-        for (const auto* label : {L"RGB", L"Composite", L"Alpha mask"})
+        for (const auto* label : {L"RGB", L"Composite", L"Alpha mask", L"Red channel", L"Green channel", L"Blue channel"})
             SendMessageW(g_app->hwnd_alpha, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
         SendMessageW(g_app->hwnd_alpha, CB_SETCURSEL,
                      static_cast<WPARAM>(castlemist::gfx::image_view()), 0);

@@ -7,8 +7,8 @@
 #include <stdexcept>
 
 namespace castlemist::extract {
-// Area averaging in premultiplied space avoids black halos when shrinking
-// transparent map overlays. Keep RGB values for fully transparent pixels.
+// PIMG pages can contain shader data: filter each stored channel independently.
+// Alpha is not universally opacity. Native mips are preferred when available.
 PimgPixels resize_pimg_page(PimgPixels src, uint32_t w, uint32_t h) {
     if (!w || !h || w>8192 || h>8192 || !src.width || !src.height || src.width>8192 || src.height>8192 ||
         src.rgba.size()!=size_t(src.width)*src.height*4) throw std::runtime_error("invalid PIMG resize dimensions");
@@ -20,15 +20,14 @@ PimgPixels resize_pimg_page(PimgPixels src, uint32_t w, uint32_t h) {
         for (uint32_t x=0;x<w;++x) {
             uint32_t x0=uint32_t(uint64_t(x)*src.width/w);
             uint32_t x1=std::max(x0+1,uint32_t(uint64_t(x+1)*src.width/w));
-            uint64_t a=0,rgb[3]{},straight[3]{},n=0;
+            uint64_t sums[4]{},n=0;
             for (uint32_t sy=y0;sy<y1;++sy) for (uint32_t sx=x0;sx<x1;++sx) {
                 const auto* p=&src.rgba[(size_t(sy)*src.width+sx)*4];
-                a+=p[3]; ++n;
-                for (int k=0;k<3;++k) { rgb[k]+=uint64_t(p[k])*p[3]; straight[k]+=p[k]; }
+                ++n;
+                for (int k=0;k<4;++k) sums[k]+=p[k];
             }
             auto* p=&dst.rgba[(size_t(y)*w+x)*4];
-            for (int k=0;k<3;++k) p[k]=uint8_t(a?rgb[k]/a:straight[k]/n);
-            p[3]=uint8_t((a+n/2)/n);
+            for (int k=0;k<4;++k) p[k]=uint8_t((sums[k]+n/2)/n);
         }
     }
     return dst;

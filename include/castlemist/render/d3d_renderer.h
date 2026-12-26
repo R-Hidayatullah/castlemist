@@ -57,7 +57,7 @@ void reset_view();
 void set_rotation(int quarter_turns);
 
 /// Still-image display modes. Video always uses opaque RGB.
-enum class ImageView { RGB, Composite, Alpha };
+enum class ImageView { RGB, Composite, Alpha, Red, Green, Blue };
 void set_image_view(ImageView view);
 ImageView image_view();
 

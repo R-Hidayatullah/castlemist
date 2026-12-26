@@ -67,7 +67,7 @@ cbuffer ViewParams : register(b0) {
     float2 imageScale;
     float2 offset;
     float rotation;
-    float alphaMode;   // ImageView: 0 RGB, 1 composite, 2 opaque alpha mask
+    float alphaMode;   // 0 RGB, 1 composite, 2 A, 3 R, 4 G, 5 B
     float tileMode; // 0 legacy, 1 texture page, 2 background, 3 solid page
     float _pad;
     float4 background; // RGB plus a checkerboard flag
@@ -103,8 +103,10 @@ float4 PSMain(VSOut input) : SV_TARGET {
     if (alphaMode < 0.5)
         return float4(texel.rgb, 1.0);
     // Show the stored opacity directly. Keep the output opaque even at alpha zero.
-    if (alphaMode > 1.5)
-        return float4(texel.aaa, 1.0);
+    if (alphaMode > 4.5) return float4(texel.bbb, 1.0);
+    if (alphaMode > 3.5) return float4(texel.ggg, 1.0);
+    if (alphaMode > 2.5) return float4(texel.rrr, 1.0);
+    if (alphaMode > 1.5) return float4(texel.aaa, 1.0);
     return float4(lerp(bg, texel.rgb, texel.a), 1.0);
 }
 )";
@@ -210,10 +212,11 @@ void render_pimg() {
     size_t ready=0,failed=0,missing=0;
     for(const auto& v:visible) {
         const auto& pg=view.pages[v.index];
-        if(!pg.fileId) {
+        if(pg.is_solid()) {
             draw_page(v.rect,nullptr,3,pg.rgba);
             ++ready; continue;
         }
+        if(!pg.fileId) { ++missing; continue; }
         auto key=std::make_pair(pg.fileId,target);
         auto exact=state.cache.find(key);
         if(exact!=state.cache.end() && exact->second.srv) {
@@ -488,7 +491,7 @@ void set_pimg(Gw2Dat& dat,const extract::PimgView& view) {
     state->generation=g_pimg_generation;
     state->path=std::make_shared<const std::string>(dat.file_info.file_path);
     for(const auto& pg:view.pages) {
-        if(!pg.fileId || state->entries.count(pg.fileId)) continue;
+        if(pg.is_solid() || !pg.fileId || state->entries.count(pg.fileId)) continue;
         uint32_t base=get_by_base_id(dat,pg.fileId);
         if(base && base<=dat.mft_data_list.size()) state->entries.emplace(pg.fileId,dat.mft_data_list[base-1]);
     }
