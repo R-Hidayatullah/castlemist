@@ -2,6 +2,7 @@
 /// @brief Toolbar commands: zoom, fit, render mode, gizmo mode, LOD selectors.
 
 #include "detail/app_state.h"
+#include "detail/emotes.h"
 
 #include "castlemist/core/text.h"
 #include "castlemist/native/gw2model.hpp"
@@ -367,6 +368,24 @@ void toggle_model_part(int row, bool shown) {
 void reset_model_parts() {
     g_app->mesh_overrides.meshes.clear();
     apply_part_choices();
+}
+
+int choose_emote(HWND button, bool character) {
+    const auto choices = emoteClips(extract::emote_tokens(g_app->data_gw2),
+        character ? gw2bgfxview::animation_count() : render::animation_count(),
+        character ? gw2bgfxview::animation_name : render::animation_name);
+    auto menu = CreatePopupMenu();
+    if (!menu) return -1;
+    if (choices.empty())
+        AppendMenuW(menu, MF_GRAYED, 0, L"No matching emote clips in this rig");
+    for (const auto& [label, index] : choices)
+        AppendMenuW(menu, MF_STRING, index + 1, core::from_ascii(label).c_str());
+    RECT r{};
+    GetWindowRect(button, &r);
+    int selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                                  r.left, r.bottom, 0, GetParent(button), nullptr);
+    DestroyMenu(menu);
+    return selected - 1;
 }
 
 void select_model_animation(int clip) {

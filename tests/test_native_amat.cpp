@@ -15,6 +15,49 @@ using castlemist::model::amatRemapEffectToken;
 using castlemist::model::decodeToken23;
 using castlemist::model::kAmatDefaultEffectToken;
 
+CM_TEST(model, legacy_geometry_names_packed_vertices_and_exact_schema) {
+    using namespace castlemist::model;
+    const auto doc = json::parse(R"({
+        "fileTypes":{"MODL":{"GEOM":{"0":"Geometry"}}},
+        "strucTabs":{"SKEL":[{"usedBy":["PHYS"],"versions":{"2":"SceneFileSkeletonV2"}}]},
+        "types":{
+            "Geometry":{"fields":[{"name":"meshes","kind":"ptr_array_ptr","element":{"struct":"Mesh"}}]},
+            "Mesh":{"fields":[{"name":"boneNames","kind":"array_ptr","element":"char_ptr"},
+                              {"name":"geometry","kind":"ptr","target":{"struct":"Buffer"}}]},
+            "Buffer":{"fields":[{"name":"verts","kind":"struct","type":"Vertices"}]},
+            "Vertices":{"fields":[{"name":"vertexCount","kind":"dword"},{"name":"mesh","kind":"struct","type":"Raw"}]},
+            "Raw":{"fields":[{"name":"fvf","kind":"dword"},{"name":"vertices","kind":"array_ptr","element":"byte"}]}
+        }
+    })");
+    CHECK(castlemist::schema::chunk_type(doc,"MODL","SKEL","2").empty());
+    std::vector<uint8_t> data(116);
+    auto put = [&](size_t offset, uint32_t value) { std::memcpy(&data[offset], &value, 4); };
+    std::memcpy(data.data(), "PF", 2);
+    data[2]=1; data[6]=12;
+    std::memcpy(&data[8], "MODLGEOM", 8);
+    put(16, uint32_t(data.size()-20)); data[22]=16;
+    put(28,1); put(32,4); put(36,4); // mesh at 40
+    put(40,2); put(44,8); put(48,24); // two names, buffer at 72
+    std::memcpy(&data[60], "bone:Head", 9);
+    put(52,8); // second name null
+    put(72,1); put(76,0x14000010); put(80,14); put(84,8);
+    put(92,0x40003c00); data[97]=0x42; // half3 (1,2,3)
+    put(98,0x00ff8080); put(102,0x80402010);
+    Extractor reader(data,doc);
+    auto model = reader.extract();
+    CHECK_EQ(model.meshes.size(), 1u);
+    const auto& mesh = model.meshes.front();
+    CHECK_EQ(mesh.boneBindings.size(), 2u);
+    CHECK_EQ(mesh.boneBindings.front(), tokenizeBoneName("Head"));
+    CHECK_EQ(mesh.boneBindings.back(), 0u);
+    CHECK(reader.extractGeosetsRaw().at(0).boneBindings == mesh.boneBindings);
+    const auto& v = mesh.vertices.at(0);
+    CHECK(v.px == 1 && v.py == 2 && v.pz == 3 && v.nz == 1);
+    CHECK_EQ(v.rgba, 0x80102040u);
+    data[20]=2;
+    CHECK(Extractor(data,doc).extract().meshes.empty());
+}
+
 CM_TEST(model, null_rigid_binding_requires_a_matching_enclosing_prop) {
     using namespace castlemist::model;
     std::vector<GeosetRaw> meshes(2);

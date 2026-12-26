@@ -99,6 +99,7 @@ struct Equipment {
     uint32_t baseAtlas = 0, normalAtlas = 0;
     COLORREF color = CLR_INVALID; // original RGB when unset
     uint32_t skinId = 0;
+    db::DyeIds apiDyes{};
     extract::DyeColors dyes = extract::original_colors;
 };
 

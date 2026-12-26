@@ -158,6 +158,59 @@ atlas. The info panel lists the atlas file ID and star count.
 Format references from [spjinx/castlemist](https://github.com/spjinx/castlemist/tree/da867242f35c70522271b5973bb9dc6be37de4f6)
 include `parseStars`, `content_kind` and the PackContent root file ID.
 
+## Model sound and emotes
+
+On the **Preview** toolbar, open **Sound off** and choose a file ID to loop
+that sample. Use **Volume** or select **Sound off** again to stop. This
+control works independently of **Effects**. Try model **file ID 24071**
+with sound **24042**. **No sound script** means the model and its resolved
+rig have no direct link. **No resolved cues** means the linked script
+produced no available files. The viewer follows samples and shared scripts
+using the AMSP chunk version. It does not execute sound handlers for
+footsteps, attacks or emote events.
+
+On a rigged model choose **Emotes** to play a matching clip. For a created
+character, use **Editor tools > Emotes**. The menu matches the archive's
+`emoc` table with decoded clips on that rig. It prefers a loop when
+available. Use the full clip list to inspect other phases individually.
+**Play** pauses or resumes playback. Choose **Bind pose** to return to rest.
+A prop, weapon or armor piece may have no emotes of its own. Equip it on a
+playable character to see it move with the character.
+
+## Load an equipped GW2 character
+
+1. Open your archive and index. If necessary, use **File > Build Index DB
+   from .dat**. Import the public data under [Find models by name](#find-models-by-name).
+   Include items, skins and colors. The public dump contains no player characters.
+2. Use a [GW2 API key](https://account.arena.net/applications) with **account**,
+   **characters** and **inventories** permissions. Run these commands from the
+   repository root and enter the key at the hidden prompt, or set
+   `GW2_API_KEY` in your local environment. Keep the key private.
+
+   ```powershell
+   python tools/gw2_api.py --list-characters
+   python tools/gw2_api.py --character "Your Character Name"
+   ```
+
+3. Choose **Tools > Character Creation > Editor tools > API file...** and
+   open `dumps/character.json`. Each export replaces that file by default.
+   Use `--output` to save separate characters. A single full
+   [character JSON object](https://wiki.guildwars2.com/wiki/API%3A2/characters)
+   also works. Loading a character replaces the current preview.
+
+The helper exports the name, race, gender and appearance fields from the
+[active equipment tab](https://wiki.guildwars2.com/wiki/API%3A2/characters/%3Aid/equipmenttabs).
+It does not save the key. The preview uses land armor, back and weapon set A
+(or B if A is empty). A transmuted skin takes priority over the item's
+default skin. Each dye ID uses that rig's skin channel and material. Null
+channels preserve their positions. Missing pieces or dye data are reported
+in the editor. Resetting a custom swatch restores the imported shade.
+
+The rig uses the editor's default face and body. Exact facial sliders,
+hairstyles, outfit visibility, separate fashion templates and infusion effects
+are outside this import. Only appearances with a matching local model and
+supported dye masks can be reproduced.
+
 ## Character creator
 
 Choose **Tools > Character Creation...**. Open your `Gw2.dat` if prompted.

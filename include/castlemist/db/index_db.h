@@ -33,6 +33,7 @@ struct ApiCatalog {
     std::unordered_map<uint32_t, std::wstring> labels; // base ID -> preferred display name
     std::unordered_map<uint64_t, std::wstring> names;  // content type + public ID
     std::unordered_map<uint32_t, std::vector<uint32_t>> item_models;
+    std::unordered_map<uint32_t, uint32_t> item_skins;
     static uint64_t key(uint32_t type, uint32_t id) { return (uint64_t(type) << 32) | id; }
 };
 ApiCatalog load_api_catalog(); // API first, then local content names and model hints
@@ -43,7 +44,9 @@ struct DyeShift {
     float brightness, contrast, hue, saturation, lightness;
 };
 using DyeSlots = std::array<std::optional<DyeShift>, 4>;
-DyeSlots default_dyes(uint32_t model_base, const std::wstring& race, uint32_t skin_id = 0);
+using DyeIds = std::array<uint32_t, 4>; // zero selects that skin channel's default
+DyeSlots default_dyes(uint32_t model_base, const std::wstring& race, uint32_t skin_id = 0,
+                      const DyeIds& colors = {});
 
 
 std::vector<std::string> types();       // distinct entries.type,      sorted

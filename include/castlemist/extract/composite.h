@@ -168,6 +168,7 @@ std::shared_ptr<const Catalog> catalog(Gw2Dat& dat);
 const Component* findModel(Gw2Dat& dat, const Catalog& catalog, uint32_t base, int& race);
 Atlas assemble(Gw2Dat& dat, const Catalog& catalog, const Component& piece, int race,
                int channel, uint32_t face = 0, bool use_default_dyes = true,
-               uint32_t skin_id = 0, const DyeColors& colors = original_colors);
+               uint32_t skin_id = 0, const DyeColors& colors = original_colors,
+               const db::DyeIds& api_dyes = {});
 
 } // namespace castlemist::extract::composite

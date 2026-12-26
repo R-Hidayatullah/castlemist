@@ -39,7 +39,7 @@ Seen while using the app. Add the `baseId` of a failing entry to each item.
 - [ ] Some models render too dark in Shader mode. Check the props on map baseId 182587.
 - [ ] Most effects do not work (baseId: )
 - [ ] Some models have no name (baseId: )
-- [ ] Models play no sound
+- [ ] Trigger model sound handlers in sync with animation events (manual cue playback works)
 - [ ] In-engine (3D) cinematics cannot be played (baseId: )
 - [x] Show PIMG data in RGB by default so zero alpha leaves the other
       channels visible (terrain control image baseId 284127).
@@ -103,7 +103,7 @@ Larger work that needs more reverse engineering.
 
 **Particles**
 - [ ] Draw the emitter's referenced mesh (particles already spawn on the model surface)
-- [ ] Per-cloud blend modes, streaks and lightning
+- [ ] Verify cloud blends against in-game captures and render streaks and lightning
 
 **Rendering**
 - [ ] Get closer to in-game lighting, environment maps, glow and effects

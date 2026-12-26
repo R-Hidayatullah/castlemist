@@ -2,6 +2,9 @@
 /// @brief AMSP sound scripts resolved into playable clips.
 
 #include "internal.h"
+#include "asset_layout.h"
+#include "castlemist/format/struct_template.h"
+#include "castlemist/native/packfile_schema.hpp"
 #include "castlemist/core/packfile.h"
 
 #include <cstring>
@@ -14,65 +17,48 @@
 
 namespace castlemist::extract {
 
-// ---- AMSP (sound bank) ----------------------------------------------------
-// An AMSP packfile is a sound SCRIPT/bank (PF v5, 64-bit pointers): its metaSound
-// array references the actual audio in EXTERNAL ASND entries by fileId. We collect
-// those fileIds, load each ASND, and present them as a playable multi-sound bank.
-// Layout (chunk AMSP v33): metaSound array_ptr @chunk+60 {u32 count, i64 selfRelPtr};
-// MetaSoundDataV31 stride 326, fileName array_ptr @elem+60; FileNameDataV31 stride 36,
-// fileName field @fe+24 = a 64-bit self-relative ptr to a {u16 lo, u16 hi} fileref
-// (fileId = 0xFF00*hi + lo - 0xFF00FF, same decode as PIMG/model filenames).
-std::vector<uint32_t> parse_amsp_sound_ids(const std::vector<uint8_t>& d) {
+// The script owns links, not audio bytes. Use the chunk version and PF
+// pointer width for both the sample list and references to shared scripts.
+std::vector<uint32_t> parse_amsp_sound_ids(const std::vector<uint8_t>& bytes,
+                                            const nlohmann::json* doc, std::vector<uint32_t>* refs) {
+    using namespace asset;
+    core::PackfileHeader header;
+    if (!core::is_packfile(bytes, "AMSP") || !core::read_header(bytes, header)) return {};
     std::vector<uint32_t> ids;
-    if (d.size() < 12 || d[0] != 'P' || d[1] != 'F' || std::memcmp(d.data() + 8, "AMSP", 4) != 0) return ids;
-    auto rd16 = [&](size_t p) -> uint32_t { return (p + 2 <= d.size()) ? (uint32_t)(d[p] | (d[p + 1] << 8)) : 0; };
-    auto rd32 = [&](size_t p) -> uint32_t {
-        return (p + 4 <= d.size()) ? (d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | ((uint32_t)d[p + 3] << 24)) : 0;
-    };
-    auto rd64 = [&](size_t p) -> int64_t {
-        if (p + 8 > d.size()) return 0;
-        int64_t v = 0; std::memcpy(&v, d.data() + p, 8); return v;
-    };
-    size_t pos = rd16(6);
-    while (pos + 16 <= d.size() && std::memcmp(d.data() + pos, "AMSP", 4) != 0) {
-        uint32_t csz = rd32(pos + 4); size_t next = pos + 8 + csz; if (next <= pos) return ids; pos = next;
-    }
-    if (pos + 72 > d.size() || std::memcmp(d.data() + pos, "AMSP", 4) != 0) return ids;
-
-    uint32_t msCount = rd32(pos + 60);
-    int64_t  msRel   = rd64(pos + 64);
-    if (msRel == 0 || msCount == 0 || msCount > 500000) return ids;
-    size_t ms0 = (pos + 64) + (size_t)msRel;
-
-    const size_t MS_STRIDE = 326, FN_STRIDE = 36;
-    const size_t kMaxSounds = 512;
     std::set<uint32_t> seen;
-    for (uint32_t i = 0; i < msCount && ids.size() < kMaxSounds; ++i) {
-        size_t elem = ms0 + (size_t)i * MS_STRIDE;
-        if (elem + 72 > d.size()) break;
-        uint32_t fnCount = rd32(elem + 60);
-        int64_t  fnRel   = rd64(elem + 64);
-        if (fnRel == 0 || fnCount == 0 || fnCount > 4096) continue;
-        size_t fn0 = (elem + 64) + (size_t)fnRel;
-        for (uint32_t j = 0; j < fnCount && ids.size() < kMaxSounds; ++j) {
-            size_t fe = fn0 + (size_t)j * FN_STRIDE;
-            if (fe + 32 > d.size()) break;
-            int64_t rel = rd64(fe + 24);
-            if (rel == 0) continue;
-            size_t rec = (fe + 24) + (size_t)rel;
-            uint32_t lo = rd16(rec), hi = rd16(rec + 2);
-            if (lo < 0x100 || hi < 0x100) continue;
-            uint32_t fid = (uint32_t)(0xFF00L * hi + lo - 0xFF00FF);
-            if (fid && seen.insert(fid).second) ids.push_back(fid);
+    try {
+        for (const auto& c : core::chunks(bytes)) {
+            if (std::memcmp(c.name, "AMSP", 4)) continue;
+            auto type = doc ? schema::chunk_type(*doc, "AMSP", "AMSP", std::to_string(c.version)) : "";
+            if (type.empty() && (c.version != 33 || header.pointer_size != 8)) continue;
+            Chunk chunk(bytes, header.pointer_size, c, type.empty() ? nullptr : doc);
+            const Record root{chunk, chunk.layout(type.empty() ? Name("AMSP") : Name(type)), chunk.root};
+            if (refs && root.has("scriptRef")) {
+                const auto scripts = root.rows("scriptRef");
+                for (size_t i = 0; i < scripts.count && i < 4096; ++i)
+                    if (auto id = scripts.record(i).file("fileName")) refs->push_back(id);
+            }
+            const auto sounds = root.rows("metaSound");
+            size_t budget = 500000;
+            for (size_t i = 0; i < sounds.count && budget && ids.size() < 512; ++i) {
+                --budget;
+                const auto files = sounds.record(i).rows("fileName");
+                for (size_t j = 0; j < files.count && budget && ids.size() < 512; ++j, --budget) {
+                    const auto id = files.record(j).file("fileName");
+                    if (id && seen.insert(id).second) ids.push_back(id);
+                }
+            }
         }
-    }
+    } catch (const InvalidChunk&) { return {}; }
+      catch (const InvalidLayout&) { return {}; }
+      catch (const nlohmann::json::exception&) { return {}; }
     return ids;
 }
 
 // Collect links only. A single model may reference hundreds of cues, and the
 // preview only needs to decode the one the user chooses. Scripts can refer to
 // shared banks (ScriptRefDataV31) or form cycles.
-std::vector<uint32_t> model_sound_files(Gw2Dat& dat, uint32_t script) {
+std::vector<uint32_t> model_sound_files(Gw2Dat& dat, uint32_t script, const nlohmann::json& tpl) {
     std::vector<uint32_t> pending{script}, sounds;
     std::set<uint32_t> visited{script}, seen;
     auto add = [&](uint32_t id) {
@@ -88,21 +74,13 @@ std::vector<uint32_t> model_sound_files(Gw2Dat& dat, uint32_t script) {
                 add(pending[i]);
                 continue;
             }
-            core::PackfileReader r;
-            size_t root;
-            if (!core::is_packfile(bytes, "AMSP") || !core::open_chunk(bytes, "AMSP", r, root) ||
-                r.pointer_size() != 8 || root < 16 || r.u16(root - 8) != 33) continue;
-            for (auto id : parse_amsp_sound_ids(bytes)) {
+            std::vector<uint32_t> refs;
+            for (auto id : parse_amsp_sound_ids(bytes, &tpl, &refs)) {
                 add(id);
                 if (sounds.size() == 512) break;
             }
-            size_t refs = 0;
-            auto n = r.array(root + 56, refs);
-            if (!refs || n > 4096 || !r.bytes().has(refs, size_t(n) * 16)) continue;
-            for (uint32_t k = 0; k < n && pending.size() < 16; ++k) {
-                auto id = r.fileref(refs + k * 16 + 8);
-                if (id && visited.insert(id).second) pending.push_back(id);
-            }
+            for (auto id : refs)
+                if (pending.size() < 16 && visited.insert(id).second) pending.push_back(id);
         } catch (const std::exception&) { /* optional script unavailable */ }
     }
     return sounds;
@@ -111,7 +89,7 @@ std::vector<uint32_t> model_sound_files(Gw2Dat& dat, uint32_t script) {
 // Load the AMSP's referenced ASND sounds into result.audio_clips. Returns true if any
 // playable sound was found. Builds a fileId->baseId map once (O(1) lookups).
 bool build_amsp_audio(const std::vector<uint8_t>& amsp, const std::string& dat_path, ExtractedEntry& result) {
-    std::vector<uint32_t> ids = parse_amsp_sound_ids(amsp);
+    std::vector<uint32_t> ids = parse_amsp_sound_ids(amsp, tpl::get_or_auto_load().get());
     if (ids.empty() || dat_path.empty()) return false;
     Gw2Dat dat;
     try { load_dat_file(dat, dat_path); } catch (const std::exception&) { return false; }

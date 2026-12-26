@@ -179,10 +179,8 @@ VOut VSGiz(VIn i){ VOut o; o.pos = mul(float4(i.pos,1.0), uMVP); o.col = i.col; 
 float4 PSGiz(VOut i):SV_TARGET{ return i.col; }
 )";
 
-// One vertex of a particle billboard quad (own small format). lu,lv = the quad
-// corner sign in [-1,1] (local coord for the soft-edge falloff in PSPart).
-struct PartVtx { float x, y, z, u, v, lu, lv, r, g, b, a; };
-
+// TEXCOORD1 is the local billboard corner. TEXCOORD2 holds the next
+// atlas frame offset, interpolation fraction and source alpha convention.
 inline constexpr const char* kParticle = R"(
 cbuffer CB : register(b0) { row_major float4x4 uMVP; };
 Texture2D tex0 : register(t0);
@@ -190,20 +188,22 @@ SamplerState samp0 : register(s0);
 // luv = quad-local coordinate in [-1,1] on each axis (the billboard corner sign),
 // carried separately from the atlas uv so the soft-edge falloff is correct even
 // when uv is a flipbook sub-rect.
-struct VSIn  { float3 pos:POSITION; float2 uv:TEXCOORD0; float2 luv:TEXCOORD1; float4 col:COLOR0; };
-struct VSOut { float4 pos:SV_POSITION; float2 uv:TEXCOORD0; float2 luv:TEXCOORD1; float4 col:COLOR0; };
-VSOut VSPart(VSIn i){ VSOut o; o.pos = mul(float4(i.pos,1), uMVP); o.uv=i.uv; o.luv=i.luv; o.col=i.col; return o; }
+struct VSIn  { float3 pos:POSITION; float2 uv:TEXCOORD0; float2 luv:TEXCOORD1; float4 col:COLOR0; float4 anim:TEXCOORD2; };
+struct VSOut { float4 pos:SV_POSITION; float2 uv:TEXCOORD0; float2 luv:TEXCOORD1; float4 col:COLOR0; float4 anim:TEXCOORD2; };
+VSOut VSPart(VSIn i){ VSOut o; o.pos = mul(float4(i.pos,1), uMVP); o.uv=i.uv; o.luv=i.luv; o.col=i.col; o.anim=i.anim; return o; }
 float4 PSPart(VSOut i):SV_TARGET{
     float4 t = tex0.Sample(samp0, i.uv);
+    if (i.anim.z > 0)
+        t = lerp(t, tex0.Sample(samp0, i.uv + i.anim.xy), i.anim.z);
     // Round off the billboard: fade the outer rim of the quad so sprites read as
     // soft round puffs instead of hard bright squares (the "efek partikel jelek"
     // look). Only the outer ~28% is touched, so authored sprite detail is kept.
     float r    = length(i.luv);
     float edge = 1.0 - smoothstep(0.72, 1.0, r);
-    // premultiply-ish additive glow: modulate by particle color, weight by alpha
+    // SRC_ALPHA already multiplies RGB during blending.
     float3 rgb = t.rgb * i.col.rgb;
     float  a   = t.a * i.col.a * edge;
-    return float4(rgb * a, a);
+    return float4(i.anim.w > 0 ? rgb : rgb * a, a);
 }
 )";
 

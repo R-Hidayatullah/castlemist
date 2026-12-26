@@ -29,6 +29,10 @@ inline std::string chunk_type(const nlohmann::json& doc, const std::string& cont
     const auto& tabs = lookup(lookup(doc, "strucTabs"), chunk);
     if (!tabs.is_array()) return {};
     std::string_view family;
+    // MODL's SKEL table is registered under ROOT. The PHYS table also
+    // has SKEL v0/v1, plus later versions that cannot describe a model.
+    if (container == "MODL" && chunk == "SKEL") family = "ModelFileSkeleton";
+    if (container == "MODL" && chunk == "ANIM") family = "ModelFileAnimation";
     if (container == "mMet" && chunk == "Main") family = "PackMapMetadata";
     if (container == "cmaC" && chunk == "main") family = "CollideModelManifest";
     std::string result;

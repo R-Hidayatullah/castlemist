@@ -7,6 +7,9 @@
 
 #include <windowsx.h>
 #include "detail/wardrobe.h"
+#include "detail/character_import.h"
+#include <filesystem>
+#include <fstream>
 
 #include "castlemist/core/text.h"
 #include "castlemist/render/gw2bgfx_view.h"
@@ -93,7 +96,8 @@ void channels(HWND dlg) {
         auto catalog = extract::composite::catalog(g_app->data_gw2);
         if (race < int(catalog->races.size())) rig = catalog->races[race].name;
     }
-    auto dyes = db::default_dyes(base, rig, worn ? worn->skin : 0);
+    auto dyes = db::default_dyes(base, rig, worn ? worn->skin : 0,
+                                  mount ? db::DyeIds{} : view::equipped(slot).apiDyes);
     state.defaults = extract::original_colors;
     unsigned mask = mount ? 0 : view::dye_mask(slot);
     for (unsigned i = 0; i < dyes.size(); ++i) {
@@ -822,6 +826,8 @@ void updateCharacter(HWND dlg) {
     CheckDlgButton(dlg, IDC_PLAY_MOTION, view::is_playing() ? BST_CHECKED : BST_UNCHECKED);
     EnableWindow(clips, view::character_race() >= 0 && view::animation_count());
     EnableWindow(GetDlgItem(dlg, IDC_PLAY_MOTION), IsWindowEnabled(clips));
+    EnableWindow(GetDlgItem(dlg, IDC_EMOTES), IsWindowEnabled(clips));
+    SendMessageW(clips, CB_SETDROPPEDWIDTH, 320, 0);
     EnableWindow(GetDlgItem(dlg, IDC_RESTORE), view::base_draw_count() > 0);
     populateSlots(dlg, view::character_race() >= 0 ? Slot::Chest : Slot::MainHand);
     selectSlot(dlg);
@@ -856,6 +862,97 @@ void buildCharacter(HWND dlg) {
     status(dlg, core::from_ascii(error.empty() ? view::last_status() : error));
     relayout();
     refresh();
+}
+
+void importCharacter(HWND dlg) {
+    if (g_app->api.equipment.empty()) {
+        status(dlg, L"Open the archive index and use File > Import GW2 API dump first.");
+        return;
+    }
+    wchar_t path[4096]{};
+    OPENFILENAMEW file{sizeof(file)};
+    file.hwndOwner = dlg;
+    file.lpstrFilter = L"GW2 character JSON\0*.json\0\0";
+    file.lpstrTitle = L"Load equipped character (replaces this preview)";
+    file.lpstrFile = path;
+    file.nMaxFile = std::size(path);
+    file.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&file)) return;
+
+    CharacterImport character;
+    try {
+        std::ifstream input(std::filesystem::path(path), std::ios::binary | std::ios::ate);
+        if (!input || input.tellg() > 8 * 1024 * 1024) throw std::invalid_argument("File size");
+        input.seekg(0);
+        character = readCharacter(nlohmann::json::parse(input));
+    } catch (const std::exception&) {
+        status(dlg, L"Choose one character JSON with race, gender and equipment. See tools/gw2_api.py --character.");
+        return;
+    }
+    auto& dat = g_app->data_gw2;
+    auto catalog = extract::composite::catalog(dat);
+    const auto rig = std::find_if(catalog->races.begin(), catalog->races.end(),
+        [&](const auto& r) { return r.name == character.rig; });
+    if (rig == catalog->races.end()) {
+        status(dlg, L"No matching character rig in this archive.");
+        return;
+    }
+    const int race = int(rig - catalog->races.begin());
+    auto wardrobe = buildWardrobe(dat, g_app->api, *catalog, race);
+    const auto& pieces = character.pieces;
+    if (std::none_of(pieces.begin(), pieces.end(), [&](const auto& piece) {
+            return !matchPiece(piece, g_app->api, wardrobe).empty();
+        })) {
+        status(dlg, L"No matching land equipment. Check the API dump and the archive index.");
+        return;
+    }
+    auto cursor = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+    std::string error;
+    if (!view::create_character(dat, race, error)) {
+        SetCursor(cursor);
+        status(dlg, core::from_ascii(error));
+        return;
+    }
+    standalone(true);
+    g_app->bgfx_view_active = g_app->bgfx_model_loaded = true;
+    auto list = GetDlgItem(dlg, IDC_RACE);
+    for (int i = 0; i < SendMessageW(list, CB_GETCOUNT, 0, 0); ++i)
+        if (SendMessageW(list, CB_GETITEMDATA, i, 0) == race) SendMessageW(list, CB_SETCURSEL, i, 0);
+    // Remove the starter armor so missing slots cannot look like a successful match.
+    for (Slot slot : {Slot::Chest, Slot::Legs, Slot::Boots, Slot::Head, Slot::Gloves, Slot::Shoulders})
+        view::unequip(slot);
+    size_t count = 0;
+    std::wstring missing;
+    bool missingDyes = false;
+    for (const auto& piece : pieces) {
+        bool fitted = false;
+        for (const auto* row : matchPiece(piece, g_app->api, wardrobe)) {
+            view::Equipment item;
+            item.fileId = row->file;
+            item.skinId = row->skin;
+            item.apiDyes = piece.dyes;
+            if (!view::equip(dat, row->slot, item, error)) continue;
+            const auto dyes = db::default_dyes(get_by_base_id(dat, item.fileId), character.rig,
+                                               item.skinId, item.apiDyes);
+            for (unsigned i = 0; i < 4; ++i)
+                if (item.apiDyes[i] && (!dyes[i] || !(view::dye_mask(row->slot) & (1u << i)))) missingDyes = true;
+            fitted = true;
+            ++count;
+            break;
+        }
+        if (!fitted) missing += L" " + std::wstring(slots[int(piece.slot)]) +
+            L" (" + std::to_wstring(piece.skin ? piece.skin : piece.item) + L")";
+    }
+    updateCharacter(dlg);
+    if (editor(dlg).hero) view::reset_paper_doll_view();
+    SetCursor(cursor);
+    relayout();
+    refresh();
+    std::wstring report = character.rig + L"  " + std::to_wstring(count) + L"/" +
+        std::to_wstring(pieces.size()) + L" pieces. Weapon set " + (character.secondSet ? L"B." : L"A.");
+    if (!missing.empty()) report += L" Missing" + missing + L".";
+    if (missingDyes) report += L" Some dye channels are unavailable.";
+    status(dlg, report);
 }
 
 void resolvePreview(HWND dlg, bool completed = false) {
@@ -1019,6 +1116,18 @@ INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         case IDC_RESET_PIECE: changeColor(dlg, false, CLR_INVALID); break;
         case IDC_RESET_SKIN: changeColor(dlg, true, CLR_INVALID); break;
         case IDC_BUILD: buildCharacter(dlg); break;
+        case IDC_LOAD_CHARACTER: importCharacter(dlg); break;
+        case IDC_EMOTES: {
+            const int clip = choose_emote(GetDlgItem(dlg, IDC_EMOTES), true);
+            if (clip >= 0) {
+                view::set_animation(clip);
+                view::set_playing(true);
+                SendDlgItemMessageW(dlg, IDC_MOTION, CB_SETCURSEL, clip + 1, 0);
+                CheckDlgButton(dlg, IDC_PLAY_MOTION, BST_CHECKED);
+                refresh();
+            }
+            break;
+        }
         case IDC_MOTION:
             if (HIWORD(wp) == CBN_SELCHANGE) {
                 view::set_animation(int(SendDlgItemMessageW(dlg, IDC_MOTION, CB_GETCURSEL, 0, 0)) - 1);

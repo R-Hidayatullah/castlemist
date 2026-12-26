@@ -109,6 +109,7 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
                 extRig = castlemist::model::Extractor(rigBytes, tpl).extract();
                 if (!extRig.skeleton.bones.empty()) {
                     skel = &extRig.skeleton;
+                    if (model.anim.imports.empty()) model.anim.imports = std::move(extRig.anim.imports);
                     std::unordered_map<uint64_t, int> tokMap;
                     for (size_t i = 0; i < extRig.skeleton.bones.size(); ++i)
                         tokMap[castlemist::model::tokenizeBoneName(extRig.skeleton.bones[i].name)] = (int)i;
@@ -302,6 +303,7 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
         mesh.vertices.reserve(src.vertices.size());
         for (const auto& v : src.vertices) {
             GVertex g{v.px, v.py, v.pz, v.nx, v.ny, v.nz, v.tx, v.ty, v.tz, v.bx, v.by, v.bz, v.u, v.v};
+            g.rgba = v.rgba;
             for (int c = 0; c < 7; ++c) { g.uv1[c][0] = v.uv[c][0]; g.uv1[c][1] = v.uv[c][1]; }
             if (smoothSkin) {
                 for (int c = 0; c < 4; ++c) {
@@ -363,6 +365,7 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
         d.vertices.reserve(cp.verts.size());
         for (const auto& v : cp.verts) {
             GVertex g{v.px, v.py, v.pz, v.nx, v.ny, v.nz, v.tx, v.ty, v.tz, v.bx, v.by, v.bz, v.u, v.v};
+            g.rgba = v.rgba;
             for (int c = 0; c < 7; ++c) { g.uv1[c][0] = v.uv[c][0]; g.uv1[c][1] = v.uv[c][1]; }
             d.vertices.push_back(g);
         }
@@ -389,7 +392,7 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
         for (int k = 0; k < 16; ++k) j.invWorld[k] = b.invWorld[k];
         out->joints.push_back(std::move(j));
     }
-    out->hasAnimation = model.anim.present;
+    out->hasAnimation = model.anim.present || !model.anim.imports.empty();
     out->animationVersion = model.anim.present ? static_cast<int>(model.anim.chunkVersion) : -1;
     out->animationType = model.anim.typeKey;
     out->animationModelRef = model.anim.modelReference;
@@ -407,8 +410,9 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
     });
 
     out->visibility.rest = model.restVisibility();
-    if (want_game && base_id && model.soundScript)
-        out->soundFiles = model_sound_files(dat, model.soundScript);
+    out->soundScript = model.soundScript ? model.soundScript : extRig.soundScript;
+    if (!props && out->soundScript)
+        out->soundFiles = model_sound_files(dat, out->soundScript, tpl);
     for (const auto& c : model.anim.clips) {
         out->animationTokens.push_back(c.token);
         if (!c.rawGranny.empty()) {

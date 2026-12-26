@@ -12,6 +12,8 @@
 
 #include "detail/app_state.h"
 #include "detail/character_lookup.h"
+#include "detail/emotes.h"
+#include "detail/character_import.h"
 #include "detail/wardrobe.h"
 #include "castlemist/native/gw2model.hpp"
 
@@ -20,6 +22,54 @@
 #include <vector>
 
 using namespace castlemist::ui;
+
+CM_TEST(character_import, active_tab_skin_dye_holes_and_weapon_set) {
+    using namespace castlemist;
+    using gw2bgfxview::Slot;
+    const auto ch = readCharacter(nlohmann::json::parse(R"({
+        "race":"Charr","gender":"Female","active_equipment_tab":2,
+        "equipment_tabs":[{"tab":1,"equipment":[]},{"tab":2,"equipment":[
+            {"id":10,"slot":"Coat","skin":22,"dyes":[null,123,456,null]},
+            {"id":20,"slot":"WeaponA2"},{"id":99,"slot":"WeaponB1"},
+            {"id":30,"slot":"HelmAquatic"},{"id":88,"slot":"Ring1"}]}]
+    })"));
+    CHECK(ch.rig == L"CharrFemale");
+    CHECK_EQ(ch.pieces.size(), 2u);
+    CHECK(!ch.secondSet);
+    CHECK((ch.pieces[0].dyes == db::DyeIds{0,123,456,0}));
+    db::ApiCatalog api;
+    api.item_skins = {{10, 11}, {20, 33}};
+    const std::vector<WardrobeChoice> rows{
+        {Slot::Chest,100,11,0,66,11,L"Default"}, {Slot::Chest,200,22,0,66,22,L"Transmuted"},
+        {Slot::Shield,300,33,0,66,33,L"Shield"}};
+    CHECK_EQ(matchPiece(ch.pieces[0], api, rows).at(0)->file, 200u);
+    CHECK_EQ(matchPiece(ch.pieces[1], api, rows).at(0)->file, 300u);
+    auto unknown = ch.pieces[0];
+    unknown.skin = 999;
+    CHECK(matchPiece(unknown, api, rows).empty());
+}
+
+CM_TEST(character_import, single_character_ignores_armory_and_uses_set_b_when_alone) {
+    const auto ch = readCharacter(nlohmann::json::parse(R"({
+        "race":"Human","gender":"Male","equipment":[
+           {"id":66,"slot":"WeaponA1","location":"Armory"},
+           {"id":77,"slot":"WeaponB1","location":"EquippedFromLegendaryArmory"}]})"));
+    CHECK(ch.secondSet);
+    CHECK_EQ(ch.pieces.size(), 1u);
+    CHECK_EQ(ch.pieces[0].item, 77u);
+}
+
+CM_TEST(emotes, match_decoded_names_and_prefer_loop) {
+    using castlemist::model::tokenizeBoneName;
+    const auto result = emoteClips({tokenizeBoneName("ugedance"), tokenizeBoneName("ugewave"),
+                                    tokenizeBoneName("clap")}, 5, [](int i) {
+        constexpr const char* names[] = {"ugedance04", "UGEwave   ", "ugedance08", "ugedance12", "ugmidle"};
+        return names[i];
+    });
+    CHECK_EQ(result.size(), 2u);
+    CHECK_EQ(result.at("dance"), 2);
+    CHECK_EQ(result.at("wave"), 1);
+}
 
 CM_TEST(wardrobe, names_icons_and_item_aliases_follow_the_active_rig) {
     using namespace castlemist;

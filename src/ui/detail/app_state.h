@@ -188,6 +188,7 @@ constexpr UINT_PTR ID_PART_LIST = 2141;
 constexpr UINT_PTR ID_RESET_PARTS = 2142;
 constexpr UINT_PTR ID_ANIM_COMBO = 2050;
 constexpr UINT_PTR ID_ANIM_PLAY = 2051;
+constexpr UINT_PTR ID_EMOTES = 2143;
 constexpr UINT_PTR ID_LAYER_PROP = 2052;
 constexpr UINT_PTR ID_LAYER_ZONE = 2053;
 constexpr UINT_PTR ID_LAYER_COLL = 2054;
@@ -422,6 +423,7 @@ struct AppState {
     model::MeshOverrides mesh_overrides;
     bool updating_parts = false;
     HWND hwnd_anim_play = nullptr;
+    HWND hwnd_emotes = nullptr;
     HWND hwnd_model_speed = nullptr;
     HWND hwnd_model_sound = nullptr;
     HWND hwnd_model_volume = nullptr;
@@ -609,6 +611,7 @@ void update_audio_info(int sel);
 void populate_model_sounds(const ModelPreview& model);
 void play_model_sound();
 void update_model_timer();
+int choose_emote(HWND button, bool character);
 void update_audio_seek_ui(bool reset);
 
 // ---- video_ui.cpp -- the Bink transport, subtitles and cinematic clips

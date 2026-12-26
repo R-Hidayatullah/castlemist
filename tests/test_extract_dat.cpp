@@ -583,6 +583,69 @@ CM_TEST(dat, full_textures_follow_file_ids_and_distance_meshes_stay_out_of_lod_z
     }), 4);
 }
 
+CM_TEST(dat, versioned_model_geometry_and_materials) {
+    if (!ensure_template()) SKIP("no gw2_packfile.json struct template");
+    auto tpl = castlemist::tpl::get();
+    const uint32_t bases[]{19599, 37628, 746778, 81614, 40926, 2956};
+    for (unsigned i = 0; i < std::size(bases); ++i) {
+        if (bases[i] > shared_dat().mft_data_list.size()) SKIP("model fixtures absent");
+        auto bytes = castlemist::extract::decompress_by_index(shared_dat(), bases[i]-1);
+        const auto chunks = castlemist::core::chunks(bytes);
+        if (std::none_of(chunks.begin(), chunks.end(), [&](const auto& c) {
+                return !std::memcmp(c.name, "MODL", 4) && c.version == 65 + i;
+            })) SKIP("model fixtures changed");
+        castlemist::model::Extractor reader(bytes, *tpl);
+        auto model = reader.extract();
+        CHECK(!model.meshes.empty());
+        CHECK(!model.materials.empty());
+        CHECK_EQ(reader.extractGeosetsRaw().size(), model.meshes.size());
+    }
+}
+
+CM_TEST(dat, shader_variants_and_older_animation_bank) {
+    if (!ensure_template()) SKIP("no gw2_packfile.json struct template");
+    const auto tpl = castlemist::tpl::get();
+    auto& dat = shared_dat();
+    for (uint32_t base : {22740u, 811523u, 2875u}) { // BGFX 1, 2, 3 respectively
+        if (base > dat.mft_data_list.size()) SKIP("shader fixtures absent");
+        auto bytes = castlemist::extract::decompress_by_index(dat, base - 1);
+        if (!castlemist::core::is_packfile(bytes,"AMAT")) SKIP("shader fixture changed");
+        castlemist::model::Extractor reader(bytes, *tpl);
+        const auto tree = reader.extractAmatTree();
+        CHECK(!tree.shaders.empty());
+        CHECK(!tree.techniques.empty());
+        CHECK_EQ(reader.extractAmat().shaders.size(), tree.shaders.size());
+        CHECK(std::any_of(tree.shaders.begin(), tree.shaders.end(), [](const auto& s) {
+            return !s.dx11Shader.data.empty();
+        }));
+    }
+    auto bytes = castlemist::extract::decompress_by_index(dat, 136292-1);
+    if (!castlemist::core::is_packfile(bytes,"MODL")) SKIP("animation fixture changed");
+    auto model = castlemist::model::Extractor(bytes, *tpl).extract();
+    CHECK_EQ(model.anim.chunkVersion, 24);
+    CHECK(!model.anim.clips.empty());
+    CHECK(!model.anim.clips.front().rawGranny.empty());
+}
+
+CM_TEST(dat, emote_table_and_imported_bank_match) {
+    if (!ensure_template()) SKIP("no gw2_packfile.json struct template");
+    auto& dat = shared_dat();
+    auto base = get_by_base_id(dat, 15877);
+    if (!base || !get_by_base_id(dat,184803)) SKIP("emote fixtures unavailable");
+    auto names = castlemist::extract::emote_tokens(dat);
+    auto token = castlemist::model::tokenizeBoneName("ugedance");
+    CHECK(std::find(names.begin(), names.end(), token) != names.end());
+    auto bytes = castlemist::extract::decompress_by_index(dat, base - 1);
+    auto bank = castlemist::model::Extractor(bytes, *castlemist::tpl::get()).extract();
+    bool found = false;
+    for (const auto& c : bank.anim.clips) {
+        if (c.rawGranny.empty()) continue;
+        auto clip = castlemist::granny::parse(c.rawGranny.data(), c.rawGranny.size(), c.ptrSize);
+        if (clip.valid && clip.name.starts_with("ugedance08") && clip.duration > 0) found = true;
+    }
+    CHECK(found);
+}
+
 CM_TEST(dat, model_sounds_follow_the_linked_script) {
     if (!ensure_template()) SKIP("no gw2_packfile.json struct template");
     auto base = get_by_base_id(shared_dat(), 24071);

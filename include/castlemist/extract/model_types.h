@@ -57,6 +57,7 @@ struct GVertex {
     uint32_t bidx[4] = {0, 0, 0, 0};
     /// @brief Normalized bone weights (offset 128). Unskinned meshes get bone 0, weight 1.
     float bwt[4] = {1, 0, 0, 0};
+    uint32_t rgba = 0xffffffffu; ///< COLOR0. White leaves untinted materials unchanged.
 };
 
 /// @brief A decoded texture referenced by a model material, deduped by fileId.
@@ -329,6 +330,7 @@ struct ClothPieceCPU {
 /// thread. A `ModelPreview` is also the unit of a map scene's model list.
 struct ModelPreview {
     castlemist::model::VisibilityBank visibility;
+    uint32_t soundScript = 0;
     std::vector<uint32_t> soundFiles;   ///< Playable file IDs from the linked sound script.
     std::vector<ModelMeshCPU> meshes;         ///< Submeshes.
     std::vector<ModelMaterialCPU> materials;  ///< Materials, indexed by ModelMeshCPU::materialIndex.

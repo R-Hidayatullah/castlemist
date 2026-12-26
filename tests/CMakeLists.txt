@@ -75,6 +75,8 @@ if (CASTLEMIST_BUILD_TOOLS)
 
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if (Python3_Interpreter_FOUND)
+        add_test(NAME cli_api_character
+                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/api_character.py")
         add_test(NAME cli_decoder_options
                  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/decoder_options.py"
                          $<TARGET_FILE:gw2dat_cli>)

@@ -22,7 +22,7 @@ namespace castlemist::render {
 
 using Microsoft::WRL::ComPtr;
 
-/// @brief One static map vertex: 16 bytes, versus GVertex's 144.
+/// @brief One static map vertex: 16 bytes, versus GVertex's 148.
 ///
 /// Nine times smaller than the renderer's general vertex, which matters here
 /// because a map is bandwidth-bound long before it is ALU-bound. Everything the

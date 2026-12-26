@@ -207,7 +207,8 @@ CM_TEST(index_db, armor_dyes_preserve_slot_order_and_race_overrides) {
           '{"default":[null,null,null,{"color_id":385,"material":"cloth"}],
             "overrides":{"HumanMale":[{"color_id":385,"material":"metal"}]}}'),
           (9,385,'{"cloth":{"brightness":7,"contrast":1,"hue":210,"saturation":0.0625,"lightness":1.28906},
-                   "metal":{"brightness":5,"contrast":1.25,"hue":210,"saturation":0.0625,"lightness":1.5625}}');
+                   "metal":{"brightness":5,"contrast":1.25,"hue":210,"saturation":0.0625,"lightness":1.5625}}'),
+          (9,500,'{"metal":{"brightness":12,"contrast":1,"hue":42,"saturation":1,"lightness":1}}');
     )");
     std::string err;
     CHECK(open(fixture.wpath(), err));
@@ -218,6 +219,10 @@ CM_TEST(index_db, armor_dyes_preserve_slot_order_and_race_overrides) {
     CHECK(!default_dyes(999, L"HumanMale")[0]);
     slots = default_dyes(999, L"HumanMale", 11018);
     CHECK(slots[0] && slots[0]->brightness == 5);
+    slots = default_dyes(999, L"HumanMale", 11018, {500, 385, 0, 385});
+    CHECK(slots[0] && slots[0]->brightness == 12 && !slots[1] && !slots[3]);
+    slots = default_dyes(999, L"HumanFemale", 11018, {500, 0, 0, 0});
+    CHECK(!slots[0] && slots[3] && slots[3]->brightness == 7);
 }
 
 CM_TEST(index_db, mount_fur_and_wardrobe_icon_roles) {

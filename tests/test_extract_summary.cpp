@@ -151,6 +151,32 @@ CM_TEST(pimg, rejects_anything_that_is_not_a_pimg_packfile) {
     CHECK(atlas.views.empty());
 }
 
+CM_TEST(amsp, versioned_32bit_layout_resolves_sample_and_script) {
+    const auto tpl = nlohmann::json::parse(R"({
+        "fileTypes":{"AMSP":{"AMSP":{"1":"Script"}}},
+        "types":{
+          "Script":{"fields":[{"name":"scriptRef","kind":"array_ptr","element":{"struct":"File"}},
+                              {"name":"metaSound","kind":"array_ptr","element":{"struct":"Sound"}}]},
+          "Sound":{"fields":[{"name":"fileName","kind":"array_ptr","element":{"struct":"File"}}]},
+          "File":{"fields":[{"name":"fileName","kind":"filename"}]}
+        }
+    })");
+    auto d = packfile("AMSP", "AMSP", 48);
+    d[28]=1; d[32]=20; // scriptRef -> 52
+    d[36]=1; d[40]=4;  // metaSound -> 44
+    d[44]=1; d[48]=8;  // fileName -> 56
+    d[52]=8; d[56]=8;
+    d[60]=1; d[61]=1; d[63]=1;
+    d[64]=2; d[65]=1; d[67]=1;
+    std::vector<uint32_t> refs;
+    CHECK(parse_amsp_sound_ids(d, &tpl, &refs) == std::vector<uint32_t>{3});
+    CHECK(refs == std::vector<uint32_t>{2});
+    d[20]=2;
+    CHECK(parse_amsp_sound_ids(d, &tpl).empty());
+    d[20]=1; d[48]=100;
+    CHECK(parse_amsp_sound_ids(d, &tpl).empty());
+}
+
 CM_TEST(amsp, rejects_anything_that_is_not_an_amsp_packfile) {
     CHECK(parse_amsp_sound_ids({}).empty());
     CHECK(parse_amsp_sound_ids(packfile("ASND", "ASND")).empty());

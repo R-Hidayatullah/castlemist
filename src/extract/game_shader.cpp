@@ -193,7 +193,8 @@ GameMaterial extract_game_material(Gw2Dat& dat, const nlohmann::json& tpl, const
     bind_consts(out.psUniforms, out.psConsts);
 
     for (const auto& b : set.shaders[psIdx].samplers) {
-        if (b.textureSlot >= 16) continue;
+        // -1 is a placeholder with no corresponding sampler uniform.
+        if (b.textureIndex == UINT32_MAX || b.textureSlot >= 16) continue;
         GameSamplerCPU s;
         s.slot = static_cast<int>(b.textureSlot);
         if (b.textureIndex >= kGlobalRoleBase) {

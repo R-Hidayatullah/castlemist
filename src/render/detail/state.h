@@ -473,7 +473,10 @@ inline ComPtr<ID3D11ShaderResourceView> g_softDisc;       // procedural soft rad
 
 ComPtr<ID3D11ShaderResourceView> make_srv(const std::vector<uint8_t>& px, int w, int h); // fwd
 
-struct PartVtx { float x, y, z, u, v, lu, lv, r, g, b, a; };
+struct PartVtx {
+    float x, y, z, u, v, lu, lv, r, g, b, a;
+    float du, dv, frameBlend, straightAlpha;
+};
 
 // ---------------------------------------------------------------------------
 // Cross-file entry points. Each is defined in the .cpp named beside it.

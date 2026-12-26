@@ -48,10 +48,13 @@ void capture_effects(const ModelPreview& model) {
 }
 
 void update_particles(float dt) {
-    if (!simulation.emitters.empty() && g_show_effects && !g_joints.empty()) {
+    if ((!simulation.emitters.empty() || !lights.empty()) && g_show_effects && !g_joints.empty()) {
         std::vector<granny::PoseXform> pose;
         compute_world(pose);
         simulation.setPose(pose);
+        for (auto& light : lights)
+            if (light.boneJoint >= 0 && size_t(light.boneJoint) < pose.size())
+                std::copy_n(pose[light.boneJoint].pos, 3, light.pos);
     }
     simulation.advance(dt, g_radius, g_visibility.select(g_clip_index), visibility_phase());
 }
@@ -253,7 +256,9 @@ void ParticleSystem::update(float dt, float radius, const model::Visibility& vis
             p.vel.y += g_fxWindDir.y * gust * infl * dt;
             p.vel.z += g_fxWindDir.z * gust * infl * dt;
         }
-        float drag = std::clamp(1.0f - e.drag * dt, 0.0f, 1.0f);
+        // Some versions store drag on the cloud, others on its emitter.
+        const auto& cloud = clouds[emitterCloud[p.emitter]];
+        float drag = std::clamp(1.0f - (e.drag + cloud.drag) * dt, 0.0f, 1.0f);
         p.vel.x *= drag; p.vel.y *= drag; p.vel.z *= drag;
         p.pos.x += p.vel.x * dt; p.pos.y += p.vel.y * dt; p.pos.z += p.vel.z * dt;
         p.rotVel *= std::clamp(1.0f - e.rotationDrag * dt, 0.0f, 1.0f);
@@ -335,14 +340,20 @@ void render_particles(const Mat4& mvp) {
     std::vector<PartVtx> vtx;
     vtx.reserve((simulation.particles.size() + lights.size()) * 6);
 
-    auto emitQuad = [&](Vec3 c, float sx, float sy, float rot, const float col[4], int material, float u0, float v0, float u1, float v1) {
+    auto blendFor = [](int material) {
+        if (material >= 0 && size_t(material) < g_mats.size() && g_mats[material].blend)
+            return g_mats[material].blend.Get();
+        return g_blendAdd.Get();
+    };
+    auto emitQuad = [&](Vec3 c, float sx, float sy, float rot, const float col[4], float u0, float v0,
+                        float u1, float v1, float du, float dv, float blend, float straight) {
         float cs = std::cos(rot), sn = std::sin(rot);
         // rotated billboard axes
         Vec3 ax{ (right.x*cs + up.x*sn), (right.y*cs + up.y*sn), (right.z*cs + up.z*sn) };
         Vec3 ay{ (-right.x*sn + up.x*cs), (-right.y*sn + up.y*cs), (-right.z*sn + up.z*cs) };
         auto corner = [&](float dx, float dy, float u, float v) -> PartVtx {
             return { c.x + ax.x*dx*sx + ay.x*dy*sy, c.y + ax.y*dx*sx + ay.y*dy*sy, c.z + ax.z*dx*sx + ay.z*dy*sy,
-                     u, v, dx, dy, col[0], col[1], col[2], col[3] };
+                     u, v, dx, dy, col[0], col[1], col[2], col[3], du, dv, blend, straight };
         };
         PartVtx a = corner(-1,-1,u0,v1), b = corner(1,-1,u1,v1), d = corner(1,1,u1,v0), e = corner(-1,1,u0,v0);
         vtx.push_back(a); vtx.push_back(b); vtx.push_back(d);
@@ -359,14 +370,19 @@ void render_particles(const Mat4& mvp) {
     std::sort(order.begin(), order.end(), [](int a, int b){ return simulation.particles[a].material < simulation.particles[b].material; });
 
     int curMat = -2; UINT spanStart = 0;
+    float straight = 0;
     for (int oi = 0; oi < (int)order.size(); ++oi) {
         const FxParticle& p = simulation.particles[order[oi]];
         if (p.material != curMat) {
             if (curMat != -2) spans.push_back({curMat, spanStart, (UINT)vtx.size() - spanStart});
             curMat = p.material; spanStart = (UINT)vtx.size();
+            D3D11_BLEND_DESC desc{};
+            if (auto state = blendFor(curMat)) state->GetDesc(&desc);
+            straight = desc.RenderTarget[0].SrcBlend == D3D11_BLEND_SRC_ALPHA ? 1.0f : 0.0f;
         }
-        auto q = simulation.sprite(p, 0.55f); // moderate the fallback ONE/ONE pass
-        emitQuad(q.center, q.sx, q.sy, q.rotation, q.rgba, q.material, q.u0, q.v0, q.u1, q.v1);
+        auto q = simulation.sprite(p, blendFor(curMat) == g_blendAdd.Get() ? 0.55f : 1.0f);
+        emitQuad(q.center, q.sx, q.sy, q.rotation, q.rgba, q.u0, q.v0, q.u1, q.v1,
+                 q.nextU - q.u0, q.nextV - q.v0, q.blend, straight);
     }
     if (curMat != -2) spans.push_back({curMat, spanStart, (UINT)vtx.size() - spanStart});
 
@@ -377,7 +393,7 @@ void render_particles(const Mat4& mvp) {
             float rad = std::max(0.02f, L.farDistance * 0.5f);
             float inten = std::clamp(L.intensity, 0.05f, 4.0f);
             float col[4] = {L.color[0]*inten, L.color[1]*inten, L.color[2]*inten, 1.0f};
-            emitQuad({L.pos[0], L.pos[1], L.pos[2]}, rad, rad, 0, col, -1, 0, 0, 1, 1);
+            emitQuad({L.pos[0], L.pos[1], L.pos[2]}, rad, rad, 0, col, 0, 0, 1, 1, 0, 0, 0, 0);
         }
         spans.push_back({-1, ls, (UINT)vtx.size() - ls});
     }
@@ -402,9 +418,8 @@ void render_particles(const Mat4& mvp) {
         std::memcpy(ms.pData, mvp.m, 64); g_ctx->Unmap(g_partCb.Get(), 0);
     }
 
-    // pipeline state: additive, depth-test on / write off, particle shaders
+    // Depth-test on, depth writes off. Each span binds its own AMAT blend.
     const float bf[4] = {0, 0, 0, 0};
-    g_ctx->OMSetBlendState(g_blendAdd.Get(), bf, 0xffffffff);
     g_ctx->OMSetDepthStencilState(g_dssNoWrite.Get(), 0);
     g_ctx->RSSetState(g_rsSolid.Get());
     UINT stride = sizeof(PartVtx), off = 0;
@@ -421,6 +436,7 @@ void render_particles(const Mat4& mvp) {
 
     for (const auto& s : spans) {
         if (s.count == 0) continue;
+        g_ctx->OMSetBlendState(blendFor(s.material), bf, 0xffffffff);
         ID3D11ShaderResourceView* srv = g_softDisc.Get();
         if (s.material >= 0 && s.material < (int)g_mats.size() && g_mats[s.material].srv)
             srv = g_mats[s.material].srv.Get();

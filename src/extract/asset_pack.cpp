@@ -358,6 +358,35 @@ void animation(Record root, ExtractedEntry&, std::wostream& s) {
 
 } // namespace
 
+std::vector<uint64_t> emote_tokens(Gw2Dat& dat) {
+    using namespace asset;
+    std::vector<uint64_t> result;
+    // Stable file ID of the shared emote timing table (not an MFT index).
+    const auto base = get_by_base_id(dat, 184803);
+    if (!base || base > dat.mft_data_list.size()) return {};
+    try {
+        auto bytes = decompress_by_index(dat, base - 1);
+        core::PackfileHeader h;
+        if (!core::is_packfile(bytes, "emoc") || !core::read_header(bytes, h)) return {};
+        auto doc = tpl::get_or_auto_load();
+        for (const auto& c : core::chunks(bytes)) {
+            if (std::memcmp(c.name, "anim", 4)) continue;
+            auto type = doc ? schema::chunk_type(*doc, "emoc", "anim", std::to_string(c.version)) : "";
+            if (type.empty() && c.version != 3) continue;
+            Chunk chunk(bytes, h.pointer_size, c, type.empty() ? nullptr : doc.get());
+            Record root{chunk, chunk.layout(type.empty() ? Name("emoc") : Name(type)), chunk.root};
+            auto rows = root.rows(root.has("Animation") ? "Animation" : "animations");
+            for (size_t i = 0; i < rows.count; ++i) {
+                auto row = rows.record(i);
+                result.push_back(row.token(row.has("Token") ? "Token" : "token"));
+            }
+        }
+    } catch (const InvalidChunk&) { return {}; }
+      catch (const InvalidLayout&) { return {}; }
+      catch (const std::exception&) { return {}; }
+    return result;
+}
+
 static bool preview(ExtractedEntry& entry, const nlohmann::json* doc, bool auto_load) {
     struct Handler {
         const char* container;

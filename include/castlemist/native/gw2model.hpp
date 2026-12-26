@@ -16,6 +16,7 @@
 #define GW2MODEL_HPP
 
 #include "model_visibility.h"
+#include "packfile_schema.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -39,6 +40,7 @@ struct Vertex {
     float u, v;               // 48  UV0 (TEXCOORD0) — kept named for gw2viewer
     float uv[7][2];           // 56  UV1..UV7 (TEXCOORD1..7); channel c>=1 -> uv[c-1]
     // GrFvf supports 8 UV channels (bits 8-15); absent channels copy UV0.
+    uint32_t rgba = 0xffffffffu;
     uint8_t boneIdx[4] = {0, 0, 0, 0};   // BlendIndices (FVF 0x4): index into Mesh.boneBindings
     float   boneWt[4] = {1, 0, 0, 0};    // BlendWeights (FVF 0x2): normalized [0,1]
 };
@@ -1346,6 +1348,7 @@ public:
                             // 64-bit PF v5 so rdPtr read it correctly, but relying on
                             // that couples an 8-byte field to an unrelated property.)
                             if (fieldOffset(smT, "token", o3, f3)) b.token = rd64(se2 + o3);
+                            if (fieldOffset(smT, "stateIndex", o3, f3)) b.stateIndex = rd32(se2 + o3);
                             if (fieldOffset(smT, "textureIndex", o3, f3)) b.textureIndex = rd32(se2 + o3);
                             if (fieldOffset(smT, "textureSlot", o3, f3)) b.textureSlot = rd32(se2 + o3);
                             sh.samplers.push_back(b);
@@ -1752,6 +1755,7 @@ private:
         size_t o; json f;
         if (!fieldOffset(idxType, "indices", o, f)) return idx;
         uint32_t n = 0; size_t b = arrayAt(s + o, n);
+        if (!b || n > (n_ - b) / 2) return idx;
         idx.reserve(n);
         for (uint32_t i = 0; b && i < n; ++i) idx.push_back(rd16(b + 2u * i));
         return idx;
@@ -1773,6 +1777,25 @@ private:
         return false;
     }
 
+    // GEOM v0 uses an array of relative string pointers. v1 stores the
+    // corresponding token64 array directly. Keep null entries in both.
+    std::vector<uint64_t> meshBindings(const std::string& type, size_t start) {
+        size_t off; json field;
+        const bool tokens = fieldOffset(type, "boneBindings", off, field);
+        if (!tokens && !fieldOffset(type, "boneNames", off, field)) return {};
+        uint32_t count = 0;
+        const auto base = arrayAt(start + off, count);
+        const size_t stride = tokens ? 8 : ptr_;
+        if (!base || count > 4096 || count > (n_ - base) / stride) return {};
+        std::vector<uint64_t> result(count);
+        for (size_t i = 0; i < count; ++i) {
+            const auto at = base + i * stride;
+            if (tokens) result[i] = rd64(at);
+            else if (const auto name = follow(at)) result[i] = tokenizeBoneName(readCStr(name));
+        }
+        return result;
+    }
+
     GeosetRaw parseGeosetRaw(const std::string& meshType, size_t s) {
         GeosetRaw g;
         g.lodProxy = isLodProxy(meshType, s);
@@ -1782,11 +1805,7 @@ private:
         if (fieldOffset(meshType, "materialIndex", off, fj)) g.materialIndex = rd32(s + off);
         if (fieldOffset(meshType, "minBound", off, fj)) for (int i=0;i<3;++i) g.minB[i]=rdf(s+off+4*i);
         if (fieldOffset(meshType, "maxBound", off, fj)) for (int i=0;i<3;++i) g.maxB[i]=rdf(s+off+4*i);
-        if (fieldOffset(meshType, "boneBindings", off, fj)) {
-            uint32_t bc = 0; size_t bb = arrayAt(s + off, bc);
-            if (bc > 4096) bc = 4096;
-            for (uint32_t i = 0; bb && i < bc; ++i) g.boneBindings.push_back(rd64(bb + 8u * i));
-        }
+        g.boneBindings = meshBindings(meshType, s);
 
         if (!fieldOffset(meshType, "geometry", off, fj)) throw std::runtime_error("no geometry field");
         size_t geo = follow(s + off);
@@ -1836,7 +1855,7 @@ private:
 
     // ---- low-level reads (bounds-checked) ----
     void chk(size_t pos, size_t k) const {
-        if (pos + k > n_) throw std::runtime_error("read out of bounds");
+        if (pos > n_ || k > n_ - pos) throw std::runtime_error("read out of bounds");
     }
     uint8_t  rd8(size_t p)  const { chk(p, 1); return d_[p]; }
     uint16_t rd16(size_t p) const { chk(p, 2); return d_[p] | (d_[p + 1] << 8); }
@@ -1858,21 +1877,25 @@ private:
     }
 
     // self-relative pointer at field position p -> absolute target (0 if null)
-    size_t follow(size_t p) const { uint64_t s = rdPtr(p); return s ? p + (size_t)s : 0; }
-    // array_ptr header at p: out count + base offset of elements (0 if empty)
+    size_t follow(size_t p) const {
+        const uint64_t raw = rdPtr(p);
+        if (!raw) return 0;
+        const int64_t delta = ptr_ == 4 ? int32_t(raw) : int64_t(raw);
+        if (delta < -int64_t(p) || delta >= int64_t(n_ - p))
+            throw std::runtime_error("invalid relative pointer");
+        return size_t(int64_t(p) + delta);
+    }
     size_t arrayAt(size_t p, uint32_t& count) const {
         count = rd32(p);
-        size_t pp = p + 4;
-        uint64_t s = rdPtr(pp);
-        return (s && count) ? pp + (size_t)s : 0;
+        return count ? follow(p + 4) : 0;
     }
 
     // ---- template-driven type geometry ----
     int scalarSize(const std::string& k) const {
-        static const std::pair<const char*, int> tbl[] = {
+        const std::pair<const char*, int> tbl[] = {
             {"byte",1},{"byte3",3},{"byte4",4},{"word",2},{"word3",6},{"dword",4},
             {"dword2",8},{"dword4",16},{"qword",8},{"float",4},{"float2",8},{"float3",12},
-            {"float4",16},{"double",8},{"fileref",4},{"token32",4},{"token64",8}};
+            {"float4",16},{"double",8},{"byte16",16},{"fileref",ptr_},{"token32",4},{"token64",8}};
         for (auto& e : tbl) if (k == e.first) return e.second;
         return -1;
     }
@@ -1921,64 +1944,7 @@ private:
 
     // resolve the concrete versioned type key for a chunk fourcc
     std::string chunkType(const std::string& fourcc, uint16_t version) const {
-        std::string vs = std::to_string(version);
-        const json& ft = tpl_.contains("fileTypes") ? tpl_["fileTypes"] : json::object();
-        if (ft.contains(container_) && ft[container_].contains(fourcc) && ft[container_][fourcc].contains(vs))
-            return ft[container_][fourcc][vs].get<std::string>();
-        const json& ch = tpl_.contains("chunks") ? tpl_["chunks"] : json::object();
-        if (ch.contains(fourcc) && ch[fourcc].contains(vs)) return ch[fourcc][vs].get<std::string>();
-
-        // `strucTabs` is the template's OTHER chunk registry -- one entry per
-        // engine struct table, each carrying its own version map. Some chunks
-        // appear only there: `fileTypes["MODL"]` lists MODL/ANIM/COLL/GR2S and
-        // nothing else, so a model's SKEL chunk resolved to no type at all and
-        // parseSkeleton bailed at its `root.empty()` guard before reading a
-        // single bone -- every model came back with an empty skeleton even
-        // though the chunk was right there (Deimos: SKEL v1, 56788 bytes).
-        // That left the whole rig-dependent stack dead: no joints, no resolved
-        // bone bindings, no skinning, no animation.
-        //
-        // A fourcc can be shared by several tabs (SKEL has a ModelFileSkeleton*
-        // tab used by ROOT and a SceneFileSkeleton* tab used by PHYS).
-        // Disambiguate on the chunks THIS file actually carries rather than on
-        // tab order, which is arbitrary: a MODL model carries a ROOT chunk, a
-        // PHYS scene carries a PHYS chunk. Tab order is only the last resort.
-        const json& stabs = tpl_.contains("strucTabs") ? tpl_["strucTabs"] : json::object();
-        if (stabs.contains(fourcc) && stabs[fourcc].is_array()) {
-            const std::vector<std::string> present = chunkFourccs();
-            const json* fallback = nullptr;
-            for (const json& tab : stabs[fourcc]) {
-                if (!tab.contains("versions") || !tab["versions"].contains(vs)) continue;
-                if (!fallback) fallback = &tab;
-                if (!tab.contains("usedBy") || !tab["usedBy"].is_array()) continue;
-                for (const json& u : tab["usedBy"]) {
-                    if (!u.is_string()) continue;
-                    const std::string un = u.get<std::string>();
-                    bool hit = (un == container_);
-                    for (size_t i = 0; !hit && i < present.size(); ++i) hit = (present[i] == un);
-                    if (hit) return tab["versions"][vs].get<std::string>();
-                }
-            }
-            if (fallback) return (*fallback)["versions"][vs].get<std::string>();
-        }
-        return "";
-    }
-
-    // The fourcc of every chunk in this file, in file order. Used only to
-    // disambiguate a strucTabs entry shared by several containers (chunkType).
-    std::vector<std::string> chunkFourccs() const {
-        std::vector<std::string> out;
-        size_t pos = rd16(6); // headerSize
-        while (pos + 16 <= n_) {
-            char fourcc[5] = {0};
-            std::memcpy(fourcc, d_ + pos, 4);
-            const uint32_t chunkSize = rd32(pos + 4);
-            out.emplace_back(fourcc);
-            const size_t next = pos + 8 + chunkSize;
-            if (next <= pos) break;
-            pos = next;
-        }
-        return out;
+        return schema::chunk_type(tpl_, container_, fourcc, std::to_string(version));
     }
 
     // walk chunks; return the data-start offset of the first matching fourcc (0 if none)
@@ -1990,6 +1956,8 @@ private:
             uint32_t chunkSize = rd32(pos + 4);
             uint16_t version = rd16(pos + 8);
             uint16_t chunkHdr = rd16(pos + 10);
+            if (chunkSize < 8 || chunkSize > n_ - pos - 8 || chunkHdr < 16 || chunkHdr > chunkSize + 8ull)
+                break;
             if (want == fourcc) {
                 if (typeKeyOut) *typeKeyOut = chunkType(fourcc, version);
                 if (verOut) *verOut = version;
@@ -2034,12 +2002,7 @@ private:
         if (fieldOffset(meshType, "materialIndex", off, fj)) mesh.materialIndex = rd32(s + off);
         if (fieldOffset(meshType, "minBound", off, fj)) for (int i=0;i<3;++i) mesh.minB[i]=rdf(s+off+4*i);
         if (fieldOffset(meshType, "maxBound", off, fj)) for (int i=0;i<3;++i) mesh.maxB[i]=rdf(s+off+4*i);
-        // boneBindings: token64[] -- vertex BlendIndices index into this table.
-        if (fieldOffset(meshType, "boneBindings", off, fj)) {
-            uint32_t bc = 0; size_t bb = arrayAt(s + off, bc);
-            if (bc > 4096) bc = 4096;
-            for (uint32_t i = 0; bb && i < bc; ++i) mesh.boneBindings.push_back(rd64(bb + 8u * i));
-        }
+        mesh.boneBindings = meshBindings(meshType, s);
         if (!fieldOffset(meshType, "geometry", off, fj)) throw std::runtime_error("no geometry field");
         size_t geo = follow(s + off);
         if (!geo) throw std::runtime_error("null geometry");
@@ -2055,15 +2018,15 @@ private:
         std::string vType = fj.value("type", std::string());
         size_t vs = g + off;
         size_t voff; json vfj;
-        fieldOffset(vType, "vertexCount", voff, vfj);
+        if (!fieldOffset(vType, "vertexCount", voff, vfj)) throw std::runtime_error("incomplete vertex layout");
         mesh.vertexCount = rd32(vs + voff);
-        fieldOffset(vType, "mesh", voff, vfj); // PackVertexType (inline)
+        if (!fieldOffset(vType, "mesh", voff, vfj)) throw std::runtime_error("incomplete vertex layout"); // PackVertexType (inline)
         std::string pvt = vfj.value("type", std::string());
         size_t ps = vs + voff;
         size_t poff; json pfj;
-        fieldOffset(pvt, "fvf", poff, pfj);
+        if (!fieldOffset(pvt, "fvf", poff, pfj)) throw std::runtime_error("incomplete vertex layout");
         mesh.fvf = rd32(ps + poff);
-        fieldOffset(pvt, "vertices", poff, pfj); // array_ptr<byte>, count = byte length
+        if (!fieldOffset(pvt, "vertices", poff, pfj)) throw std::runtime_error("incomplete vertex layout"); // array_ptr<byte>, count = byte length
         uint32_t vbytes = 0;
         size_t vbase = arrayAt(ps + poff, vbytes);
 
@@ -2168,7 +2131,7 @@ private:
             if (fieldOffset(ct, "wind", o, ff))            cp.wind = rdf(e + o);
             if (fieldOffset(ct, "weight", o, ff))          cp.weight = rdf(e + o);
             if (fieldOffset(ct, "translateWeight", o, ff)) cp.translateWeight = rdf(e + o);
-            if (fieldOffset(ct, "rigidness", o, ff))       cp.rigidness = (float)d_[e + o]; // byte
+            if (fieldOffset(ct, "rigidness", o, ff))       cp.rigidness = (float)rd8(e + o); // byte
             if (fieldOffset(ct, "lockCount", o, ff))       cp.lockCount = rd16(e + o);
 
             // mesh: inline PackVertexType (fvf + vertices byte-array) -> decode.
@@ -2220,13 +2183,14 @@ private:
         bool uvHalf = false;
         int uvOffN[8]; bool uvHalfN[8]; for(int c=0;c<8;++c){uvOffN[c]=-1;uvHalfN[c]=false;} // 8 UV channels (GrFvf TEXCOORD0..7)
         auto add = [&](int sz) { int o = stride; stride += sz; return o; };
-        if (fvf & 0x1)  posOff = add((fvf & 0x08000000) ? 16 : (fvf & 0x10000000) ? 6 : 12);
+        int colorOff = -1, tangentOff = -1, bitangentOff = -1;
+        if (fvf & 0x18000001) posOff = add((fvf & 0x08000000) ? 16 : (fvf & 0x10000000) ? 6 : 12);
         if (fvf & 0x2)  wtOff  = add(4);                      // blend weights (4 x u8 norm)
         if (fvf & 0x4)  idxOff = add(4);                      // blend indices (4 x u8 -> boneBindings)
-        if (fvf & 0x8)  nrmOff = add((fvf & 0x04000000) ? 4 : 12); // normal
-        if (fvf & 0x10) add(4);                               // color BGRA
-        if (fvf & 0x20) add(12);                              // tangent
-        if (fvf & 0x40) add(12);                              // bitangent
+        if (fvf & 0x04000008) nrmOff = add((fvf & 0x04000000) ? 4 : 12); // normal
+        if (fvf & 0x10) colorOff = add(4);                               // color BGRA
+        if (fvf & 0x20) tangentOff = add(12);                              // tangent
+        if (fvf & 0x40) bitangentOff = add(12);                              // bitangent
         if (fvf & 0x80) tfOff = add(12);                      // tangent frame (N,T,B as u8x4)
         for (int i = 0; i < 8; ++i) {
             // A UV channel is present if EITHER its F32 presence bit (0x100<<i)
@@ -2242,7 +2206,8 @@ private:
             }
         }
         if (stride <= 0) return;
-        mesh.hasTangents = (tfOff >= 0);
+        chk(base, vbytes);
+        mesh.hasTangents = tfOff >= 0 || (tangentOff >= 0 && bitangentOff >= 0);
         mesh.hasSkin = (wtOff >= 0 && idxOff >= 0);
         uint32_t vc = vbytes / (uint32_t)stride;
         if (mesh.vertexCount && vc > mesh.vertexCount) vc = mesh.vertexCount;
@@ -2251,14 +2216,31 @@ private:
         for (uint32_t i = 0; i < vc; ++i) {
             size_t v = base + (size_t)i * stride;
             Vertex out{};
-            if (posOff >= 0) { out.px = rdf(v + posOff); out.py = rdf(v + posOff + 4); out.pz = rdf(v + posOff + 8); }
+            auto read3 = [&](int offset, float& x, float& y, float& z) {
+                x = rdf(v + offset); y = rdf(v + offset + 4); z = rdf(v + offset + 8);
+            };
+            if ((fvf & 0x10000000) && !(fvf & 0x08000000)) {
+                out.px = half2float(rd16(v + posOff));
+                out.py = half2float(rd16(v + posOff + 2));
+                out.pz = half2float(rd16(v + posOff + 4));
+            } else if (posOff >= 0) read3(posOff, out.px, out.py, out.pz);
+            if (colorOff >= 0) {
+                const uint32_t bgra = rd32(v + colorOff);
+                out.rgba = (bgra & 0xff00ff00u) | ((bgra & 255u) << 16) | ((bgra >> 16) & 255u);
+            }
+            if (tangentOff >= 0) read3(tangentOff, out.tx, out.ty, out.tz);
+            if (bitangentOff >= 0) read3(bitangentOff, out.bx, out.by, out.bz);
             if (tfOff >= 0) {
                 // tangent frame: 3 x (4 x u8 norm) = Normal, Tangent, Bitangent
                 out.nx = u8n(v + tfOff);     out.ny = u8n(v + tfOff + 1);  out.nz = u8n(v + tfOff + 2);
                 out.tx = u8n(v + tfOff + 4); out.ty = u8n(v + tfOff + 5);  out.tz = u8n(v + tfOff + 6);
                 out.bx = u8n(v + tfOff + 8); out.by = u8n(v + tfOff + 9);  out.bz = u8n(v + tfOff + 10);
             } else if (nrmOff >= 0) {
-                out.nx = rdf(v + nrmOff); out.ny = rdf(v + nrmOff + 4); out.nz = rdf(v + nrmOff + 8);
+                if (fvf & 0x04000000) {
+                    out.nx = u8n(v + nrmOff);
+                    out.ny = u8n(v + nrmOff + 1);
+                    out.nz = u8n(v + nrmOff + 2);
+                } else read3(nrmOff, out.nx, out.ny, out.nz);
             } else out.nz = 1.0f;
             // read all present UV channels (0..7); missing channels fall back to
             // UV0 so a shader that samples UV1..7 still gets sane coords.
@@ -2291,15 +2273,15 @@ private:
         std::string root; (void)findChunk("MODL", &root);
         if (root.empty()) return;
         size_t off; json fj;
-        if (!fieldOffset(root, "permutations", off, fj)) return;
-        uint32_t pcount = 0;
-        size_t pbase = arrayAt(modlStart + off, pcount);
-        if (!pbase || !pcount) return;
-        std::string permType = fj["element"].value("struct", std::string());
-        // use permutation 0
-        size_t perm = pbase; // array_ptr<struct>: elements are inline structs back-to-back
-        int permSize = typeSize(permType);
-        (void)permSize;
+        // Earlier MODL layouts keep materials directly on the root.
+        std::string permType = root;
+        size_t perm = modlStart;
+        if (fieldOffset(root, "permutations", off, fj)) {
+            uint32_t count = 0;
+            perm = arrayAt(modlStart + off, count);
+            if (!perm) return;
+            permType = fj["element"].value("struct", std::string());
+        }
         size_t moff; json mfj;
         if (!fieldOffset(permType, "materials", moff, mfj)) return;
         uint32_t mcount = 0;
@@ -2337,7 +2319,7 @@ private:
                     if (fieldOffset(texType, "token", so, sfj)) mt.token = rd64(texElem + so);
                     if (fieldOffset(texType, "blitId", so, sfj)) mt.blitId = rd64(texElem + so);
                     if (fieldOffset(texType, "textureFlags", so, sfj)) mt.flags = rd32(texElem + so);
-                    if (fieldOffset(texType, "uvPSInputIndex", so, sfj)) mt.uvIndex = (uint8_t)d_[texElem + so];
+                    if (fieldOffset(texType, "uvPSInputIndex", so, sfj)) mt.uvIndex = (uint8_t)rd8(texElem + so);
                     mat.textures.push_back(mt);
                 }
             }
@@ -2468,7 +2450,7 @@ private:
         em.flags = rdDword(t, "flags", e);
         em.drag = rdFloat1(t, "drag", e);
         size_t o; json fj;
-        if (fOff(t, "spawnShape", e, o, fj)) em.spawnShape = d_[o];
+        if (fOff(t, "spawnShape", e, o, fj)) em.spawnShape = rd8(o);
         if (fOff(t, "bone", e, o, fj)) em.bone = rd64(o);
         // velocity/acceleration: inline array[4] of float2
         if (fOff(t, "velocity", e, o, fj))
@@ -2493,7 +2475,7 @@ private:
         // wind (both layouts have these directly on the emitter)
         rdFloat2(t, "spawnWindEmit", e, em.spawnWindEmit);
         rdFloat2(t, "spawnWindSpeed", e, em.spawnWindSpeed);
-        if (fOff(t, "windInfluence", e, o, fj)) em.windInfluence = d_[o];
+        if (fOff(t, "windInfluence", e, o, fj)) em.windInfluence = rd8(o);
         // transform (ptr -> ModelMatrix43, 3 rows of float4)
         if (fOff(t, "transform", e, o, fj)) {
             size_t m = follow(o);
@@ -2546,7 +2528,7 @@ private:
     void parsePlane(const std::string& t, size_t p, ParticleEmitter& em) {
         em.hasPlane = true;
         size_t o; json fj;
-        if (fOff(t, "alignmentType", p, o, fj)) em.alignmentType = d_[o];
+        if (fOff(t, "alignmentType", p, o, fj)) em.alignmentType = rd8(o);
         if (fOff(t, "alignmentDir", p, o, fj)) { em.alignmentDir[0]=rdf(o); em.alignmentDir[1]=rdf(o+4); em.alignmentDir[2]=rdf(o+8); }
         rdFloat2(t, "rotationInitial", p, em.rotationInitial);
         rdFloat2(t, "rotationChange", p, em.rotationChange);
@@ -2563,10 +2545,10 @@ private:
             if (fb && !ft.empty()) {
                 size_t a2; json f2;
                 em.flipbook.present = true;
-                if (fOff(ft, "columns", fb, a2, f2)) em.flipbook.columns = d_[a2];
-                if (fOff(ft, "count", fb, a2, f2)) em.flipbook.count = d_[a2];
-                if (fOff(ft, "rows", fb, a2, f2)) em.flipbook.rows = d_[a2];
-                if (fOff(ft, "start", fb, a2, f2)) em.flipbook.start = d_[a2];
+                if (fOff(ft, "columns", fb, a2, f2)) em.flipbook.columns = rd8(a2);
+                if (fOff(ft, "count", fb, a2, f2)) em.flipbook.count = rd8(a2);
+                if (fOff(ft, "rows", fb, a2, f2)) em.flipbook.rows = rd8(a2);
+                if (fOff(ft, "start", fb, a2, f2)) em.flipbook.start = rd8(a2);
                 em.flipbook.fps = rdFloat1(ft, "fps", fb);
             }
         }
@@ -2589,7 +2571,7 @@ private:
             EffectLight L;
             size_t o; json f2;
             if (fOff(lt, "bone", e, o, f2)) L.bone = rd64(o);
-            if (fOff(lt, "color", e, o, f2)) { L.color[0]=d_[o]/255.0f; L.color[1]=d_[o+1]/255.0f; L.color[2]=d_[o+2]/255.0f; }
+            if (fOff(lt, "color", e, o, f2)) { L.color[0]=rd8(o)/255.0f; L.color[1]=rd8(o+1)/255.0f; L.color[2]=rd8(o+2)/255.0f; }
             L.intensity = rdFloat1(lt, "intensity", e, 1.0f);
             L.nearDistance = rdFloat1(lt, "nearDistance", e);
             L.farDistance = rdFloat1(lt, "farDistance", e, 1.0f);
@@ -2755,7 +2737,12 @@ private:
     void parseAnim(Model& out) {
         std::string root; uint16_t ver = 0;
         size_t anim = findChunk("ANIM", &root, &ver);
-        if (!anim) return;
+        if (!anim) {
+            // Early MODLs predate separate ANIM chunks.
+            anim = findChunk("MODL", &root, &ver);
+            size_t offset; json field;
+            if (!anim || !fieldOffset(root, "animations", offset, field)) return;
+        }
         out.anim.present = true;
         out.anim.chunkVersion = ver;
         out.anim.typeKey = root;
@@ -2791,10 +2778,18 @@ private:
                 if (fieldOffset(clipType, "token", o, f)) c.token = rd64(clip + o);
                 if (fieldOffset(clipType, "moveSpeed", o, f)) c.moveSpeed = rdf(clip + o);
                 if (fieldOffset(clipType, "visTrackData", o, f)) parseVisibility(clip + o, f, c.visibility);
-                // data (PackGrannyAnimationType*) -> raw granny blob + fixup table
-                if (fieldOffset(clipType, "data", o, f)) {
+                // Older banks use a byte array or an inline animation struct.
+                auto readData = [&](size_t at, const json& f) {
+                    if (f.value("kind", "") == "array_ptr" && f.value("element", json{}) == "byte") {
+                        uint32_t length = 0;
+                        const auto bytes = arrayAt(at, length);
+                        if (bytes && length <= n_ - bytes) {
+                            c.rawGranny.assign(d_ + bytes, d_ + bytes + length);
+                            c.grannyFileOffset = bytes;
+                        }
+                    }
                     std::string gt = f.value("type", std::string());
-                    size_t gs = clip + o, go; json gf;
+                    size_t gs = at, go; json gf;
                     if (!gt.empty() && fieldOffset(gt, "animation", go, gf)) {
                         uint32_t bn2 = 0; size_t bb = arrayAt(gs + go, bn2);
                         if (bb && bn2 && bb + bn2 <= n_) {
@@ -2807,6 +2802,15 @@ private:
                         for (uint32_t k = 0; pb && k < pn && pb + 4u*k + 4 <= n_; ++k)
                             c.fixups.push_back(rd32(pb + 4u*k));
                     }
+                };
+                if (fieldOffset(clipType, "data", o, f) || fieldOffset(clipType, "animation", o, f))
+                    readData(clip + o, f);
+                // Playable rigs can leave data empty and store their local
+                // Granny clip in animLod. Keep the original token and tracks.
+                if (c.rawGranny.empty() && fieldOffset(clipType, "animLod", o, f)) {
+                    const auto lod = follow(clip + o);
+                    const auto type = ptrTargetStruct(f);
+                    if (lod && fieldOffset(type, "data", o, f)) readData(lod + o, f);
                 }
             }
             out.anim.clips.push_back(std::move(c));
@@ -2932,12 +2936,12 @@ inline std::vector<std::string> describeFvf(uint32_t fvf, int* strideOut = nullp
         comps.emplace_back(buf);
         stride += sz;
     };
-    if (fvf & 0x1)
+    if (fvf & 0x18000001)
         add((fvf & 0x08000000) ? "Position float4" : (fvf & 0x10000000) ? "Position half3" : "Position float3",
             (fvf & 0x08000000) ? 16 : (fvf & 0x10000000) ? 6 : 12);
     if (fvf & 0x2)  add("BlendWeights", 4);
     if (fvf & 0x4)  add("BlendIndices", 4);
-    if (fvf & 0x8)  add((fvf & 0x04000000) ? "Normal packed" : "Normal float3", (fvf & 0x04000000) ? 4 : 12);
+    if (fvf & 0x04000008) add((fvf & 0x04000000) ? "Normal packed" : "Normal float3", (fvf & 0x04000000) ? 4 : 12);
     if (fvf & 0x10) add("Color BGRA", 4);
     if (fvf & 0x20) add("Tangent float3", 12);
     if (fvf & 0x40) add("Bitangent float3", 12);
@@ -2977,7 +2981,7 @@ inline std::vector<std::string> describeFvf(uint32_t fvf, int* strideOut = nullp
 //     bank's contents.
 template <class LoadModlById>
 inline int resolveAnimImports(Model& model, const json& tpl, LoadModlById&& loadById,
-                              size_t maxFiles = 64) {
+                              size_t maxFiles = 256) {
     if (model.anim.imports.empty()) return 0;
     // Token identity is what shadowing works on, so a clip WITHOUT a token
     // never shadows and is never shadowed. Animation-only files are exactly

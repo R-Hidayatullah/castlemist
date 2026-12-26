@@ -187,6 +187,7 @@ UINT game_sem_off(const char* s, UINT idx) {
     if (!std::strcmp(s, "TANGENT")) return 24;
     if (!std::strcmp(s, "BINORMAL") || !std::strcmp(s, "BITANGENT")) return 36;
     if (!std::strcmp(s, "TEXCOORD")) return 48 + 8 * (idx > 7 ? 7 : idx);
+    if (!std::strcmp(s, "COLOR")) return offsetof(GVertex, rgba);
     if (!std::strcmp(s, "BLENDINDICES")) return 112;
     if (!std::strcmp(s, "BLENDWEIGHT")) return 128;
     return 0;
@@ -396,6 +397,9 @@ static bool build_one_game_mat(const GameMaterial& c, const ModelPreview& model,
         e.SemanticName = sem[i].c_str();
         e.SemanticIndex = pd.SemanticIndex;
         e.Format = (pd.Mask <= 3) ? DXGI_FORMAT_R32G32_FLOAT : DXGI_FORMAT_R32G32B32_FLOAT;
+        if (sem[i] == "COLOR") e.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        if (sem[i] == "BLENDWEIGHT") e.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+        if (sem[i] == "BLENDINDICES") e.Format = DXGI_FORMAT_R32G32B32A32_UINT;
         e.AlignedByteOffset = game_sem_off(sem[i].c_str(), pd.SemanticIndex);
         e.InputSlotClass = D3D11_INPUT_PER_VERTEX_DATA;
         il.push_back(e);

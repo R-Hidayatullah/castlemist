@@ -171,6 +171,8 @@ ApiCatalog load_api_catalog() {
             auto name = static_cast<const wchar_t*>(sqlite3_column_text16(st, 2));
             if (!name || !*name) continue;
             if (content) catalog.names.try_emplace(ApiCatalog::key(type, id), name);
+            if (type == 35 && sqlite3_column_int64(st, 8) > 0)
+                catalog.item_skins.try_emplace(id, uint32_t(sqlite3_column_int64(st, 8)));
             auto base = uint32_t(sqlite3_column_int64(st, 3));
             if (base) {
                 auto label = static_cast<const wchar_t*>(sqlite3_column_text16(st, 9));
@@ -244,7 +246,7 @@ std::wstring archive_references(uint32_t base_id) {
     return references(base_id, sql.c_str());
 }
 
-DyeSlots default_dyes(uint32_t model_base, const std::wstring& race, uint32_t skin_id) {
+DyeSlots default_dyes(uint32_t model_base, const std::wstring& race, uint32_t skin_id, const DyeIds& colors) {
     DyeSlots slots{};
     // Use the same first skin as the list. A race override replaces the
     // entire array, including null slots. Never combine two skins' palettes.
@@ -260,7 +262,9 @@ DyeSlots default_dyes(uint32_t model_base, const std::wstring& race, uint32_t sk
             SELECT s.key AS slot, json_extract(c.dyes, '$.' || json_extract(s.value,'$.material')) AS dye
             FROM skin, json_each(coalesce(json_extract(skin.dyes,'$.overrides.' || ?2),
                                          json_extract(skin.dyes,'$.default'))) s
-            CROSS JOIN api_objects c ON c.type=9 AND c.data_id=json_extract(s.value,'$.color_id')
+            CROSS JOIN api_objects c ON c.type=9 AND c.data_id=coalesce(
+                nullif(CASE s.key WHEN 0 THEN ?4 WHEN 1 THEN ?5 WHEN 2 THEN ?6 WHEN 3 THEN ?7 END, 0),
+                json_extract(s.value,'$.color_id'))
             WHERE s.type='object' AND s.key BETWEEN 0 AND 3
         )
         SELECT slot, json_extract(dye,'$.brightness'), json_extract(dye,'$.contrast'),
@@ -272,6 +276,7 @@ DyeSlots default_dyes(uint32_t model_base, const std::wstring& race, uint32_t sk
         sqlite3_bind_int64(st, 1, model_base);
         sqlite3_bind_text16(st, 2, race.c_str(), -1, SQLITE_TRANSIENT);
         sqlite3_bind_int64(st, 3, skin_id);
+        for (int i = 0; i < 4; ++i) sqlite3_bind_int64(st, 4 + i, colors[i]);
         while (sqlite3_step(st) == SQLITE_ROW) {
             bool valid = true;
             for (int i = 1; i <= 5; ++i) {

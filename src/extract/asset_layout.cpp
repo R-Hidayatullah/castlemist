@@ -31,6 +31,14 @@ std::vector<Field> builtin(Name type) {
     if (type == "Start") return {{"token","dword"}, {"modelArray","array_ptr","Model"},
         {"position","float3"}, {"radius","float"}};
     if (type == "Model") return {{"filename","filename"}, {"flags","dword"}, {"type","dword"}, {"permutation","qword"}};
+    // AMSP v33, 64-bit. Include trailing fields in the two array strides.
+    if (type == "AMSP") return {{"cues","qword",{},3}, {"settings","ptr"}, {"handlers","array_ptr"},
+        {"metaSound","array_ptr","MetaSound"}, {"scriptRef","array_ptr","ScriptRef"}};
+    if (type == "MetaSound") return {{"tokens","qword",{},5}, {"dsp","array_ptr"}, {"attenuation","ptr"},
+        {"fileName","array_ptr","SoundFile"}, {"parameters","byte",{},254}};
+    if (type == "SoundFile") return {{"condition","qword"}, {"language","qword"}, {"volume","float"},
+        {"weight","float"}, {"fileName","filename"}, {"flags","byte4"}};
+    if (type == "ScriptRef") return {{"name","qword"}, {"fileName","filename"}};
     if (type == "emoc") return {{"Animation","array_ptr","Emote"}};
     if (type == "Emote") return {{"Token","qword"}, {"Timing","array_ptr","Timing"}};
     if (type == "Timing") return {{"ModelFile","fileref"}, {"BlendIn","float"}, {"BlendOut","float"},

@@ -209,10 +209,19 @@ void append_model_info(std::wstring& text, const ExtractedEntry& entry) {
     } else {
         text += L"Skeleton: none (static model)\r\n";
     }
+    if (m.soundScript) {
+        text += L"Sound script " + std::to_wstring(m.soundScript) + L"  (" +
+                std::to_wstring(m.soundFiles.size()) + L" linked cues)\r\n";
+        text += m.soundFiles.empty() ? L"    No available samples resolved from this script.\r\n"
+                                     : L"    Select a cue in Sound off to loop it independently of the animation.\r\n";
+    } else text += L"No linked model sound script.\r\n";
     if (m.hasAnimation) {
         std::wstring atypew(m.animationType.begin(), m.animationType.end());
-        swprintf(buf, 512, L"Animation: %zu clip(s) decoded  (ANIM v%d, %ls)\r\n", m.animClips.size(),
-                 m.animationVersion, atypew.c_str());
+        if (m.animationVersion >= 0)
+            swprintf(buf, 512, L"Animation: %zu clip(s) decoded  (v%d, %ls)\r\n", m.animClips.size(),
+                     m.animationVersion, atypew.empty() ? L"unsupported layout" : atypew.c_str());
+        else
+            swprintf(buf, 512, L"Animation: %zu clip(s) from the external rig\r\n", m.animClips.size());
         text += buf;
         int shown = 0;
         for (const castlemist::granny::Anim& c : m.animClips) {
@@ -222,9 +231,7 @@ void append_model_info(std::wstring& text, const ExtractedEntry& entry) {
             if (++shown >= 8) break;
         }
         if (m.animClips.size() > 8) text += L"    ...\r\n";
-        text += L"    Use the clip dropdown + Play to pose the skeleton.\r\n"
-                L"    (Embedded clips are usually the static \"zeropose\"; real\r\n"
-                L"     locomotion lives in separate external anim files.)\r\n";
+        text += L"    Use Emotes for matching clips, or select a clip and press Play.\r\n";
     } else {
         text += L"Animation: none embedded\r\n";
     }

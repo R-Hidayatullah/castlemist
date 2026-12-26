@@ -162,6 +162,7 @@ void layout_children(int client_w, int client_h) {
         ShowWindow(g_app->hwnd_character, character || (show_model && !show_map && !content_mode) ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_anim_combo, show_anim ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_anim_play, show_anim ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_emotes, show_anim ? SW_SHOW : SW_HIDE);
     const bool standalone = show_model && se.model && (use_bgfx || !render::scene_shown());
     const bool show_variant = standalone &&
                               SendMessageW(g_app->hwnd_model_variant, CB_GETCOUNT, 0, 0) > 1;
@@ -368,6 +369,7 @@ void layout_children(int client_w, int client_h) {
                 if (show_anim) {
                     tb.push_back({g_app->hwnd_anim_combo, 150, comboH, 0});
                     tb.push_back({g_app->hwnd_anim_play, 56, kButtonH, 0});
+                    tb.push_back({g_app->hwnd_emotes, 68, kButtonH, 0});
                 }
                 tb.push_back({g_app->hwnd_tex_fullres, 90, kButtonH, 0});
                 tb.push_back({g_app->hwnd_light_toggle, 70, kButtonH, 0});

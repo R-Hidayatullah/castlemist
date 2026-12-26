@@ -797,6 +797,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         g_app->hwnd_anim_combo =
             CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL, 0, 0, 0, 0, hwnd,
                              reinterpret_cast<HMENU>(ID_ANIM_COMBO), g_hinstance, nullptr);
+        g_app->hwnd_emotes = CreateWindowExW(0, L"BUTTON", L"Emotes", WS_CHILD | WS_TABSTOP,
+            0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(ID_EMOTES), g_hinstance, nullptr);
         g_app->hwnd_anim_play =
             CreateWindowExW(0, L"BUTTON", L"Play", WS_CHILD | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 0, 0, hwnd,
                              reinterpret_cast<HMENU>(ID_ANIM_PLAY), g_hinstance, nullptr);
@@ -1638,16 +1640,19 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                     select_model_animation(int(SendMessageW(combo, CB_GETITEMDATA, row, 0)) - 1);
             }
             return 0;
+        case ID_EMOTES: {
+            const int clip = choose_emote(g_app->hwnd_emotes, false);
+            if (clip >= 0) {
+                select_model_animation(clip);
+                SendMessageW(g_app->hwnd_anim_play, BM_SETCHECK, BST_CHECKED, 0);
+                SendMessageW(hwnd, WM_COMMAND, ID_ANIM_PLAY, 0);
+            }
+            return 0;
+        }
         case ID_ANIM_COMBO:
             if (HIWORD(wparam) == CBN_SELCHANGE) {
                 int sel = static_cast<int>(SendMessageW(g_app->hwnd_anim_combo, CB_GETCURSEL, 0, 0));
                 select_model_animation(sel - 1);
-                // Selecting the rig implies the user wants to see it.
-                if (castlemist::render::has_skeleton() && !g_app->show_skeleton) {
-                    g_app->show_skeleton = true;
-                    SendMessageW(g_app->hwnd_skel_toggle, BM_SETCHECK, BST_CHECKED, 0);
-                    castlemist::render::set_show_skeleton(true);
-                }
             }
             return 0;
         case ID_ANIM_PLAY: {
@@ -1775,7 +1780,6 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                 InvalidateRect(g_app->hwnd_model_bgfx, nullptr, FALSE);
             // Start/stop the repaint timer so idle effects keep (or stop) animating.
             update_model_timer();
-            play_model_sound();
             InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
             return 0;
         }

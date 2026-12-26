@@ -18,6 +18,11 @@
 #include "castlemist/extract/model_types.h"
 #include "castlemist/extract/pimg.h"
 
+namespace castlemist::extract {
+/// Sequence tokens from the archive's emote timing table, for matching decoded clips.
+std::vector<uint64_t> emote_tokens(Gw2Dat& dat);
+}
+
 /// @addtogroup extract
 /// @{
 

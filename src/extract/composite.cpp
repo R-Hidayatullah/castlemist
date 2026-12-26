@@ -38,15 +38,15 @@ const Component* findModel(Gw2Dat& dat, const Catalog& catalog, uint32_t base, i
 }
 
 static void dye_piece(Gw2Dat& dat, const Catalog& catalog, const Component& piece,
-                      const std::wstring& race, atex::Image& image, uint32_t skin_id, const DyeColors& colors) {
-    auto slots = db::default_dyes(get_by_base_id(dat, piece.model ? piece.model : piece.overlap), race, skin_id);
+                      const std::wstring& race, atex::Image& image, uint32_t skin_id, const DyeColors& colors, const db::DyeIds& api_dyes) {
+    auto slots = db::default_dyes(get_by_base_id(dat, piece.model ? piece.model : piece.overlap), race, skin_id, api_dyes);
     auto missing = [&] {
         return std::none_of(slots.begin(), slots.end(), [](const auto& s) { return s.has_value(); });
     };
     if (!skin_id && db::is_open() && missing()) {
         catalog.variants(piece, [&](const Component& other) {
             if (other.model != piece.model && missing())
-                slots = db::default_dyes(get_by_base_id(dat, other.model), race);
+                slots = db::default_dyes(get_by_base_id(dat, other.model), race, 0, api_dyes);
         });
     }
     std::vector<uint8_t> original;
@@ -84,7 +84,7 @@ static void dye_piece(Gw2Dat& dat, const Catalog& catalog, const Component& piec
 
 // Mesh UVs address the 1024-square composite. Source sheets include padding.
 Atlas assemble(Gw2Dat& dat, const Catalog& catalog, const Component& piece, int race,
-               int channel, uint32_t face, bool use_default_dyes, uint32_t skin_id, const DyeColors& colors) {
+               int channel, uint32_t face, bool use_default_dyes, uint32_t skin_id, const DyeColors& colors, const db::DyeIds& api_dyes) {
     Atlas out;
     if (race < 0 || race >= int(catalog.races.size()) || channel < 0 || channel > 2) return out;
     const auto& files = catalog.races[race].files;
@@ -141,7 +141,7 @@ Atlas assemble(Gw2Dat& dat, const Catalog& catalog, const Component& piece, int 
         auto rects = catalog.layouts[layer->layout][regionIndex(layer->type)];
         if (rects.empty()) continue;
         if (use_default_dyes && channel == 0 && layer == &piece && piece.type >= 8)
-            dye_piece(dat, catalog, piece, catalog.races[race].name, image, skin_id, colors);
+            dye_piece(dat, catalog, piece, catalog.races[race].name, image, skin_id, colors, api_dyes);
         // Full outfits are filed as chests but the source already uses
         // atlas coordinates for all equipment. Keep skin regions separate.
         bool outfit = layer->type == 9 && image.width == 1024 && image.height == 1024;

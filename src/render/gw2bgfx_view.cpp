@@ -335,6 +335,7 @@ struct Part {
     std::vector<granny::PoseBone> skinBinds;
     std::vector<granny::PoseXform> pose;
     granny::Anim clip;
+    float phase = 0;
     std::unordered_map<std::string, int> tracks;
     float world[16]{};
     int skipped = 0, missingTextures = 0;
@@ -885,7 +886,7 @@ const std::string& last_status() { return g.status; }
 
 namespace {
 
-void resolveRig(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
+void resolveRig(Gw2Dat& dat, const nlohmann::json& tpl, mdl::Model& model,
                 mdl::Skeleton& skel, std::vector<granny::PoseBone>& bones) {
     mdl::Model extRig;
     const mdl::Skeleton* srcSkel = &model.skeleton;
@@ -895,7 +896,10 @@ void resolveRig(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
             if (rigBase && rigBase - 1 < dat.mft_data_list.size()) {
                 std::vector<uint8_t> rigBytes = decomp(dat, rigBase - 1);
                 extRig = mdl::Extractor(rigBytes, tpl).extract();
-                if (!extRig.skeleton.bones.empty()) srcSkel = &extRig.skeleton;
+                if (!extRig.skeleton.bones.empty()) {
+                    srcSkel = &extRig.skeleton;
+                    if (model.anim.imports.empty()) model.anim.imports = std::move(extRig.anim.imports);
+                }
             }
         } catch (const std::exception&) { /* no rig: draw unskinned */ }
     }
@@ -1354,6 +1358,7 @@ void orderDraws() {
     g.hasParticles = false;
     g.skinnedDraws = g.rigidDraws = 0;
     auto append = [](Part& part) {
+        g.timeDependent |= part.clip.valid && part.clip.duration > 0;
         auto time = [](const auto& u) { return u.name == "Time"; };
         for (auto& d : part.draws) {
             g.ordered.emplace_back(&part, &d);
@@ -1447,7 +1452,7 @@ void buildAtlas(Gw2Dat& dat, Part& part, const detail::Component& piece, int rac
         if ((channel == 0 && part.item.baseAtlas) || (channel == 1 && part.item.normalAtlas)) continue;
         auto layer = extract::composite::assemble(dat, *g.catalog, piece, race, channel,
                                                   equipped(Slot::Face).fileId, part.item.color == CLR_INVALID,
-                                                  part.item.skinId, part.item.dyes);
+                                                  part.item.skinId, part.item.dyes, part.item.apiDyes);
         auto& atlas = layer.texture.rgba;
         if (atlas.empty()) continue;
         trace(" composite %s file %u channel %d base %u\n", detail::componentName(piece.token).c_str(),
@@ -2087,7 +2092,9 @@ void render() {
         float socket[16], inverseGrip[16];
         const float* grip = p->grip < 0 ? nullptr : p->bones[p->grip].invWorld;
         if (p->clip.valid) {
-            const float t = p->clip.duration > 0 ? std::fmod(g.animTime, p->clip.duration) : 0;
+            // The held item's visibility keys and skeleton use its own clip duration.
+            const float t = p->clip.duration > 0 ? std::fmod(posed ? g.animTime : time, p->clip.duration) : 0;
+            p->phase = p->clip.duration > 0 ? t / p->clip.duration : 0;
             granny::composePose(p->bones, &p->clip, t, p->pose, &p->tracks);
             if (p->grip >= 0) {
                 float animatedGrip[16];
@@ -2106,7 +2113,7 @@ void render() {
 
     if (g.hasParticles) {
         if (g.body) advanceParticles(*g.body, dt, phase);
-        for (auto& [slot, part] : g.parts) advanceParticles(*part, dt, phase);
+        for (auto& [slot, part] : g.parts) advanceParticles(*part, dt, part->phase);
     }
     const bool inspect = g.mode <= CharacterMode::Wireframe;
     const bool captureScene = !inspect && std::any_of(g.ordered.begin(), g.ordered.end(), [](const auto& pair) {
@@ -2117,7 +2124,7 @@ void render() {
         const Draw& d = *draw;
         if (!d.visible || (d.samplesScene && !captureScene)) continue;
         if (d.particles && (g.mode == CharacterMode::Plain || g.mode == CharacterMode::Wireframe)) continue;
-        if (!d.particles && !part->overrides.shown(uint32_t(d.meshIndex), d.visBone, activeVisibility(*part), phase))
+        if (!d.particles && !part->overrides.shown(uint32_t(d.meshIndex), d.visBone, activeVisibility(*part), part == g.body.get() ? phase : part->phase))
             continue;
         const bool attached = part->socket >= 0;
         const float* world = attached ? part->world : g.world;

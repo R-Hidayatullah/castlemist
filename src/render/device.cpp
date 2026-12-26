@@ -306,8 +306,9 @@ bool init_pipeline() {
                 {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,       0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
                 {"TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT,       0, 20, D3D11_INPUT_PER_VERTEX_DATA, 0},
                 {"COLOR",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 28, D3D11_INPUT_PER_VERTEX_DATA, 0},
+                {"TEXCOORD", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 44, D3D11_INPUT_PER_VERTEX_DATA, 0},
             };
-            g_dev->CreateInputLayout(il, 4, pvsb->GetBufferPointer(), pvsb->GetBufferSize(), &g_partIl);
+            g_dev->CreateInputLayout(il, 5, pvsb->GetBufferPointer(), pvsb->GetBufferSize(), &g_partIl);
         }
         D3D11_BUFFER_DESC cbd{};
         cbd.Usage = D3D11_USAGE_DYNAMIC; cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
