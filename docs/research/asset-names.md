@@ -86,7 +86,9 @@ objects and look for a repeated offset whose dword resolves to the matching
 name. Thousands of distinct records agreed at +104 for skins and +128 for
 items. This also verified types omitted from the importer, including guild
 upgrades (+48), homestead decorations (+144) and traits (+100). See
-[`name_offset`](../../src/core/content_pack.cpp) for all 20 mappings.
+[`name_offset`](../../src/core/content_pack.cpp) for the mappings. The
+[NPC browser](gw2-npc-browser.md) also verifies species names at +404
+using readable STRS records and their adjacent descriptions.
 Offsets are empirical for this build's 64-bit cntc layout. Recheck them
 after schema changes. Other integers in a record often happen to resolve
 to unrelated text.

@@ -5,10 +5,20 @@ Tools > NPC Browser operates on an open DAT and its completed, matching SQLite i
 ## Workflow
 
 1. Select Scan current DAT. Enable Include cinematic GUID matches to scan supported CINP scenes (this may take substantially longer).
-2. Filter species by UID, serialized GUID, local fixup label, direct File ID or asset type. Select a species to list direct asset references and matching cinematic resources. Open selected uses the existing main asset browser/renderer, not a new character renderer.
+2. **NPC name** shows readable names first, alphabetically. Check **Named only** to hide unresolved rows. Change the text slot to look up names in another language. Filter by name, model hint, UID, serialized GUID, internal label, direct File ID or asset type. Select a species to see its GUID, labels, name text ID, STRS source, direct assets and matching scenes. **Open selected** uses the main asset browser.
 3. Scene lines are grouped by scene, not attributed to a character. Select an unassigned scene line with a nonzero Voice ID, select a bank slot and click Find voice. The first 500 scene lines per species are shown; open the scene for its existing cinematic preview.
 4. Alternatively switch to Text / Voice, choose a text slot, enter a global text ID, NPC text chat link (header 03) or raw UTF-16 substring and Search / Filter. The NPC text chat link describes text, not a spawn or species. Packed/locked text can be looked up by ID, but is not searched by substring. Open its STRS source to use the existing string/key preview.
 5. Select a text result and Find voice, or type `voice:12345` and click Find voice for an exact Voice ID lookup. Choose the raw ABIX bank slot. Select a resolved clip and Play clip. The existing single-clip audio player is shared with the main preview. Stop audio stops that player. Opening a bank uses the ordinary asset browser. Search and voice result lists cap at 500. Species list caps at 10,000 displayed rows (filter to narrow it).
+
+### How the name column works
+
+The species name is a global text ID at byte offset +404 in the tested 64-bit type 67 record. The adjacent +400 field can contain a description. For example, UID 11 has text ID 598630 at +404, which resolves to **Mordrem Husk** in English, while +400 describes its abilities. The browser reads each required STRS page once using the selected manifest slot. It omits plural markup such as `[s]` and `[pl:"Bunnies"]` from the singular name. The text preview retains the original string.
+
+- **[Name locked]** means the packed name could not be read with the currently loaded string keys. If you have keys for these strings, use **File > Load String Keys** and rescan.
+- **[No name]** means there is no name text ID. **[Name unavailable]** means the ID has no readable entry in the selected language, or the manifest or file is unavailable.
+- **Model hint** comes from the main browser's optional asset catalog. Different NPCs can share that asset. GUIDs and local labels remain searchable even when a name is missing.
+
+The local DAT scan on 2026-12-26 found 23,692 definitions. Of those, 963 had raw English names, 21,676 had packed names and 1,053 had no name ID. Coverage depends on the archive, language and loaded keys.
 
 ## Client evidence
 
@@ -41,6 +51,8 @@ Static inspection of the previously uploaded `Gw2-64(4).exe`, MD5 `9386702d531c8
 
 ## Limits and tests
 
-This is a first offline **species and dialogue research browser**, not a complete NPC encyclopedia. Exact NPC display-name schema, per-spawn appearance/equipment/dyes, composite token resolution, NPC-to-speaker association, behavior and live state remain unknown. Search reads raw UTF-16 only; does not use the mutable global key cache. Unsupported versions and failed banks are counted; results can be incomplete. Full bank scans can be slow, and DAT timestamps/size are a change guard rather than cryptographic identity. No new external libraries or API dependency.
+The browser lists species definitions. Individual spawn names, appearance, equipment, dyes, composite tokens, speakers, behavior and live state remain unresolved. The species filter searches the displayed names. Text / Voice substring search reads raw UTF-16 only. Unsupported versions and failed banks are counted. Full bank scans can be slow, and DAT timestamps and size are a change guard. No external API is required.
 
-Run `cm_test_core.exe npc` and `cm_test_db.exe npc`. Synthetic fixtures exercise both PF pointer widths, type-filtered content, shared tables, scene GUID matches and scene lines, text and voice ID resolution, bank slot selection, exact clip payload, corrupt pointers, stale index and cancellation. Actual retail DAT and Windows GUI/audio smoke testing remain required.
+Run `cm_test_core.exe npc` and `cm_test_db.exe npc`. Synthetic fixtures exercise both PF pointer widths, species name offsets and record boundaries, language selection, locked names, shared tables, scene GUID matches and scene lines, text and voice ID resolution, bank slot selection, exact clip payload, corrupt pointers, stale index and cancellation.
+
+For a Windows smoke test on the measured DAT, filter for `Mordrem Husk`, select UID 11 and check that its name row shows text ID 598630. Filter by its GUID, change text slot 0 to slot 2 and check that the same entry displays **Enveloppe mordrem**. Switching back should restore the English name.

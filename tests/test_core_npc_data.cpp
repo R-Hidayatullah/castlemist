@@ -10,7 +10,11 @@ CM_TEST(npc, species_filter_retains_empty_reference_records_and_guid){
     auto b=f::content();auto c=castlemist::core::read_content_pack(b,true,false,species_type);
     CHECK(c.valid);CHECK_EQ(c.records.size(),size_t(2));CHECK_EQ(c.records[0].uid,123u);
     CHECK_EQ(c.records[1].uid,125u);CHECK(c.records[1].file_indices.empty());CHECK_EQ(c.records[0].guid[0],1);CHECK_EQ(c.records[1].guid[0],3);
-    CHECK_EQ(c.files[0],101u);CHECK_EQ(c.records[0].file_indices[0],0u);CHECK_EQ(c.records[0].name_text_id,0u);
+    CHECK_EQ(c.files[0],101u);CHECK_EQ(c.records[0].file_indices[0],0u);
+    CHECK_EQ(c.records[0].name_text_id,2u);CHECK_EQ(c.records[1].name_text_id,1u);
+    auto short_pack=castlemist::core::read_content_pack(f::content(404),true,false,species_type);
+    CHECK_EQ(short_pack.records.size(),size_t(2));
+    CHECK_EQ(short_pack.records[0].name_text_id,0u); // +404 starts the next GUID
     CHECK_EQ(guid_hex(c.records[0].guid),std::string("01000000000000000000000000000000"));
     f::le(b,28+200+16,66);auto bad=castlemist::core::read_content_pack(b,true,false,species_type);CHECK_EQ(bad.skipped_records,size_t(1));CHECK_EQ(bad.records.size(),size_t(1));
 }

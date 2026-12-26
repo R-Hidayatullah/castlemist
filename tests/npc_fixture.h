@@ -2,6 +2,7 @@
 // Synthetic versioned packfiles. No copied retail game data.
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 namespace npc_fixture {
 using Blob=std::vector<uint8_t>;
@@ -14,11 +15,18 @@ inline Blob pack(const char* kind,const char* chunk,int ver,int width,const Blob
     std::memcpy(b.data()+8,kind,4);std::memcpy(b.data()+12,chunk,4);le(b,16,b.size()-20);le(b,20,ver,2);le(b,22,16,2);
     std::memcpy(b.data()+28,payload.data(),payload.size());return b;
 }
-inline Blob content(){
+inline Blob content(uint32_t stride=408){
     constexpr size_t table=136,index=148,fixup=196,data=200;
-    Blob b(data+3*64);arr(b,4+2*12,1,table,8);ptr(b,table,144,8);ref(b,144,101);
-    arr(b,4+3*12,3,index,8);arr(b,4+6*12,1,fixup,8);arr(b,4+10*12,3*64,data,8);
-    for(int i=0;i<3;++i){uint32_t type=i==1?66:67;le(b,index+16*i,type);le(b,index+16*i+4,64*i);le(b,data+64*i+16,type);le(b,data+64*i+20,123+i);b[data+64*i]=uint8_t(1+i);}
+    Blob b(data+3*stride);arr(b,4+2*12,1,table,8);ptr(b,table,144,8);ref(b,144,101);
+    arr(b,4+3*12,3,index,8);arr(b,4+6*12,1,fixup,8);arr(b,4+10*12,3*stride,data,8);
+    for(int i=0;i<3;++i){
+        uint32_t type=i==1?66:67;
+        const size_t p=data+stride*i;
+        le(b,index+16*i,type);le(b,index+16*i+4,stride*i);
+        le(b,p+16,type);le(b,p+20,123+i);le(b,p+40,700+i);b[p]=uint8_t(1+i);
+        if(stride>=404)le(b,p+400,99);
+        if(stride>=408)le(b,p+404,i==0?2:1);
+    }
     le(b,fixup,48);le(b,data+48,0);return pack("cntc","Main",1,8,b);
 }
 inline Blob manifest(int w=4){
@@ -42,4 +50,12 @@ inline Blob scene(int ver=36,int w=4){
     return pack("CINP","CSCN",ver,w,b);
 }
 inline Blob strings(){Blob b(4+12+8);std::memcpy(b.data(),"strs",4);le(b,4,12,2);b[8]=16;le(b,10,'H',2);le(b,12,'i',2);le(b,16,8,2);le(b,18,1,2);b[20]=7;return b;}
+inline Blob localized_strings(){
+    // Slot 0 is blank. Slot 1 is a readable name in the second language.
+    std::u16string name=u"\u00c9claireur[s]";
+    Blob b(10+8+2*name.size());std::memcpy(b.data(),"strs",4);
+    le(b,4,6,2);b[8]=16;le(b,10,b.size()-10,2);b[14]=16;
+    for(size_t i=0;i<name.size();++i)le(b,16+2*i,name[i],2);
+    return b;
+}
 } // namespace npc_fixture

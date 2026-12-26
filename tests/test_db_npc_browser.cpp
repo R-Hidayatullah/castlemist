@@ -20,7 +20,7 @@ void fixture(const std::filesystem::path& dat,const std::filesystem::path& index
     auto row=[&](uint32_t base,size_t offset,uint32_t size,uint8_t flags,uint32_t crc){size_t p=mft+24*base;f::le(b,p,offset,8);f::le(b,p+8,size);b[p+14]=flags;f::le(b,p+20,crc);};
     std::vector<std::tuple<uint32_t,const char*,f::Blob>> files={
         {castlemist::core::content_root_file_id,"cntc",f::content()},{101,"MODL",{1,2,3}},
-        {102,"strs",f::strings()},{103,"strs",f::strings()},{104,"strs",f::strings()},
+        {102,"strs",f::strings()},{103,"strs",f::strings()},{104,"strs",f::localized_strings()},
         {105,"ABNK",f::bank()},{106,"ASND",f::bank(0,4,true)},{107,"txtm",f::manifest()},
         {108,"txtv",f::voice_map()},{109,"ABIX",f::banks()},{110,"CINP",f::scene()}};
     auto p=b.size();b.resize(p+files.size()*8);row(2,p,uint32_t(files.size()*8),0,0);
@@ -49,4 +49,35 @@ CM_TEST(npc, rejects_stale_index_and_cancellation){
     Temp t;auto dat=t.path/"Gw2.dat",index=t.path/"index.db";fixture(dat,index);
     std::atomic<bool> cancelled{true};CHECK(rejects([&]{scan(dat.string(),index,false,{},&cancelled);}));
     sqlite3* db=nullptr;CHECK_EQ(sqlite3_open(index.string().c_str(),&db),SQLITE_OK);CHECK_EQ(sqlite3_exec(db,"UPDATE entries SET crc=crc+1 WHERE base_id=17",nullptr,nullptr,nullptr),SQLITE_OK);sqlite3_close(db);CHECK(rejects([&]{scan(dat.string(),index,false);}));
+}
+CM_TEST(npc, species_names_use_the_global_text_id_and_selected_language){
+    Temp t;auto dat=t.path/"Gw2.dat",index=t.path/"index.db";fixture(dat,index);
+    auto c=scan(dat.string(),index,false);
+    CHECK_EQ(c.species[0].name_text_id,2u);
+    CHECK_EQ(c.species[0].data_id,700u);
+    const auto& first=c.names.get(c.species[0].name_text_id);
+    CHECK(first.text==L"Hi");CHECK(!first.locked);CHECK_EQ(first.source.file_id,103u);
+    const auto& second=c.names.get(c.species[1].name_text_id);
+    CHECK(second.locked);CHECK(second.text.empty());CHECK_EQ(second.source.file_id,102u);
+    CHECK(c.names.get(0).text.empty());
+
+    auto translated=load_names(c,1);
+    CHECK_EQ(translated.slot,size_t(1));CHECK_EQ(translated.get(1).source.file_id,104u);
+    CHECK(translated.get(1).text==L"\u00c9claireur");
+    CHECK(translated.get(2).text.empty()); // no such file in this language
+    CHECK(rejects([&]{load_names(c,2);}));
+
+    c.species.push_back(c.species[1]); // shared title, one lookup
+    int calls=0;
+    auto names=load_names(c,0,{},nullptr,[&](const uint8_t*,size_t,long long base,uint32_t slot){
+        ++calls; CHECK_EQ(base,0ll);CHECK_EQ(slot,1u);
+        return std::wstring(L"Scout[pl:\"Scouts\"] of the Vale");
+    });
+    CHECK_EQ(calls,1);CHECK(!names.get(1).locked);
+    CHECK(names.get(1).text==L"Scout of the Vale");
+    std::atomic<bool> cancelled{true};
+    CHECK(rejects([&]{load_names(c,0,{},&cancelled);}));
+    c.manifest.languages[0][1]=101; // wrong container does not abort the scan
+    CHECK_EQ(load_names(c,0).skipped,size_t(1));
+    c.manifest={};CHECK(rejects([&]{load_names(c,0);}));
 }

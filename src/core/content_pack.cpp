@@ -7,7 +7,7 @@
 namespace castlemist::core {
 namespace {
 // Offsets in the serialized 64-bit content object, measured against English
-// API names. See docs/research/asset-names.md. Never guess from an arbitrary
+// names. See docs/research/asset-names.md. Never guess from an arbitrary
 // in-range dword: file indices, fixups and public IDs overlap the text ID space.
 size_t name_offset(uint32_t type) {
     switch (type) {
@@ -25,6 +25,7 @@ size_t name_offset(uint32_t type) {
     case 54: return 64;   // PvP amulet
     case 64: return 52;   // skill
     case 66: return 104;  // skin
+    case 67: return 404;  // species name (+400 is the description)
     case 75: return 80;   // mastery
     case 77: return 100;  // trait
     case 81: return 56;   // WvW ability

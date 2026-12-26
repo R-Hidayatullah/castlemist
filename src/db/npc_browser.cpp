@@ -73,12 +73,89 @@ std::vector<uint32_t> voice_ids(const Catalog& c,uint32_t id) {
     for(;it!=c.voices.end() && it->text_id==id;++it) out.push_back(it->voice_id);
     return out;
 }
+
+// A species row denotes one creature. Leave other formatting and the raw
+// Text / Voice results untouched, including unrecognized or incomplete tags.
+std::wstring singular_name(std::wstring text) {
+    size_t pos=0;
+    while ((pos=text.find(L'[',pos))!=std::wstring::npos) {
+        if (text.compare(pos,3,L"[s]")==0) {
+            text.erase(pos,3);
+        } else if (text.compare(pos,5,L"[pl:\"")==0) {
+            auto end=text.find(L'"',pos+5);
+            if (end!=std::wstring::npos && end+1<text.size() && text[end+1]==L']')
+                text.erase(pos,end+2-pos);
+            else ++pos;
+        } else ++pos;
+    }
+    return text;
+}
+
+SpeciesNames read_names(Gw2Dat& dat,const Catalog& c,size_t slot,const Progress& p,
+                        const std::atomic<bool>* cancel,const PackedTextReader& packed) {
+    SpeciesNames out;
+    out.slot=slot;
+    const auto span=c.manifest.span;
+    if (!span || slot>=c.manifest.languages.size()) return out;
+    for (const auto& s:c.species)
+        if (s.name_text_id) out.by_text_id.try_emplace(s.name_text_id);
+
+    // Sorting by global text ID groups duplicate names and STRS pages. Only
+    // keep one decoded page in memory, even for a complete retail archive.
+    auto next=out.by_text_id.begin();
+    size_t done=0;
+    while (next!=out.by_text_id.end()) {
+        report(p,cancel,"Reading NPC names",done,out.by_text_id.size());
+        const auto page=next->first/span;
+        const auto fid=c.manifest.file_for(next->first,slot);
+        AssetRef source;
+        std::vector<uint8_t> bytes;
+        std::vector<TextRecord> rows;
+        if (fid) {
+            source=asset(dat,fid);
+            source.kind="strs";
+            try {
+                bytes=read(dat,source.base_id);
+                rows=read_raw_strings(bytes,span);
+            } catch (const std::runtime_error&) { ++out.skipped; }
+        } else ++out.skipped;
+        while (next!=out.by_text_id.end() && next->first/span==page) {
+            auto& [id,name]=*next++;
+            ++done;
+            name.source=source;
+            const auto index=id%span;
+            if (index>=rows.size()) continue;
+            auto& row=rows[index];
+            if (row.locked && packed)
+                row.text=packed(bytes.data(),bytes.size(),id-index,index);
+            name.locked=row.locked && row.text.empty();
+            name.text=singular_name(std::move(row.text));
+        }
+    }
+    return out;
+}
+}
+const SpeciesName& SpeciesNames::get(uint32_t text_id) const {
+    static const SpeciesName missing;
+    auto it=by_text_id.find(text_id);
+    return it==by_text_id.end()?missing:it->second;
+}
+SpeciesNames load_names(const Catalog& c,size_t slot,const Progress& p,
+                        const std::atomic<bool>* cancel,const PackedTextReader& packed) {
+    require(c.manifest.span && slot<c.manifest.languages.size() && !c.manifest.languages[slot].empty(),
+            "No text files in this slot");
+    check(cancel);
+    auto dat=reopen(c);
+    auto names=read_names(dat,c,slot,p,cancel,packed);
+    check(cancel); verify(c);
+    return names;
 }
 bool current(const Catalog& c,const std::string& path) noexcept {
     try { return c.path==path && std::filesystem::last_write_time(path)==c.stamp && std::filesystem::file_size(path)==c.archive_size; }
     catch(...) { return false; }
 }
-Catalog scan(const std::string& path,const std::filesystem::path& index,bool scenes,const Progress& p,const std::atomic<bool>* cancel) {
+Catalog scan(const std::string& path,const std::filesystem::path& index,bool scenes,const Progress& p,
+             const std::atomic<bool>* cancel,const PackedTextReader& packed) {
     Catalog c; c.path=path; c.stamp=std::filesystem::last_write_time(path); c.archive_size=std::filesystem::file_size(path);
     report(p,cancel,"Reading DAT MFT",0,0); Gw2Dat dat; load_dat_file(dat,path);
     auto kinds=index_kinds(dat,index,c,p,cancel);
@@ -104,6 +181,7 @@ Catalog scan(const std::string& path,const std::filesystem::path& index,bool sce
                 auto& files=pack.files.empty()?root_files:pack.files;
                 for(auto& r:pack.records) {
                     Species s; s.uid=r.uid; s.guid=r.guid; s.source=source(dat,base,"cntc"); s.labels=std::move(r.strings);
+                    s.data_id=r.data_id; s.name_text_id=r.name_text_id;
                     std::vector<uint32_t> refs;
                     for(auto ix:r.file_indices) { if(ix>=files.size() || !files[ix]) {++c.unresolved; continue;} refs.push_back(files[ix]); }
                     unique(refs);
@@ -123,6 +201,7 @@ Catalog scan(const std::string& path,const std::filesystem::path& index,bool sce
         } catch(const std::runtime_error&) { ++c.skipped; }
     }
     if(c.ambiguous_manifest) c.manifest={}; // never choose an arbitrary conflicting manifest
+    c.names=read_names(dat,c,0,p,cancel,packed);
     std::sort(c.voices.begin(),c.voices.end(),[](auto a,auto b){return std::tie(a.text_id,a.voice_id)<std::tie(b.text_id,b.voice_id);});
     c.voices.erase(std::unique(c.voices.begin(),c.voices.end(),[](auto a,auto b){return a.text_id==b.text_id && a.voice_id==b.voice_id;}),c.voices.end());
     for(auto& v:c.banks) unique(v);

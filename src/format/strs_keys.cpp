@@ -3,11 +3,14 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <mutex>
 #include <unordered_map>
 
 namespace castlemist::skeys {
 namespace {
 
+// The NPC scan can read individual records while the UI imports more keys.
+std::mutex keys_mutex;
 std::unordered_map<uint32_t, uint64_t>  g_keys;      // textId -> 8-byte password
 std::unordered_map<uint32_t, long long> g_textbase;  // fileId -> baseTextId
 
@@ -109,6 +112,7 @@ long parse_csv(const std::wstring& path, F&& cb) {
 } // namespace
 
 long load_keys(const std::wstring& path) {
+    std::lock_guard lock(keys_mutex);
     long r = parse_csv(path, [](const char* a, const char* b) {
         uint32_t id = static_cast<uint32_t>(strtoul(a, nullptr, 10));
         uint64_t key = strtoull(b, nullptr, 16);
@@ -124,8 +128,8 @@ long load_textbase(const std::wstring& path) {
     });
 }
 
-bool   keys_ready()     { return !g_keys.empty(); }
-size_t key_count()      { return g_keys.size(); }
+bool   keys_ready()     { return key_count()!=0; }
+size_t key_count()      { std::lock_guard lock(keys_mutex); return g_keys.size(); }
 bool   textbase_ready() { return !g_textbase.empty(); }
 
 long long base_for_fileids(const std::vector<uint32_t>& file_ids) {
@@ -137,6 +141,7 @@ long long base_for_fileids(const std::vector<uint32_t>& file_ids) {
 }
 
 std::vector<castlemist::strs::Record> records(const uint8_t* data, size_t size, long long baseTextId) {
+    std::lock_guard lock(keys_mutex);
     std::vector<castlemist::strs::Record> recs = castlemist::strs::records(data, size);
     if (size < 4 || std::memcmp(data, "strs", 4) != 0) return recs;
     // Walk the payloads again in lockstep so packed records can be decrypted.
@@ -175,6 +180,7 @@ uint32_t fileid_for_textid(long long textId) {
 }
 
 std::wstring decode_record_text(const uint8_t* data, size_t size, long long baseTextId, uint32_t target) {
+    std::lock_guard lock(keys_mutex);
     if (size < 4 || std::memcmp(data, "strs", 4) != 0) return {};
     size_t off = 4; uint32_t index = 0;
     while (off + 6 <= size) {
@@ -207,6 +213,7 @@ std::wstring decode_record_text(const uint8_t* data, size_t size, long long base
 }
 
 std::wstring decode(const uint8_t* data, size_t size, long long baseTextId) {
+    std::lock_guard lock(keys_mutex);
     if (size < 4 || std::memcmp(data, "strs", 4) != 0) return L"(not a strs container)";
     std::wstring out;
     wchar_t line[160];

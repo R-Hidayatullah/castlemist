@@ -3,6 +3,7 @@
 #include <atomic>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 
 namespace castlemist::npc {
@@ -16,11 +17,24 @@ struct SceneRef {
 };
 struct Species {
     uint32_t uid=0;
+    uint32_t data_id=0, name_text_id=0;
     Guid guid{};
     AssetRef source;
     std::vector<std::string> labels; // local fixup strings, not verified names
     std::vector<AssetRef> assets;
     std::vector<SceneRef> scenes;
+};
+// Optional reader supplied by the UI for packed slots with already loaded keys.
+using PackedTextReader = std::function<std::wstring(const uint8_t*, size_t, long long, uint32_t)>;
+struct SpeciesName {
+    std::wstring text;
+    AssetRef source;
+    bool locked=false;
+};
+struct SpeciesNames {
+    size_t slot=0, skipped=0;
+    std::map<uint32_t, SpeciesName> by_text_id;
+    const SpeciesName& get(uint32_t text_id) const;
 };
 struct Catalog {
     std::string path;
@@ -28,6 +42,7 @@ struct Catalog {
     uint64_t archive_size=0;
     std::vector<Species> species;
     TextManifest manifest;
+    SpeciesNames names;
     bool ambiguous_manifest=false;
     std::vector<VoiceMapping> voices;
     std::vector<std::vector<uint32_t>> banks;
@@ -44,7 +59,11 @@ struct TextResults { std::vector<TextHit> rows; size_t locked=0, skipped=0; bool
 struct VoiceHit { AssetRef source; uint32_t voice_id=0, record=0; size_t size=0; };
 struct VoiceResults { std::vector<VoiceHit> rows; size_t skipped=0; bool limited=false; };
 Catalog scan(const std::string& dat, const std::filesystem::path& index, bool scenes,
-             const Progress& progress={}, const std::atomic<bool>* cancel=nullptr);
+             const Progress& progress={}, const std::atomic<bool>* cancel=nullptr,
+             const PackedTextReader& packed={});
+// Scan loads text slot zero. Switching languages only reads the required STRS files.
+SpeciesNames load_names(const Catalog& c, size_t slot, const Progress& progress={},
+                        const std::atomic<bool>* cancel=nullptr, const PackedTextReader& packed={});
 bool current(const Catalog& c, const std::string& path) noexcept;
 // Lookup exact text ID or search raw, readable strings in one manifest slot.
 TextResults search_text(const Catalog& c, size_t slot, const std::wstring& query,

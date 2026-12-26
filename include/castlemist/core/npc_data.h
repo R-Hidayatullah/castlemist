@@ -1,7 +1,7 @@
 #pragma once
 
 // Versioned, bounded readers for the client-reflected NPC-adjacent data.
-// No guesses about a species display-name offset or dialogue speaker ownership.
+// Scene text resources do not establish dialogue speaker ownership.
 #include <array>
 #include <cstdint>
 #include <string>
