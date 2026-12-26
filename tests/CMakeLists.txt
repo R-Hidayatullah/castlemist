@@ -98,7 +98,7 @@ if (CASTLEMIST_BUILD_TOOLS)
 endif()
 
 castlemist_add_test(db
-    SOURCES test_db_index.cpp
+    SOURCES test_db_index.cpp test_db_update_tracker.cpp
     DEPS    castlemist::db ext::sqlite)
 
 castlemist_add_test(media

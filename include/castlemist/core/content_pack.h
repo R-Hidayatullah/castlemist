@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -16,15 +17,20 @@ struct ContentRecord {
     std::vector<std::string> strings;
     // Global txtm ID, independent of the pack's local string fixups.
     uint32_t name_text_id = 0;
+    // Opt-in snapshot fingerprint of serialized object bytes (file-index
+    // fixups are zeroed; resolved File IDs are compared separately).
+    uint64_t snapshot_hash = 0;
 };
 
 struct ContentPack {
     bool valid = false;
     std::vector<uint32_t> files; // present only on the root pack
     std::vector<ContentRecord> records;
+    size_t skipped_records = 0;
 };
 
-ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strings = false);
+ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strings = false,
+                              bool snapshot_records = false);
 std::vector<uint32_t> content_files(const std::vector<uint8_t>& bytes);
 
 } // namespace castlemist::core

@@ -185,3 +185,15 @@ CM_TEST(chatlink, report_mentions_the_type_and_the_primary_id) {
     CHECK(r.find("Skill") != std::string::npos);
     CHECK(r.find("42") != std::string::npos);
 }
+
+CM_TEST(chatlink, encodes_plain_item_skin_and_outfit_links) {
+    CHECK_EQ(encode_basic(0x02,23040),std::string("[&AgEAWgAA]"));
+    for (auto header : {0x02,0x0A,0x0B}) {
+        for (uint32_t id : {1u,65536u,0xFFFFFFu}) {
+            auto d=decode(encode_basic(uint8_t(header),id));
+            CHECK(d.ok);CHECK_EQ(d.header,uint8_t(header));CHECK_EQ(d.primary_id,id);
+        }
+    }
+    CHECK(encode_basic(0x02,0).empty());CHECK(encode_basic(0x02,0x1000000).empty());
+    CHECK(encode_basic(0x06,1).empty());
+}

@@ -86,7 +86,7 @@ std::vector<uint32_t> content_files(const std::vector<uint8_t>& bytes) {
     return files;
 }
 
-ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strings) {
+ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strings, bool snapshot_records) {
     Main m(bytes);
     Array index, files, offsets, strings, data;
     ContentPack pack;
@@ -112,7 +112,10 @@ ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strin
     for (size_t i = 0; i < objects.size(); ++i) {
         const auto [o, type] = objects[i];
         uint32_t end = i + 1 < objects.size() ? objects[i + 1].first : data.count;
-        if (end > data.count || o >= end || end - o < 24) continue;
+        if (end > data.count || o >= end || end - o < 24) {
+            ++pack.skipped_records;
+            continue;
+        }
         const size_t p = data.start + o;
         ContentRecord rec{type, r.u32(p + 20), end - o >= 44 ? r.u32(p + 40) : 0, {}, {}};
         if (auto off = name_offset(type); off && off + 4 <= end - o && r.u32(p + 16) == type)
@@ -131,7 +134,21 @@ ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strin
             }
             if (!label.empty()) rec.strings.push_back(std::move(label));
         }
-        if (!rec.file_indices.empty() || !rec.strings.empty()) pack.records.push_back(std::move(rec));
+        if (snapshot_records) {
+            // FNV-1a over the serialized data, excluding shared-table indices.
+            // Do not confuse a reordering of fileRefs with a changed object.
+            uint64_t hash = 14695981039346656037ull;
+            auto f = std::lower_bound(fi.begin(), fi.end(), o);
+            for (uint32_t at = o; at < end; ++at) {
+                while (f != fi.end() && uint64_t(*f) + 4 <= at) ++f;
+                const bool fixup = f != fi.end() && *f <= at && *f <= end - 4;
+                hash ^= fixup ? uint8_t{0} : bytes[data.start + at];
+                hash *= 1099511628211ull;
+            }
+            rec.snapshot_hash = hash;
+        }
+        if (snapshot_records || !rec.file_indices.empty() || !rec.strings.empty())
+            pack.records.push_back(std::move(rec));
     }
     pack.valid = true;
     return pack;

@@ -184,7 +184,7 @@ void parse_u16_slots(Decoded& d, const char* what) {
     for (size_t i = 0; i < n; ++i) {
         uint16_t v = static_cast<uint16_t>(rd_le(d.raw, 1 + 2 * i, 2, ok));
         if (!ok) break;
-        char lbl[24];
+        char lbl[32];
         std::snprintf(lbl, sizeof(lbl), "slot[%zu]", i);
         add(d, lbl, v);
     }
@@ -196,7 +196,8 @@ void parse_u16_slots(Decoded& d, const char* what) {
 std::vector<uint8_t> base64_decode(const std::string& in) {
     static const std::array<uint8_t, 256> rev = build_rev();
     std::vector<uint8_t> out;
-    int bits = 0, acc = 0;
+    int bits = 0;
+    uint32_t acc = 0;
     for (unsigned char c : in) {
         if (c == '=') break;
         uint8_t v = rev[c];
@@ -209,6 +210,27 @@ std::vector<uint8_t> base64_decode(const std::string& in) {
         }
     }
     return out;
+}
+
+std::string encode_basic(uint8_t header, uint32_t id) {
+    if ((header != 0x02 && header != 0x0A && header != 0x0B) || !id || id > 0xFFFFFF)
+        return {};
+    std::vector<uint8_t> raw{header};
+    if (header == 0x02) raw.push_back(1);
+    for (unsigned i = 0; i < 3; ++i) raw.push_back(static_cast<uint8_t>(id >> (8 * i)));
+    raw.push_back(0);
+    constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string result = "[&";
+    for (size_t i = 0; i < raw.size(); i += 3) {
+        uint32_t value = uint32_t(raw[i]) << 16;
+        if (i + 1 < raw.size()) value |= uint32_t(raw[i + 1]) << 8;
+        if (i + 2 < raw.size()) value |= raw[i + 2];
+        result += alphabet[(value >> 18) & 63];
+        result += alphabet[(value >> 12) & 63];
+        result += i + 1 < raw.size() ? alphabet[(value >> 6) & 63] : '=';
+        result += i + 2 < raw.size() ? alphabet[value & 63] : '=';
+    }
+    return result + "]";
 }
 
 Decoded decode(const std::string& text) {
