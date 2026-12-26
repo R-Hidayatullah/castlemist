@@ -12,6 +12,7 @@
 #include "sqlite3.h"
 
 #include "castlemist/native/gw2dat.h"
+#include "castlemist/native/packfile_schema.hpp"
 #include "castlemist/native/gw2_atex_inflate.hpp"
 #include "castlemist/native/cmp_decompress_method0.hpp"
 
@@ -76,24 +77,16 @@ void classify(const std::vector<uint8_t>& d, EntryResult& r) {
     if (r.type == "packfile") r.container = fourcc_str(d.data() + 8);
 }
 
-// Resolve a chunk's struct variant from the template: container-specific
-// fileTypes[container][fourcc][version], else global chunks[fourcc][version].
+// Match the Structure tab, preserving the index's unknown-version marker.
 std::string resolve_variant(const json& tpl, const std::string& container,
                             const std::string& fourcc, int version) {
     const std::string vs = std::to_string(version);
-    auto ft = tpl.find("fileTypes");
-    if (ft != tpl.end()) {
-        auto c = ft->find(container);
-        if (c != ft->end()) {
-            auto f = c->find(fourcc);
-            if (f != c->end()) { auto v = f->find(vs); if (v != f->end()) return v->get<std::string>(); }
-        }
-    }
+    auto type = schema::chunk_type(tpl, container, fourcc, vs);
+    if (!type.empty()) return type;
     auto ch = tpl.find("chunks");
     if (ch != tpl.end()) {
         auto f = ch->find(fourcc);
-        if (f != ch->end()) { auto v = f->find(vs); if (v != f->end()) return v->get<std::string>();
-            if (!f->empty()) return "?v" + vs; } // fourcc known, version not mapped
+        if (f != ch->end() && !f->empty()) return "?v" + vs;
     }
     return ""; // unknown chunk
 }

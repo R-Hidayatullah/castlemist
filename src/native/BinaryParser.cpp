@@ -1,4 +1,5 @@
 #include "castlemist/native/BinaryParser.h"
+#include "castlemist/native/packfile_schema.hpp"
 #include <cstring>
 #include <cstdio>
 #include <algorithm>
@@ -181,7 +182,7 @@ bool BinaryParser::parse(const std::vector<uint8_t>& data,
 static const std::unordered_map<std::string,int> kScalarSize = {
     {"byte",1},{"byte3",3},{"byte4",4},{"byte16",16},{"word",2},{"word3",6},
     {"dword",4},{"dword2",8},{"dword4",16},{"qword",8},{"float",4},{"float2",8},
-    {"float3",12},{"float4",16},{"double",8},{"fileref",4},{"token32",4},{"token64",8},
+    {"float3",12},{"float4",16},{"double",8},{"token32",4},{"token64",8},
 };
 
 bool BinaryParser::inBounds(size_t pos, size_t n) const {
@@ -210,7 +211,7 @@ std::string BinaryParser::gwScalar(const std::string& k) {
     auto flt = [&](int off){ return std::to_string(readAt<float>(p + off)); };
     if      (k == "byte")    out = std::to_string((unsigned)readAt<uint8_t>(p));
     else if (k == "word")    out = std::to_string(readAt<uint16_t>(p));
-    else if (k == "dword" || k == "fileref") out = std::to_string(readAt<uint32_t>(p));
+    else if (k == "dword")   out = std::to_string(readAt<uint32_t>(p));
     else if (k == "qword")   out = std::to_string((unsigned long long)readAt<uint64_t>(p));
     else if (k == "float")   out = flt(0);
     else if (k == "double")  out = std::to_string(readAt<double>(p));
@@ -236,7 +237,7 @@ ParsedNodePtr BinaryParser::gwString(const std::string& kind, const std::string&
     if (stored == 0) { node->valueString = "(null)"; node->size = m_cursor - node->offset; return node; }
     size_t t = ptrPos + (size_t)stored;
     if (!inBounds(t, 1)) { node->valueString = "(OOB)"; node->size = m_cursor - node->offset; return node; }
-    if (kind == "filename") {
+    if (kind == "filename" || kind == "fileref") {
         // Byte-exact port of the game's fileName->fileId decoder
         // sub_140DAB4A0 (Arena\Services\File3\FileArchive.cpp:702), verified in
         // IDA: words are low, high, third, fourth; the id is
@@ -273,7 +274,7 @@ ParsedNodePtr BinaryParser::gwString(const std::string& kind, const std::string&
 ParsedNodePtr BinaryParser::gwElement(const nlohmann::json& elem, const std::string& nodeName) {
     if (elem.is_string()) {
         std::string k = elem.get<std::string>();
-        if (k == "filename" || k == "wchar_ptr" || k == "char_ptr") return gwString(k, nodeName);
+        if (k == "filename" || k == "fileref" || k == "wchar_ptr" || k == "char_ptr") return gwString(k, nodeName);
         auto node = std::make_shared<ParsedNode>();
         node->name = nodeName; node->typeName = k; node->offset = m_cursor;
         node->valueString = kScalarSize.count(k) ? gwScalar(k) : ("<unknown elem: " + k + ">");
@@ -397,7 +398,7 @@ ParsedNodePtr BinaryParser::gwField(const nlohmann::json& f) {
         node->size = m_cursor - node->offset;
         return node;
     }
-    if (kind == "filename" || kind == "wchar_ptr" || kind == "char_ptr") {
+    if (kind == "filename" || kind == "fileref" || kind == "wchar_ptr" || kind == "char_ptr") {
         auto n = gwString(kind, name);
         return n;
     }
@@ -427,7 +428,6 @@ ParsedNodePtr BinaryParser::parseGw2Packfile(const nlohmann::json& tpl, std::str
     m_types = tpl.contains("types") ? &tpl["types"] : nullptr;
     if (!m_types) { error = "gw2packfile template missing 'types'."; return nullptr; }
     static const nlohmann::json emptyObj = nlohmann::json::object();
-    const nlohmann::json& chunks    = tpl.contains("chunks")    ? tpl["chunks"]    : emptyObj;
     const nlohmann::json& fileTypes = tpl.contains("fileTypes") ? tpl["fileTypes"] : emptyObj;
     // Per-chunk explicit schema pick from the UI: { "<chunkOffset>": "<typeKey>" }.
     // Lets the user apply a DIFFERENT strucTab to a chunk than the file-type default.
@@ -464,7 +464,7 @@ ParsedNodePtr BinaryParser::parseGw2Packfile(const nlohmann::json& tpl, std::str
     root->valueString = "container=" + container + ", PF v" + std::to_string(pfVersion) +
                         ", " + std::to_string(m_ptrBytes * 8) + "-bit ptr" +
                         (forced ? " (forced)" : " (auto)") +
-                        (group.empty() ? "  [no file-type schema, using global]" : "");
+                        (group.empty() ? "  [using chunk schemas]" : "");
 
     // Header detail node (so opening a file shows its header up-front).
     {
@@ -494,12 +494,9 @@ ParsedNodePtr BinaryParser::parseGw2Packfile(const nlohmann::json& tpl, std::str
         cnode->name = std::string(fourcc) + "  (v" + std::to_string(version) + ")";
         cnode->typeName = "chunk"; cnode->offset = pos; cnode->size = (size_t)chunkSize + 8;
 
-        // Resolve schema: explicit per-chunk override first, then file-type group, then global.
-        std::string key; std::string vs = std::to_string(version);
-        std::string offKey = std::to_string(pos);
-        if (overrides.contains(offKey))                                  key = overrides[offKey].get<std::string>();
-        else if (group.contains(fourcc) && group[fourcc].contains(vs))   key = group[fourcc][vs].get<std::string>();
-        else if (chunks.contains(fourcc) && chunks[fourcc].contains(vs)) key = chunks[fourcc][vs].get<std::string>();
+        const auto offKey = std::to_string(pos);
+        const auto key = overrides.contains(offKey) ? overrides[offKey].get<std::string>()
+            : castlemist::schema::chunk_type(tpl, container, fourcc, std::to_string(version));
         if (!key.empty() && inBounds(dataStart, 1)) {
             m_cursor = dataStart; m_depth = 0;
             auto s = gwStruct(key, key);

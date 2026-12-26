@@ -1,6 +1,9 @@
 /// @file
 /// @brief Synthetic standalone assets, including corrupt pointers and sizes.
 #include "test_framework.h"
+#include "asset_layout.h"
+#include "castlemist/native/BinaryParser.h"
+#include <nlohmann/json.hpp>
 #include "castlemist/core/asset_type.h"
 #include "castlemist/core/web_asset.h"
 #include "castlemist/extract/entry_extractor.h"
@@ -8,6 +11,8 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <cstdlib>
+#include <fstream>
 
 namespace {
 using Data = std::vector<uint8_t>;
@@ -172,6 +177,105 @@ CM_TEST(asset_pack, metadata_checks_declared_chunk_boundary) {
     CHECK(extract_loose_file(d, "").text_preview.find(L"malformed") != std::wstring::npos);
     d[20] = 45;
     CHECK(extract_loose_file(d, "").text_preview.find(L"Unsupported") != std::wstring::npos);
+}
+
+CM_TEST(asset_pack, template_version_moves_fields_and_changes_stride) {
+    auto doc = nlohmann::json::parse(R"({
+      "format":"gw2packfile","pointerSize":64,
+      "fileTypes":{"mMet":{"Main":{"45":"Updated"}}},
+      "chunks":{"Main":{"45":"WrongContainer"}},
+      "types":{
+        "Updated":{"fields":[{"name":"extra","kind":"struct","type":"Extra"},
+          {"name":"maps","kind":"array_ptr","element":{"struct":"NewMap"}}]},
+        "Extra":{"fields":[{"name":"pad","kind":"array","element":"word","count":3}]},
+        "NewMap":{"fields":[{"name":"mapType","kind":"byte"},{"name":"file","kind":"fileref"},
+          {"name":"mapId","kind":"dword"}]}
+      }})");
+    for (unsigned width : {4u, 8u}) {
+        auto d = pack("mMet", "Main", 45, 80);
+        d[2] = width == 8 ? 5 : 1;
+        d[22] = 20; // extended chunk header
+        put(d, 38, 2); put(d, 42, 14);
+        d[56] = 7; put(d, 57 + width, 123456);
+        d[61 + width] = 3; put(d, 62 + 2 * width, 56789);
+        auto preview = [&](const nlohmann::json* tpl) {
+            ExtractedEntry entry;
+            entry.decompressed = d;
+            castlemist::extract::preview_asset_pack(entry, tpl);
+            return entry.text_preview;
+        };
+        CHECK(preview(nullptr).find(L"Unsupported") != std::wstring::npos);
+        CHECK(preview(&doc).find(L"123456\t7\r\n56789\t3") != std::wstring::npos);
+        BinaryParser parser;
+        ParsedNodePtr tree;
+        std::string error;
+        CHECK(parser.parse(d, doc, tree, error));
+        const auto& maps = tree->children.at(1)->children.at(1);
+        CHECK(maps->children.at(1)->children.at(2)->valueString == "56789");
+        auto broken = doc;
+        broken["types"]["Extra"]["fields"][0] = {{"name","cycle"},{"kind","struct"},{"type","Updated"}};
+        CHECK(preview(&broken).find(L"Incompatible") != std::wstring::npos);
+        d[20] = 46;
+        CHECK(preview(&doc).find(L"Unsupported") != std::wstring::npos);
+    }
+}
+
+CM_TEST(asset_pack, legacy_timing_and_bank_schemas) {
+    const auto doc = nlohmann::json::parse(R"({
+      "chunks":{"anim":{"0":"Animations"},"ANIM":{"23":"Bank"}},
+      "types":{
+        "Animations":{"fields":[{"name":"animations","kind":"array_ptr","element":{"struct":"Emote"}}]},
+        "Emote":{"fields":[{"name":"token","kind":"qword"},{"name":"timings","kind":"array_ptr","element":{"struct":"Timing"}}]},
+        "Timing":{"fields":[{"name":"modelFileId","kind":"fileref"},{"name":"blendInTime","kind":"float"},
+          {"name":"blendOutTime","kind":"float"},{"name":"duration","kind":"dword"}]},
+        "Bank":{"fields":[{"name":"animations","kind":"ptr_array_ptr","element":{"struct":"Anim"}}]}
+      }})");
+    ExtractedEntry emote;
+    auto& d = emote.decompressed;
+    d = pack("emoc", "anim", 0, 40);
+    put(d, 28, 1); put(d, 32, 4);
+    put(d, 44, 1); put(d, 48, 4);
+    put(d, 64, 300);
+    CHECK(castlemist::extract::preview_asset_pack(emote, &doc));
+    CHECK(emote.text_preview.find(L"duration 300") != std::wstring::npos);
+    CHECK(emote.text_preview.find(L"outro") == std::wstring::npos);
+    ExtractedEntry bank;
+    bank.decompressed = pack("MODL", "ANIM", 23, 12);
+    put(bank.decompressed, 28, 1); put(bank.decompressed, 32, 4);
+    CHECK(castlemist::extract::preview_asset_pack(bank, &doc));
+    CHECK(bank.text_preview.find(L"Animations: 1") != std::wstring::npos);
+}
+
+// Exercise the client's historical versions without distributing a dump or
+// depending on old game archives. Use empty tables and a single uniform tile.
+CM_TEST(asset_pack, client_template_versions) {
+    const char* path = std::getenv("GW2_TEST_TEMPLATE");
+    std::ifstream in(path && *path ? path : "dumps/packfile/gw2_packfile.json");
+    if (!in) SKIP("Set GW2_TEST_TEMPLATE to a generated packfile schema");
+    const auto doc = nlohmann::json::parse(in);
+    struct Range { const char* container; const char* chunk; unsigned first, last; const wchar_t* label; };
+    const Range cases[] = {
+        {"hvkC","havk",6,16,L"Meshes: 0"}, {"mpsd","shad",0,1,L"Uniform: 1"},
+        {"mMet","Main",0,0,L"0 maps"}, {"cmaC","main",0,1,L"0 records"},
+        {"prlt","mfst",0,2,L"0 maps"}, {"emoc","anim",0,3,L"0 emotes"},
+        {"anic","seqn",0,0,L"0 sequences"}, {"MODL","ANIM",0,25,L"Animations: 0"}
+    };
+    for (auto c : cases) {
+        for (unsigned v = c.first; v <= c.last; ++v) {
+            ExtractedEntry entry;
+            auto& d = entry.decompressed;
+            d = pack(c.container, c.chunk, v, 256);
+            if (std::strcmp(c.container, "mpsd") == 0) {
+                for (size_t i = 28; i <= 44; i += 4) put(d, i, 1);
+                put(d, 48, 200 - 48);
+                put(d, 204, 4); put(d, 208, 4);
+            }
+            if (std::strcmp(c.container, "MODL") == 0 && v >= 24) put(d, 28, 64);
+            CHECK(castlemist::extract::preview_asset_pack(entry, &doc));
+            CHECK(entry.text_preview.find(L"(JSON: ") != std::wstring::npos);
+            CHECK(entry.text_preview.find(c.label) != std::wstring::npos);
+        }
+    }
 }
 
 CM_TEST(asset_pack, anim_clip_uses_the_inner_blob_as_the_name_base) {

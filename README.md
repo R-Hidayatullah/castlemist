@@ -47,14 +47,15 @@ measurements and visual approximations.
 ### More archive and loose-file previews
 
 Open an archive entry or choose **File > Open File** for an exported asset.
-The following previews work without a separate packfile template.
+The packfile previews below use the exact chunk version in `gw2_packfile.json`.
+Verified layouts for specific versions are built in for use without a template.
 
 | Filter | What you can inspect |
 | --- | --- |
 | Container `hvkC` | Orbit the combined collision meshes. The info panel lists states and blocker counts. Blocker-only files list vertex coordinates. |
 | Container `mpsd` | A grayscale map shadow overview. White means lit. Detailed tiles show the midpoint of their range because their per-pixel encoding is unknown. |
 | Containers `cmaC`, `prlt`, `mMet` | Model paths and collision file IDs, portal start points and exits, or map IDs and types. Large listings stop at about one million characters. |
-| Content **Anim only** | A standalone MODL clip's name, duration, frame rate and track groups. |
+| Content **Anim only** | A standalone MODL clip's name, duration, frame rate and track groups, or the counts in an animation bank. |
 | Containers `anic`, `emoc` | Animation variants, step and trigger counts, durations, emote model IDs and timing. |
 | Container `AFNT` and type `glyphs` | Bitmap font dimensions and glyph file IDs by range. Open a glyph file to see its atlas. Large atlases are reduced to fit 4096 pixels per side. |
 | Types `ttf`, `woff`, `eot`, `swf` | TrueType and WOFF table names and sizes, Embedded OpenType names, or Flash version, compression and declared size. |
@@ -72,6 +73,26 @@ Compressed (Before)** keeps the archive framing and uses `.bin`.
 To check a loose asset from the command line, run
 `gw2dat_cli sniff --data path/to/file.bin`. The JSON result includes the
 detected type, the suggested extension and the container for PF files.
+
+### Refresh packfile layouts after a game update
+
+Generate the template from the updated game executable with the bundled CLI.
+
+```powershell
+.\gw2dat_cli.exe gen-template --exe "C:\Games\Guild Wars 2\Gw2-64.exe" --out gw2_packfile.json
+```
+
+Use your installation path. Choose **File > Load Struct JSON** to apply the
+new file and refresh the current preview. Castlemist also finds
+`gw2_packfile.json` beside its executable or in `dumps/packfile/` on startup.
+
+The standalone collision, shadow, map metadata, collision manifest, portal,
+sequence, emote and animation previews read named fields from the dump.
+They follow changes in field order and record size, including older layouts
+described by the client. The PF header selects 32-bit or 64-bit pointers.
+An unknown version needs a matching schema. Changed field meanings and
+embedded formats such as Granny animation data can require decoder changes.
+The current client dump omits bitmap fonts, so `AFNT` uses its built-in v0 layout.
 
 File layouts and detection cues were checked against
 [webfussel/gw2rustbrowser](https://github.com/webfussel/gw2rustbrowser/tree/9177c93cdcc5b127c84f67dd0bbef10240f943de/crates/gw2dat/src).

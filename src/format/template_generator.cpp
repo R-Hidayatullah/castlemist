@@ -564,7 +564,7 @@ private:
         static constexpr std::pair<std::string_view, uint64_t> sizes[] = {
             {"byte", 1}, {"byte3", 3}, {"byte4", 4}, {"byte16", 16}, {"word", 2}, {"word3", 6},
             {"dword", 4}, {"dword2", 8}, {"dword4", 16}, {"qword", 8}, {"float", 4}, {"float2", 8},
-            {"float3", 12}, {"float4", 16}, {"double", 8}, {"fileref", 4}, {"token32", 4},
+            {"float3", 12}, {"float4", 16}, {"double", 8}, {"fileref", 8}, {"token32", 4},
             {"token64", 8}, {"ptr", 8}, {"filename", 8}, {"wchar_ptr", 8}, {"char_ptr", 8},
             {"array_ptr", 12}, {"ptr_array_ptr", 12}, {"variant", 12}};
         for (const auto& [name, size] : sizes)

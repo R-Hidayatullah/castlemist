@@ -4,6 +4,7 @@
 #include "detail/app_state.h"
 
 #include "castlemist/core/asset_type.h"
+#include "castlemist/core/packfile.h"
 #include "castlemist/core/text.h"
 
 #include <algorithm>
@@ -20,6 +21,9 @@
 #include "castlemist/format/strs_keys.h"
 
 namespace castlemist::ui {
+
+// Retain the path for dependent assets when a template reloads a loose file.
+static std::string loose_source;
 
 bool load_dat_path(HWND hwnd, const wchar_t* path) {
     HCURSOR old_cursor = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
@@ -135,6 +139,7 @@ void do_open_loose_file(HWND hwnd) {
     size_t shown = entry.decompressed.size();
     ++g_app->request_generation; // A pending archive read must not replace this file.
     g_app->current_mft_index = UINT32_MAX;
+    loose_source = std::move(source);
     apply_extracted_entry(UINT32_MAX, std::move(entry));
 
     const wchar_t* name = wcsrchr(path, L'\\');
@@ -333,25 +338,29 @@ void do_load_template(HWND hwnd) {
     }
     SetWindowTextW(g_app->hwnd_status_label, L"Struct template loaded.");
 
-    // The "Structure" tab is a pure function of (current bytes, current
-    // template) -- unlike the model/map surfaces it needs no re-extraction,
-    // just a re-walk against the newly loaded template. That re-walk also
-    // rebuilds the "Chunk:" combo from the fresh tree (see
-    // populate_struct_tree's tail call to populate_struct_container_combo).
-    if (g_app->dat_loaded && g_app->has_loaded_entry) {
+    // Rebuild both the preview and the Structure tab with the new layout.
+    // Loose files have no archive row. Reuse their original bytes so both
+    // export commands still see the same data after a template change.
+    const auto& current = g_app->current_entry;
+    if (g_app->has_loaded_entry && core::is_packfile(current.decompressed)) {
+        if (g_app->current_mft_index == UINT32_MAX) {
+            try {
+                auto refreshed = extract_loose_file(current.compressed, loose_source);
+                apply_extracted_entry(UINT32_MAX, std::move(refreshed));
+            } catch (const std::exception&) {
+                populate_struct_tree();
+                SetWindowTextW(g_app->hwnd_status_label, L"Template loaded. Could not refresh the preview.");
+            }
+        } else if (g_app->dat_loaded) {
+            on_entry_selected(g_app->current_mft_index);
+        }
+    } else if (g_app->has_loaded_entry) {
         populate_struct_tree();
     } else {
         // No entry loaded yet to walk -- just clear the combo back to empty
         // rather than leaving a stale chunk list from a previous template/file.
         g_app->struct_root.reset();
         populate_struct_container_combo();
-    }
-
-    // If a .modl entry is currently selected but wasn't parsed (no template was
-    // loaded when it was extracted), re-extract it now that we have the template.
-    if (g_app->dat_loaded && g_app->has_loaded_entry && g_app->current_entry.kind == PreviewKind::Model &&
-        !g_app->current_entry.model) {
-        on_entry_selected(g_app->current_mft_index);
     }
 }
 
