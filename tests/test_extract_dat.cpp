@@ -141,6 +141,34 @@ CM_TEST(dat, descriptor_tables) {
     }
 }
 
+CM_TEST(dat, afnt_basic_latin_preview) {
+    using namespace castlemist::core;
+    auto& dat = shared_dat();
+    auto e = extract_base(18453);
+    if (e.decompressed.size() < 12 || std::memcmp(e.decompressed.data() + 8, "AFNT", 4))
+        SKIP("AFNT fixture has changed");
+    CHECK(!e.bitmap_fonts.empty());
+    for (const auto& font : e.bitmap_fonts) {
+        if (!font.file_ids[0]) continue;
+        const auto base = get_by_base_id(dat, font.file_ids[0]);
+        if (!base || base > dat.mft_data_list.size()) continue;
+        auto raw = read_entry_bytes(dat.file_info.file_path, dat.mft_data_list[base - 1]);
+        auto bytes = castlemist::cmp::decode_archive_bytes(raw,
+            dat.mft_data_list[base - 1].compression_flag != 0, 64u * 1024 * 1024);
+        GlyphRangeIndex idx;
+        CHECK(index_font_range(bytes, 0, idx));
+        GlyphBitmap a;
+        CHECK(decode_indexed_glyph(bytes, idx, 'A' - 0x21, a));
+        CHECK(std::any_of(a.coverage.begin(), a.coverage.end(), [](uint8_t c) { return c != 0; }));
+        FontRaster sample;
+        CHECK(render_font_text(U"Guild Wars 2", font.width, font.height,
+            [&](uint32_t cp, GlyphBitmap& g) { return decode_indexed_glyph(bytes, idx, cp - 0x21, g); }, sample));
+        CHECK_EQ(sample.missing, 0u);
+        return;
+    }
+    CHECK(false); // the descriptor should resolve at least one Latin range
+}
+
 CM_TEST(dat, terrain_pimg_material_bindings) {
     using namespace castlemist;
     auto& dat = shared_dat();

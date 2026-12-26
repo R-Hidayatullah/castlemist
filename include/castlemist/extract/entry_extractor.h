@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "castlemist/native/gw2dat.h"
+#include "castlemist/core/bitmap_glyphs.h"
 
 #include "castlemist/extract/content_types.h"
 #include "castlemist/extract/map_types.h"
@@ -67,6 +68,9 @@ struct ExtractedEntry {
     std::vector<uint8_t> preview_pixels;    ///< The pixel data itself.
     std::string preview_format_label;  ///< Source format and decoder, e.g. "WebP (lossy)  [libwebp 1.6.0]".
     /// @}
+
+    // AFNT descriptors; referenced glyph files are loaded only on user request.
+    std::vector<castlemist::core::BitmapFont> bitmap_fonts;
 
     // Metadata-only for interactive PIMG; ordinary bitmap callers still receive pixels.
     std::shared_ptr<castlemist::extract::PimgImage> pimg;

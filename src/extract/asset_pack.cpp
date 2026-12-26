@@ -160,24 +160,30 @@ void metadata(Record root, ExtractedEntry&, std::wostream& s) {
     }
 }
 
-void bitmap_fonts(Record root, ExtractedEntry&, std::wostream& s) {
+void bitmap_fonts(Record root, ExtractedEntry& out, std::wostream& s) {
     const auto& r = root.chunk;
     const auto fonts = root.rows("fonts");
+    if (fonts.count > 4096) throw InvalidChunk{};
     s << L"Bitmap fonts (AFNT)    " << fonts.count << L" fonts\r\nGlyph file IDs by Unicode range";
-    constexpr const wchar_t* ranges[] = {
-        L"Basic Latin", L"Latin-1", L"Latin Extended-A", L"Greek / Cyrillic", L"Symbols",
-        L"CJK punctuation", L"Kana", L"Bopomofo", L"Hangul Jamo", L"Hangul syllables",
-        L"CJK unified", L"CJK compatibility", L"Halfwidth / fullwidth"
-    };
+    std::vector<core::BitmapFont> descriptors;
+    descriptors.reserve(fonts.count);
     for (size_t i = 0; i < fonts.count; ++i) {
         next_line(s);
         const auto font = fonts.record(i);
         const auto& refs = font.field("glyphs", "array");
-        if (refs.element != "filename" || refs.count != std::size(ranges)) throw InvalidLayout{};
-        s << L"\r\nFont " << i << L"    " << font.number("width") << L" x " << font.number("height");
-        for (size_t j = 0; j < std::size(ranges); ++j)
-            if (auto id = r.file(font.pos + refs.offset + j * r.pointer_size())) s << L"\r\n    " << id << L"    " << ranges[j];
+        if (refs.element != "filename" || refs.count != core::font_ranges.size()) throw InvalidLayout{};
+        core::BitmapFont descriptor;
+        descriptor.width = font.number("width"); descriptor.height = font.number("height");
+        if (descriptor.width > 255 || descriptor.height > 255) throw InvalidLayout{};
+        s << L"\r\nFont " << i << L"    " << descriptor.width << L" x " << descriptor.height;
+        for (size_t j = 0; j < core::font_ranges.size(); ++j) {
+            auto id = r.file(font.pos + refs.offset + j * r.pointer_size());
+            descriptor.file_ids[j] = id;
+            if (id) s << L"\r\n    " << id << L"    " << core::font_ranges[j].name;
+        }
+        descriptors.push_back(descriptor);
     }
+    out.bitmap_fonts = std::move(descriptors);
 }
 
 void collision_manifest(Record root, ExtractedEntry&, std::wostream& s) {

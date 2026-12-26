@@ -48,7 +48,8 @@ castlemist_add_test(native
     DEPS    castlemist::native)
 
 castlemist_add_test(core
-    SOURCES test_core_bytes.cpp
+    SOURCES test_core_bitmap_glyphs.cpp
+            test_core_bytes.cpp
             test_core_packfile.cpp
             test_core_text.cpp
             test_core_env.cpp

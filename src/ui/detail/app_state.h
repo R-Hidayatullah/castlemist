@@ -206,6 +206,7 @@ constexpr UINT_PTR ID_LIGHT_PREPASS = 2060;
 constexpr UINT_PTR ID_ALPHA_TOGGLE = 2061;
 constexpr UINT_PTR ID_IMAGE_BACKGROUND = 2106;
 constexpr UINT_PTR ID_PIMG_LAYER = 2199;
+constexpr UINT_PTR ID_AFNT_PREVIEW = 2200;
 constexpr UINT_PTR ID_SUBMESH_COMBO = 2062;
 constexpr UINT_PTR ID_LOD_COMBO = 2063;
 constexpr UINT_PTR ID_TEX_REDUCED = 2064;
@@ -395,6 +396,7 @@ struct AppState {
     HWND hwnd_alpha = nullptr;
     HWND hwnd_image_background = nullptr;
     HWND hwnd_pimg_layer = nullptr;
+    HWND hwnd_afnt_preview = nullptr;
     /// The "Game 1:1" bgfx surface and its toolbar toggle. Both stay null when
     /// the build has no bgfx (castlemist::gw2bgfxview::available() == false).
     HWND hwnd_model_bgfx = nullptr;
@@ -683,6 +685,7 @@ void open_chat_link_decoder(HWND owner);
 // ---- token_decoder_dialog.cpp -- token / filename-bytes decoder popup
 LRESULT CALLBACK TokenDecoderWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 void open_token_decoder(HWND owner);
+void open_afnt_preview(HWND owner);
 
 // ---- index_ui.cpp -- opening a gw2index SQLite and wiring its filters
 void finish_open_index(HWND hwnd, bool silent);

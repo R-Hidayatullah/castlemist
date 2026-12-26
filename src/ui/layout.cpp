@@ -118,6 +118,8 @@ void layout_children(int client_w, int client_h) {
     ShowWindow(g_app->hwnd_model, (show_model && !use_bgfx) ? SW_SHOW : SW_HIDE);
     if (g_app->hwnd_model_bgfx != nullptr && !g_app->hero_panel)
         ShowWindow(g_app->hwnd_model_bgfx, use_bgfx ? SW_SHOW : SW_HIDE);
+    const bool show_afnt = show_text && ek == PreviewKind::Text && !se.bitmap_fonts.empty();
+    ShowWindow(g_app->hwnd_afnt_preview, show_afnt ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_text_preview, show_text ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_strs_list, show_strs ? SW_SHOW : SW_HIDE);
     bool show_still = show_image && !show_video;
@@ -436,7 +438,13 @@ void layout_children(int client_w, int client_h) {
         } else {
             // text / unrecognized / content summary: full-height text control.
             // Nothing floats over the toolbar band anymore, so it can fill the pane.
-            MoveWindow(g_app->hwnd_text_preview, pane_x, content_y, pane_w, content_h, TRUE);
+            if (show_afnt) {
+                MoveWindow(g_app->hwnd_afnt_preview, pane_x + kGap, content_y + 3,
+                           std::max(0, std::min(160, pane_w - 2 * kGap)), kButtonH, TRUE);
+                MoveWindow(g_app->hwnd_text_preview, pane_x, surface_y, pane_w, surface_h, TRUE);
+            } else {
+                MoveWindow(g_app->hwnd_text_preview, pane_x, content_y, pane_w, content_h, TRUE);
+            }
         }
     }
 

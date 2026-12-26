@@ -316,3 +316,27 @@ CM_TEST(asset_pack, glyph_ranges_validate_modes_lengths_and_pixel_coverage) {
     CHECK(asset_type(glyphs) == "binary");
     CHECK(asset_type(Data(470)) == "binary");
 }
+
+CM_TEST(asset_pack, afnt_retains_file_ids_and_rejects_bad_pointers) {
+    for (unsigned width : {4u, 8u}) {
+        const size_t start = 32 + width, ref = start + 16 + 13 * width;
+        auto d = pack("AFNT", "AFNT", 0, ref + 4 - 28);
+        d[2] = width == 8 ? 5 : 1;
+        put(d, 28, 1); put(d, 32, width);
+        d[start + 14] = 12; d[start + 15] = 18;
+        put(d, start + 16, uint32_t(ref - start - 16));
+        d[ref] = 0x29; d[ref + 1] = 1; d[ref + 3] = 1; // fileId 42
+        ExtractedEntry e; e.decompressed = d;
+        CHECK(castlemist::extract::preview_asset_pack(e, nullptr));
+        CHECK(e.kind == PreviewKind::Text);
+        CHECK_EQ(e.bitmap_fonts.size(), 1u);
+        CHECK_EQ(e.bitmap_fonts[0].width, 12u);
+        CHECK_EQ(e.bitmap_fonts[0].height, 18u);
+        CHECK_EQ(e.bitmap_fonts[0].file_ids[0], 42u);
+        CHECK_EQ(e.bitmap_fonts[0].file_ids[1], 0u);
+        put(d, start + 16, 0x7fffffff);
+        ExtractedEntry bad; bad.decompressed = d;
+        CHECK(castlemist::extract::preview_asset_pack(bad, nullptr));
+        CHECK(bad.bitmap_fonts.empty());
+    }
+}

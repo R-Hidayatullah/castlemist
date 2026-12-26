@@ -729,6 +729,10 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         g_app->hwnd_pimg_layer=CreateWindowExW(0,L"BUTTON",L"PIMG layer...",WS_CHILD|WS_TABSTOP,
             0,0,0,0,hwnd,reinterpret_cast<HMENU>(ID_PIMG_LAYER),g_hinstance,nullptr);
 
+        g_app->hwnd_afnt_preview = CreateWindowExW(0, L"BUTTON", L"Font preview...",
+            WS_CHILD | WS_TABSTOP, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(ID_AFNT_PREVIEW), g_hinstance, nullptr);
+
         // Model preview surface (its own D3D device/swapchain) + mode buttons.
         g_app->hwnd_model = CreateWindowExW(WS_EX_CLIENTEDGE, kModelClassName, L"",
                                              WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, 0, 0, 0, 0, hwnd, nullptr,
@@ -1431,6 +1435,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             return 0;
         case ID_FIT:
             fit_view();
+            return 0;
+        case ID_AFNT_PREVIEW:
+            if (HIWORD(wparam) == BN_CLICKED) open_afnt_preview(hwnd);
             return 0;
         case ID_PIMG_LAYER:
             if(HIWORD(wparam)==BN_CLICKED) choose_pimg_layer(hwnd);

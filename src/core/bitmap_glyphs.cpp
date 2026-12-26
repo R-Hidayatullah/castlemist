@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace castlemist::core {
 namespace {
@@ -98,6 +99,143 @@ bool inspect_glyphs(std::span<const uint8_t> data, GlyphAtlas* atlas) {
         }
     }
     *atlas = {n, cols, scale, width, height, std::move(pixels)};
+    return true;
+}
+
+int font_range_slot(uint32_t cp) {
+    for (size_t i = 0; i < font_ranges.size(); ++i)
+        if (cp >= font_ranges[i].first && cp <= font_ranges[i].boundary)
+            return int(i);
+    return -1;
+}
+
+bool index_font_range(std::span<const uint8_t> data, size_t slot, GlyphRangeIndex& index) {
+    index = {};
+    if (slot >= font_ranges.size() || data.size() > 64u * 1024 * 1024) return false;
+    const auto& range = font_ranges[slot];
+    const uint32_t expected = range.boundary - range.first;
+    auto src = data;
+    GlyphRangeIndex candidate;
+    candidate.offsets.reserve(expected + 2);
+    size_t area = 0;
+    while (!src.empty()) {
+        if (candidate.offsets.size() >= expected + 1) return false;
+        candidate.offsets.push_back(uint32_t(data.size() - src.size()));
+        Glyph g{};
+        if (!read(src, g, nullptr)) return false;
+        area += g.width * g.height;
+        if (area > 200000000) return false;
+    }
+    // The client allocates an inclusive range, but known standalone files
+    // have boundary-first glyphs. Only map indices that actually exist.
+    if (candidate.offsets.size() != expected && candidate.offsets.size() != expected + 1)
+        return false;
+    candidate.offsets.push_back(uint32_t(data.size()));
+    index = std::move(candidate);
+    return true;
+}
+
+bool decode_indexed_glyph(std::span<const uint8_t> data, const GlyphRangeIndex& index,
+                          uint32_t glyph, GlyphBitmap& bitmap) {
+    if (glyph >= index.count()) return false;
+    const auto first = index.offsets[glyph], end = index.offsets[glyph + 1];
+    if (first >= end || end > data.size() || end - first < 5) return false;
+    auto src = data.subspan(first, end - first);
+    Glyph g{};
+    std::vector<uint8_t> coverage((src[1] + 1u) * (src[2] + 1u));
+    if (!read(src, g, coverage.data()) || !src.empty()) return false;
+    bitmap = {g.top, g.width, g.height, std::move(coverage)};
+    return true;
+}
+
+namespace {
+constexpr uint32_t max_side = 4096;
+bool make_raster(FontRaster& image, uint32_t w, uint32_t h) {
+    if (!w || !h || w > max_side || h > max_side) return false;
+    image = {w, h, 0, std::vector<uint8_t>(size_t(w) * h * 4)};
+    for (size_t i = 3; i < image.rgba.size(); i += 4) image.rgba[i] = 255;
+    return true;
+}
+
+bool valid_bitmap(const GlyphBitmap& g) {
+    return g.width && g.width <= 256 && g.height && g.height <= 256 && g.top <= 255 &&
+           g.coverage.size() == size_t(g.width) * g.height;
+}
+
+void blit(FontRaster& image, const GlyphBitmap& g, uint32_t x0, uint32_t y0) {
+    for (uint32_t y = 0; y < g.height; ++y)
+        for (uint32_t x = 0; x < g.width; ++x) {
+            auto* p = &image.rgba[(size_t(y0 + g.top + y) * image.width + x0 + x) * 4];
+            p[0] = p[1] = p[2] = g.coverage[size_t(y) * g.width + x];
+        }
+}
+} // namespace
+
+bool render_glyph_page(std::span<const uint8_t> data, const GlyphRangeIndex& index,
+                       uint32_t first, FontRaster& image) {
+    if (first >= index.count()) return false;
+    const uint32_t n = std::min(font_page_size, index.count() - first);
+    std::vector<GlyphBitmap> glyphs(n);
+    uint32_t w = 0, h = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        auto& g = glyphs[i];
+        if (!decode_indexed_glyph(data, index, first + i, g)) return false;
+        w = std::max(w, g.width); h = std::max(h, g.top + g.height);
+    }
+    w += 4; h += 4;
+    const uint32_t cols = std::min({std::max(12u, (n + max_side / h - 1) / (max_side / h)),
+                                    n, max_side / w});
+    const uint32_t rows = (n + cols - 1) / cols;
+    // Very large glyphs can exceed the page budget; do not allocate an
+    // unbounded atlas or silently drop coverage.
+    if (!make_raster(image, cols * w, rows * h)) return false;
+    image.columns = cols;
+    for (uint32_t i = 0; i < n; ++i)
+        blit(image, glyphs[i], i % cols * w + 2, i / cols * h + 2);
+    return true;
+}
+
+bool render_font_text(std::u32string_view text, uint32_t width, uint32_t height,
+                      const std::function<bool(uint32_t, GlyphBitmap&)>& lookup,
+                      FontRaster& image) {
+    if (text.size() > 256 || !lookup || width > 255 || height > 255) return false;
+    uint32_t line = std::max(8u, height), space = std::max(2u, width / 2);
+    struct Item { GlyphBitmap glyph; uint32_t cp, x = 0, y = 0, advance = 0; bool missing = false; };
+    std::vector<Item> items;
+    for (char32_t cp : text) {
+        if (cp == U'\r') continue;
+        Item item{}; item.cp = cp;
+        if (cp == U'\n') {}
+        else if (cp == U' ' || cp == 0xa0 || cp == U'\t')
+            item.advance = cp == U'\t' ? space * 4 : space;
+        else if (lookup(cp, item.glyph) && valid_bitmap(item.glyph)) {
+            item.advance = item.glyph.width + 1;
+            line = std::max(line, item.glyph.top + item.glyph.height);
+        } else { item.missing = true; item.advance = std::max(4u, space); }
+        items.push_back(std::move(item));
+    }
+    constexpr uint32_t margin = 4, wrap = 1024;
+    line += 2;
+    uint32_t x = margin, y = margin, right = margin;
+    for (auto& item : items) {
+        if (item.cp == U'\n') { x = margin; y += line; continue; }
+        if (x + item.advance > wrap && x > margin) { x = margin; y += line; }
+        if (y + line + margin > max_side) return false;
+        item.x = x; item.y = y; x += item.advance; right = std::max(right, x);
+    }
+    if (!make_raster(image, right + margin, y + line + margin)) return false;
+    for (const auto& item : items) {
+        if (item.missing) {
+            ++image.missing;
+            const auto w = item.advance - 1, h = line - 2;
+            for (uint32_t yy = 0; yy < h; ++yy)
+                for (uint32_t xx = 0; xx < w; ++xx)
+                    if (!xx || !yy || xx + 1 == w || yy + 1 == h) {
+                        auto* p = &image.rgba[(size_t(item.y + yy) * image.width + item.x + xx) * 4];
+                        p[0] = p[1] = p[2] = 180;
+                    }
+        } else if (valid_bitmap(item.glyph)) blit(image, item.glyph, item.x, item.y);
+    }
     return true;
 }
 
