@@ -93,6 +93,21 @@ const wchar_t* channel_layout(uint32_t format) {
 bool is_block_compressed(uint32_t format) { return format != 28; }
 
 void append_image_info(std::wstring& text, const ExtractedEntry& entry) {
+    if(entry.pimg) {
+        text+=L"\r\n--- PIMG / PGTB v3 ---\r\nIndependent tiles, streamed at viewport resolution.\r\n";
+        text+=L"Composite preserves alpha. RGB ignores alpha.\r\n";
+        text+=L"Select a layer/page list in the preview toolbar.\r\n";
+        for(const auto& v:entry.pimg->views) {
+            size_t solids=0; for(const auto& pg:v.pages) if(!pg.fileId) ++solids;
+            text+=L"\r\n"+std::wstring(v.label.begin(),v.label.end())+L"\r\n";
+            text+=L"Dimensions: "+std::to_wstring(v.width())+L" x "+std::to_wstring(v.height())+L"\r\n";
+            text+=L"Page size: "+std::to_wstring(v.tileW)+L" x "+std::to_wstring(v.tileH)+L"\r\n";
+            text+=L"Pages: "+std::to_wstring(v.pages.size())+L" ("+std::to_wstring(solids)+L" solid)\r\n";
+            wchar_t fmt[5]{}; for(int i=0;i<4;++i) fmt[i]=wchar_t((v.format>>(8*i))&255);
+            text+=L"Format: "; text+=fmt; text+=L"\r\n";
+        }
+        return;
+    }
     std::wstring format_label;
     if (!entry.preview_format_label.empty()) {
         format_label.assign(entry.preview_format_label.begin(), entry.preview_format_label.end());

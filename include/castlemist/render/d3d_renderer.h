@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <windows.h>
+#include "castlemist/extract/pimg.h"
 
 namespace castlemist::gfx {
 
@@ -24,6 +25,15 @@ void set_texture(uint32_t dxgi_format, uint32_t width, uint32_t height, uint32_t
 
 /// Drops the current texture; render() will just clear to the background color.
 void clear_texture();
+
+// Metadata-only tiled preview. Exact page rows are copied from dat on the UI
+// thread, then decoded asynchronously. No atlas-sized texture is allocated.
+void set_pimg(Gw2Dat& dat,const castlemist::extract::PimgView& view);
+bool pimg_active();
+std::wstring pimg_status();
+// Called by the preview-window timer to trigger a paint while tiles stream in.
+inline constexpr UINT_PTR PIMG_TIMER=0x5049;
+
 
 /// Video streaming: creates (or reuses, when the size matches) a DYNAMIC BGRA8
 /// texture of `width` x `height` and makes it the drawn surface, then uploads one

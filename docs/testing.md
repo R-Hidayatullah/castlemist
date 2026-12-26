@@ -172,3 +172,40 @@ Lighting and tone-mapping knobs (`GW2_LIGHT`, `GW2_POSTEXP`, `GW2_POSTGAMMA`,
 4. Say **why** in a comment when the assertion encodes a fact about GW2 rather
    than about the code. "Reading a 64-bit blob as 32-bit yields zero-length
    arrays instead of an error" is the reason that test exists.
+
+### Interactive PIMG (PGTB v3) tiles
+
+Open a PIMG from Gw2.dat. The interactive path parses metadata only, uses the
+already-loaded MFT, and streams separate page textures into the preview. The
+layer button lists each layer and, where present, raw/stripped/all-page views.
+The all-page view uses stripped page dimensions and stripped entries replace
+raw entries at duplicate coordinates, matching the reference browser's page
+order. Individual raw/stripped views remain available for inspection; page flags
+are retained, not interpreted as unknown game-specific blending instructions.
+
+* File ID 96178 (MFT 498676 in the reported build): at Fit expect a 20x28 grid
+  and 560 visible pages once ready, without the old every-other-column holes.
+* Zoom with the wheel around the pointer; pan by dragging; Fit and Rotate still
+  work. The status label reports visible pages at the requested pixel bucket,
+  including failed/missing pages. Native mip selection is automatic; an asset
+  that contains no suitable mip is downfiltered from its available texture.
+* Test the DXT5 PIMG at MFT vector index 527253 in the reported archive: select
+  each layer/page list, use Composite or Alpha mask. A transparent overlay
+  is valid; do not replace its alpha with opaque white. Compare equivalent
+  layers with the reference browser before diagnosing data corruption.
+* Select a different archive/asset while pages are loading. Old results must
+  not appear in the new view. Change Tools > DAT Decoder and re-select the
+  entry to clear the tile cache and apply the selected archive validation policy
+  to every new read.
+* The renderer uses up to four background readers, a 48-job pending queue and
+  a 128 MiB target for cached GPU RGBA pixel data (not a total process/VRAM cap).
+  Visible fallback tiles may exceed this target briefly during zoom changes.
+  No atlas-sized image is allocated by the interactive viewer. The legacy
+  bitmap path used by non-interactive consumers remains bounded to 2048 pixels.
+  Native ATEX inflation still walks its encoded mip chain; selecting a mip
+  reduces RGBA decode/upload work but is not random-access ATEX inflation.
+
+`cm_test_extract.exe pimg` exercises signed 32/64-bit relative pointers, raw and
+stripped lists, solid colors, malformed input, native mip selection, alpha-aware
+resizing, tile geometry, viewport culling and generation cancellation. A real
+Windows/D3D11 smoke test is still needed to check shader drawing and timings.

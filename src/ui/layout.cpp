@@ -127,6 +127,7 @@ void layout_children(int client_w, int client_h) {
     ShowWindow(g_app->hwnd_fit, show_still ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_alpha, show_still ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_image_background, show_still ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_pimg_layer, (show_still && se.pimg) ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_video_play, show_video ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_video_stop, show_video ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_video_loop, show_video ? SW_SHOW : SW_HIDE);
@@ -312,14 +313,16 @@ void layout_children(int client_w, int client_h) {
                 MoveWindow(g_app->hwnd_video_seek, vx, content_y + 3, vseek_w, kButtonH, TRUE);
                 MoveWindow(g_app->hwnd_video_time, vx + vseek_w + kGap, content_y + 3, vtime_w, kButtonH, TRUE);
             } else {
-                const int toolbar_h = layout_toolbar({
+                std::vector<TB> image_tb{
                     {g_app->hwnd_zoom_in, kButtonW, kButtonH, 0},
                     {g_app->hwnd_zoom_out, kButtonW, kButtonH, 0},
                     {g_app->hwnd_rotate, kButtonW, kButtonH, 0},
                     {g_app->hwnd_fit, kButtonW, kButtonH, 0},
                     {g_app->hwnd_alpha, 124, 120, 0},
                     {g_app->hwnd_image_background, 116, kButtonH, 0}
-                });
+                };
+                if(se.pimg) image_tb.push_back({g_app->hwnd_pimg_layer,150,kButtonH,0});
+                const int toolbar_h=layout_toolbar(image_tb);
                 surface_y = content_y + toolbar_h;
                 surface_h = std::max(0, content_h - toolbar_h);
             }

@@ -1,6 +1,11 @@
 #include "castlemist/render/d3d_renderer.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include "detail/pimg_stream.h"
+#include "detail/pimg_view.h"
 #include <cstring>
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -46,9 +51,12 @@ struct ViewParams {
     float pan_y;
     float rotation; // radians
     float alpha_mode;
-    float pad[2];
+    float tile_mode;
+    float pad;
     float background[4];
+    float solid[4];
 };
+static_assert(sizeof(ViewParams)==64);
 
 constexpr float kPi = 3.14159265358979323846f;
 
@@ -60,8 +68,10 @@ cbuffer ViewParams : register(b0) {
     float2 offset;
     float rotation;
     float alphaMode;   // ImageView: 0 RGB, 1 composite, 2 opaque alpha mask
-    float2 _pad;
+    float tileMode; // 0 legacy, 1 texture page, 2 background, 3 solid page
+    float _pad;
     float4 background; // RGB plus a checkerboard flag
+    float4 solidColor;
 };
 
 struct VSOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
@@ -69,8 +79,9 @@ struct VSOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 VSOut VSMain(uint id : SV_VertexID) {
     float2 pos[4] = { float2(-1,-1), float2(-1,1), float2(1,-1), float2(1,1) };
     VSOut o;
-    o.pos = float4(pos[id], 0.0, 1.0);
-    float2 p = (pos[id] - offset) * float2(0.5, -0.5) / imageScale;
+    o.pos = float4((tileMode == 1.0 || tileMode == 3.0) ? pos[id]*imageScale+offset : pos[id], 0.0, 1.0);
+    float2 p = tileMode > 0.5 ? pos[id] * float2(0.5, -0.5)
+                              : (pos[id] - offset) * float2(0.5, -0.5) / imageScale;
     float s = sin(rotation), c = cos(rotation);
     o.uv = 0.5 + float2(p.x * c - p.y * s, p.x * s + p.y * c);
     return o;
@@ -85,9 +96,10 @@ float4 PSMain(VSOut input) : SV_TARGET {
         float2 cb = floor(input.pos.xy / 8.0);
         bg = (fmod(cb.x + cb.y, 2.0) < 1.0) ? 0.62 : 0.40;
     }
+    if (tileMode == 2.0) return float4(bg, 1.0);
     if (any(input.uv < 0.0) || any(input.uv > 1.0))
         return float4(bg, 1.0);
-    float4 texel = tex0.SampleLevel(samp0, input.uv, 0);
+    float4 texel = tileMode == 3.0 ? solidColor : tex0.SampleLevel(samp0, input.uv, 0);
     if (alphaMode < 0.5)
         return float4(texel.rgb, 1.0);
     // Show the stored opacity directly. Keep the output opaque even at alpha zero.
@@ -96,6 +108,162 @@ float4 PSMain(VSOut input) : SV_TARGET {
     return float4(lerp(bg, texel.rgb, texel.a), 1.0);
 }
 )";
+
+// One D3D SRV per decoded page, independent of the atlas's dimensions.
+// Lower-resolution tiles remain visible while higher-resolution ones stream.
+using detail::PimgStream;
+struct PageCache {
+    ComPtr<ID3D11ShaderResourceView> srv;
+    bool failed=false;
+    uint64_t lastUse=0,bytes=0;
+};
+struct PimgState {
+    extract::PimgView view;
+    std::map<uint32_t,MftData> entries;
+    std::shared_ptr<const std::string> path;
+    // Keep independent resolution buckets, including the low-resolution fit tiles.
+    std::map<std::pair<uint32_t,uint32_t>,PageCache> cache;
+    uint64_t generation=0,frame=0,bytes=0;
+    std::wstring status=L"PIMG: loading pages...";
+};
+std::unique_ptr<PimgStream> g_pimg_stream;
+std::unique_ptr<PimgState> g_pimg;
+uint64_t g_pimg_generation=0;
+constexpr uint64_t kPimgBudget=128ull*1024*1024;
+constexpr size_t kPimgCacheCount=16384;
+
+void clear_pimg() {
+    ++g_pimg_generation;
+    if(g_pimg_stream) g_pimg_stream->reset(g_pimg_generation);
+    g_pimg.reset();
+    if(g_hwnd) KillTimer(g_hwnd,PIMG_TIMER);
+}
+
+ComPtr<ID3D11ShaderResourceView> page_srv(uint32_t w,uint32_t h,const uint8_t* rgba) {
+    ComPtr<ID3D11ShaderResourceView> result;
+    if(!w || !h || !rgba) return result;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width=w; desc.Height=h; desc.MipLevels=1; desc.ArraySize=1;
+    desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM; desc.SampleDesc.Count=1;
+    desc.Usage=D3D11_USAGE_IMMUTABLE; desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA sub{rgba,w*4,0};
+    ComPtr<ID3D11Texture2D> texture;
+    if(SUCCEEDED(g_device->CreateTexture2D(&desc,&sub,&texture)))
+        g_device->CreateShaderResourceView(texture.Get(),nullptr,&result);
+    return result;
+}
+
+void draw_page(const detail::PimgRect& r,ID3D11ShaderResourceView* srv,float mode,uint32_t solid=0) {
+    const COLORREF bg=g_image_background;
+    ViewParams v{float((r.x1-r.x0)/g_client_width),float((r.y1-r.y0)/g_client_height),
+        float((r.x0+r.x1)/g_client_width-1.),float(1.-(r.y0+r.y1)/g_client_height),
+        mode>1.5f?0.f:float(g_rotation_quarters)*kPi*.5f,
+        static_cast<float>(g_image_view),mode,0,
+        {GetRValue(bg)/255.f,GetGValue(bg)/255.f,GetBValue(bg)/255.f,bg==CLR_INVALID?1.f:0.f},
+        {float(solid&255)/255.f,float((solid>>8)&255)/255.f,float((solid>>16)&255)/255.f,float(solid>>24)/255.f}};
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if(FAILED(g_context->Map(g_view_cbuffer.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped))) return;
+    std::memcpy(mapped.pData,&v,sizeof(v));
+    g_context->Unmap(g_view_cbuffer.Get(),0);
+    g_context->PSSetShaderResources(0,1,&srv);
+    g_context->Draw(4,0);
+}
+
+void render_pimg() {
+    auto& state=*g_pimg;
+    ++state.frame;
+    auto& view=state.view;
+    detail::PimgTransform transform(view.width(),view.height(),g_client_width,g_client_height,
+                                   g_zoom,g_pan_x,g_pan_y,g_rotation_quarters);
+    struct Visible { size_t index; detail::PimgRect rect; double priority; };
+    std::vector<Visible> visible;
+    for(size_t i=0;i<view.pages.size();++i) {
+        auto r=transform.page(view,view.pages[i]);
+        if(!transform.visible(r)) continue;
+        double dx=(r.x0+r.x1-g_client_width)*.5,dy=(r.y0+r.y1-g_client_height)*.5;
+        visible.push_back({i,r,dx*dx+dy*dy});
+    }
+    uint32_t target=extract::pimg_page_target(std::max(view.tileW,view.tileH)*transform.scale,
+                                               std::max(view.tileW,view.tileH));
+    // Respect the cache budget for a very large fit view. Never skip alternating
+    // pages. Adjust the requested per-page resolution instead.
+    while(target>8 && uint64_t(visible.size())*target*target*4>kPimgBudget/2) target=(target+1)/2;
+    for(auto& r:g_pimg_stream->take()) {
+        if(r.generation!=state.generation) continue;
+        auto& c=state.cache[{r.id,r.target}];
+        if(!r.error.empty()) {
+            c.failed=true;
+            std::string msg="PIMG page "+std::to_string(r.id)+": "+r.error+"\n";
+            OutputDebugStringA(msg.c_str());
+            continue;
+        }
+        if(c.srv) continue;
+        auto srv=page_srv(r.pixels.width,r.pixels.height,r.pixels.rgba.data());
+        if(!srv) { c.failed=true; continue; }
+        state.bytes-=c.bytes;
+        c.srv=std::move(srv); c.failed=false; c.lastUse=state.frame;
+        c.bytes=uint64_t(r.pixels.width)*r.pixels.height*4; state.bytes+=c.bytes;
+    }
+    draw_page({0,0,double(g_client_width),double(g_client_height)},nullptr,2);
+    std::sort(visible.begin(),visible.end(),[](const Visible& a,const Visible& b){return a.priority<b.priority;});
+    std::vector<PimgStream::Job> wanted;
+    size_t ready=0,failed=0,missing=0;
+    for(const auto& v:visible) {
+        const auto& pg=view.pages[v.index];
+        if(!pg.fileId) {
+            draw_page(v.rect,nullptr,3,pg.rgba);
+            ++ready; continue;
+        }
+        auto key=std::make_pair(pg.fileId,target);
+        auto exact=state.cache.find(key);
+        if(exact!=state.cache.end() && exact->second.srv) {
+            exact->second.lastUse=state.frame;
+            draw_page(v.rect,exact->second.srv.Get(),1);
+            ++ready; continue;
+        }
+        // Prefer a cached sharper image or the largest available coarser
+        // mip while this zoom's exact bucket is being loaded.
+        auto best=state.cache.end();
+        for(auto it=state.cache.lower_bound({pg.fileId,0});
+            it!=state.cache.end() && it->first.first==pg.fileId;++it) {
+            if(!it->second.srv) continue;
+            best=it;
+            if(it->first.second>=target) break;
+        }
+        if(best!=state.cache.end()) {
+            best->second.lastUse=state.frame;
+            draw_page(v.rect,best->second.srv.Get(),1);
+        }
+        if(exact!=state.cache.end() && exact->second.failed) {
+            exact->second.lastUse=state.frame;
+            ++failed; continue;
+        }
+        auto entry=state.entries.find(pg.fileId);
+        if(entry!=state.entries.end()) wanted.push_back({state.generation,pg.fileId,target,entry->second,state.path});
+        else ++missing;
+    }
+    // Evict old off-screen pages first. Loaded pages are never discarded merely
+    // because their sequential page index exceeds an arbitrary threshold.
+    if(state.bytes>kPimgBudget || state.cache.size()>kPimgCacheCount) {
+        std::vector<std::pair<uint64_t,std::pair<uint32_t,uint32_t>>> order;
+        for(const auto& kv:state.cache)
+            if(kv.second.lastUse!=state.frame) order.emplace_back(kv.second.lastUse,kv.first);
+        std::sort(order.begin(),order.end());
+        for(const auto& kv:order) {
+            if(state.bytes<=kPimgBudget && state.cache.size()<=kPimgCacheCount) break;
+            auto it=state.cache.find(kv.second);
+            state.bytes-=it->second.bytes; state.cache.erase(it);
+        }
+        // Visible fallback mips may temporarily exceed the target budget
+        // during zoom transitions. They become evictable when the requested
+        // mip arrives; never evict the only visible tile to create a hole.
+    }
+    state.status=L"PIMG: "+std::to_wstring(ready)+L"/"+std::to_wstring(visible.size())+
+        L" visible pages at requested "+std::to_wstring(target)+L" px/page";
+    if(failed || missing) state.status+=L"; "+std::to_wstring(failed)+L" failed, "+std::to_wstring(missing)+L" missing";
+    bool busy=g_pimg_stream->schedule(state.generation,wanted);
+    if(busy) SetTimer(g_hwnd,PIMG_TIMER,30,nullptr); else KillTimer(g_hwnd,PIMG_TIMER);
+}
 
 void create_render_target() {
     g_rtv.Reset();
@@ -195,7 +363,7 @@ void upload_view_cbuffer() {
         const COLORREF bg = g_video_texture ? RGB(26, 26, 31) : g_image_background;
         ViewParams params{w * scale, h * scale, -2 * g_pan_x * g_zoom, 2 * g_pan_y * g_zoom,
                           static_cast<float>(g_rotation_quarters) * (kPi * 0.5f),
-                          g_video_texture ? 0.0f : static_cast<float>(g_image_view), {},
+                          g_video_texture ? 0.0f : static_cast<float>(g_image_view), 0, 0,
                           {GetRValue(bg) / 255.f, GetGValue(bg) / 255.f, GetBValue(bg) / 255.f,
                            bg == CLR_INVALID ? 1.f : 0.f}};
         std::memcpy(mapped.pData, &params, sizeof(params));
@@ -227,6 +395,8 @@ bool initialize(HWND target_window) {
 }
 
 void shutdown() {
+    clear_pimg();
+    g_pimg_stream.reset();
     g_view_cbuffer.Reset();
     g_video_texture.Reset();
     g_texture_view.Reset();
@@ -248,12 +418,14 @@ void on_resize(int width, int height) {
     g_client_width = width;
     g_client_height = height;
 
+    g_context->OMSetRenderTargets(0,nullptr,nullptr);
     g_rtv.Reset();
     g_swapchain->ResizeBuffers(0, static_cast<UINT>(width), static_cast<UINT>(height), DXGI_FORMAT_UNKNOWN, 0);
     create_render_target();
 }
 
 void set_texture(uint32_t dxgi_format, uint32_t width, uint32_t height, uint32_t sys_mem_pitch, const uint8_t* data) {
+    clear_pimg();
     g_texture_view.Reset();
     g_has_texture = false;
     // A still image replaces any video streaming surface that was up.
@@ -297,6 +469,7 @@ void set_texture(uint32_t dxgi_format, uint32_t width, uint32_t height, uint32_t
 }
 
 void clear_texture() {
+    clear_pimg();
     g_texture_view.Reset();
     g_has_texture = false;
     g_video_texture.Reset();
@@ -304,7 +477,30 @@ void clear_texture() {
     g_video_height = 0;
 }
 
+bool pimg_active() { return bool(g_pimg); }
+std::wstring pimg_status() { return g_pimg ? g_pimg->status : L""; }
+
+void set_pimg(Gw2Dat& dat,const extract::PimgView& view) {
+    clear_texture();
+    if(!g_device || view.pages.empty()) return;
+    auto state=std::make_unique<PimgState>();
+    state->view=view;
+    state->generation=g_pimg_generation;
+    state->path=std::make_shared<const std::string>(dat.file_info.file_path);
+    for(const auto& pg:view.pages) {
+        if(!pg.fileId || state->entries.count(pg.fileId)) continue;
+        uint32_t base=get_by_base_id(dat,pg.fileId);
+        if(base && base<=dat.mft_data_list.size()) state->entries.emplace(pg.fileId,dat.mft_data_list[base-1]);
+    }
+    if(!g_pimg_stream) g_pimg_stream=std::make_unique<PimgStream>();
+    g_pimg_stream->reset(state->generation);
+    g_pimg=std::move(state);
+    g_tex_width=view.width(); g_tex_height=view.height();
+    g_rotation_quarters=0; reset_view();
+}
+
 bool begin_video(uint32_t width, uint32_t height) {
+    if(g_pimg) clear_pimg();
     if (!g_device || width == 0 || height == 0) {
         return false;
     }
@@ -371,7 +567,7 @@ void update_video(const uint8_t* bgra, uint32_t pitch) {
 }
 
 void set_view(float zoom, float pan_x, float pan_y) {
-    g_zoom = std::clamp(zoom, 0.05f, 40.0f);
+    g_zoom = std::clamp(zoom, 0.05f, g_pimg ? 1024.f : 40.f);
     g_pan_x = pan_x;
     g_pan_y = pan_y;
 }
@@ -412,11 +608,9 @@ void render() {
     g_context->OMSetRenderTargets(1, rtvs, nullptr);
     g_context->ClearRenderTargetView(g_rtv.Get(), background);
 
-    if (g_has_texture && g_texture_view) {
+    if ((g_has_texture && g_texture_view) || g_pimg) {
         D3D11_VIEWPORT viewport{0, 0, float(g_client_width), float(g_client_height), 0, 1};
         g_context->RSSetViewports(1, &viewport);
-
-        upload_view_cbuffer();
 
         g_context->IASetInputLayout(nullptr);
         g_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
@@ -427,12 +621,18 @@ void render() {
         g_context->VSSetConstantBuffers(0, 1, cbuffers);
         g_context->PSSetConstantBuffers(0, 1, cbuffers);
 
-        ID3D11ShaderResourceView* srvs[] = {g_texture_view.Get()};
-        g_context->PSSetShaderResources(0, 1, srvs);
         ID3D11SamplerState* samplers[] = {g_sampler.Get()};
         g_context->PSSetSamplers(0, 1, samplers);
 
-        g_context->Draw(4, 0);
+        if(g_pimg) render_pimg();
+        else {
+            upload_view_cbuffer();
+            ID3D11ShaderResourceView* srv=g_texture_view.Get();
+            g_context->PSSetShaderResources(0,1,&srv);
+            g_context->Draw(4,0);
+        }
+        ID3D11ShaderResourceView* none=nullptr;
+        g_context->PSSetShaderResources(0,1,&none);
     }
 
     g_swapchain->Present(1, 0);

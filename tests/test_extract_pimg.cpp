@@ -1,0 +1,127 @@
+#include "test_framework.h"
+#include "castlemist/extract/pimg.h"
+#include "castlemist/native/cmp_decompress_method0.hpp"
+#include "../src/render/detail/pimg_view.h"
+#include "../src/render/detail/pimg_stream.h"
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+using namespace castlemist::extract;
+using namespace castlemist::gfx::detail;
+
+namespace {
+void put(std::vector<uint8_t>& b,size_t p,uint64_t value,size_t n=4) {
+    for(size_t i=0;i<n;++i) b.at(p+i)=uint8_t(value>>(8*i));
+}
+std::vector<uint8_t> fixture(bool wide) {
+    const size_t ptr=wide?8:4, field=4+ptr, root=28;
+    const size_t layers=root+3*field+4, refs=layers+56, raw=refs+12, page=20+ptr, stripped=raw+2*page;
+    std::vector<uint8_t> b(stripped+3*page);
+    std::memcpy(b.data(),"PF",2); put(b,2,wide?4:0,2); put(b,6,12,2);
+    std::memcpy(b.data()+8,"PIMGPGTB",8); put(b,16,b.size()-20); put(b,20,3,2); put(b,22,16,2);
+    auto rel=[&](size_t p,size_t target){put(b,p,uint64_t(int64_t(target)-int64_t(p)),ptr);};
+    auto arr=[&](size_t p,uint32_t n,size_t target){put(b,p,n);rel(p+4,target);};
+    arr(root,2,layers); arr(root+field,2,raw); arr(root+2*field,3,stripped); put(b,root+3*field,9);
+    for(size_t i=0;i<2;++i) {
+        size_t p=layers+i*28; put(b,p,256);put(b,p+4,256);put(b,p+8,512);put(b,p+12,512);
+        std::memcpy(b.data()+p+16,"DXT5DXT5DXT5",12);
+    }
+    put(b,refs,0x100,2);put(b,refs+2,0x100,2); // id 1, negative rel pointers
+    put(b,refs+6,0x101,2);put(b,refs+8,0x100,2); // id 2
+    auto pg=[&](size_t p,uint32_t layer,uint32_t x,uint32_t y,size_t ref,uint32_t color) {
+        put(b,p,layer);put(b,p+4,x);put(b,p+8,y); if(ref)rel(p+12,ref);
+        put(b,p+12+ptr,7);put(b,p+16+ptr,color);
+    };
+    pg(raw,0,3,5,refs,0); pg(raw+page,0,3,6,refs,0);
+    pg(stripped,0,3,5,refs+6,0);pg(stripped+page,0,4,5,0,0x7f112233);
+    pg(stripped+2*page,1,30,40,0,0xffaabbcc);
+    return b;
+}
+struct TempPage {
+    std::filesystem::path path=std::filesystem::temp_directory_path()/
+        ("castlemist-pimg-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".bin");
+    MftData entry;
+    explicit TempPage(std::vector<uint8_t> bytes) {
+        uint32_t crc=castlemist::cmp::crc32c(bytes.data(),bytes.size());
+        for(int i=0;i<4;++i) bytes.push_back(uint8_t(crc>>(8*i)));
+        entry.size=uint32_t(bytes.size());
+        std::ofstream file(path,std::ios::binary);file.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+    }
+    ~TempPage(){std::error_code ec;std::filesystem::remove(path,ec);}
+};
+std::vector<uint8_t> mip_texture() {
+    // 8x8 red native top level, 4x4 green native mip (separate raw planes).
+    std::vector<uint8_t> b{'A','T','E','P','D','X','T','1',8,0,8,0,40,0,0,0,0,0,0,0};
+    for(int i=0;i<4;++i) b.insert(b.end(),{0,0xf8,0,0xf8});
+    b.resize(52,0);
+    b.insert(b.end(),{16,0,0,0,0,0,0,0,0xe0,7,0xe0,7,0,0,0,0});
+    return b;
+}
+}
+CM_TEST(pimg, layers_raw_stripped_solids_and_signed_pointers) {
+    for(bool wide:{false,true}) {
+        PimgImage im;CHECK(parse_pimg(fixture(wide),im));CHECK_EQ(im.flags,9u);
+        CHECK_EQ(im.views.size(),size_t(4));
+        auto& all=im.views[0];CHECK_EQ(all.width(),1024u);CHECK_EQ(all.height(),1024u);
+        CHECK_EQ(all.pages.size(),size_t(3));CHECK_EQ(all.pages[0].fileId,2u);
+        CHECK_EQ(all.pages[1].fileId,0u);CHECK_EQ(all.pages[1].rgba,0x7f332211u);
+        CHECK_EQ(all.pages[2].fileId,1u);CHECK(all.pages[2].raw);
+        CHECK_EQ(im.views[2].tileW,256u);CHECK_EQ(im.views[2].pages[0].fileId,1u);
+        CHECK_EQ(im.views[3].layer,1u);CHECK_EQ(im.views[3].width(),512u);
+        CHECK_EQ(im.views[3].pages[0].rgba,0xffccbbaau);
+    }
+}
+CM_TEST(pimg, rejects_truncated_and_invalid_arrays) {
+    auto b=fixture(false);PimgImage im;
+    for(size_t i=0;i<b.size();++i) CHECK_FALSE(parse_pimg(std::span<const uint8_t>(b.data(),i),im));
+    put(b,28,0xffffffffu);CHECK_FALSE(parse_pimg(b,im));
+}
+CM_TEST(pimg, viewport_shared_edges_and_rotation) {
+    PimgImage im;CHECK(parse_pimg(fixture(false),im));const auto& v=im.views[0];
+    PimgTransform fit(v.width(),v.height(),1001,701,1,0,0,0);
+    auto a=fit.page(v,v.pages[0]),b=fit.page(v,v.pages[1]);CHECK(a.x1==b.x0);CHECK(fit.visible(a));
+    PimgTransform rotated(v.width(),v.height(),1001,701,1,0,0,1);
+    a=rotated.page(v,v.pages[0]);b=rotated.page(v,v.pages[1]);CHECK(a.y0==b.y1);
+    PimgTransform off(v.width(),v.height(),1001,701,10,100,100,0);CHECK_FALSE(off.visible(off.page(v,v.pages[0])));
+    CHECK_EQ(pimg_page_target(19,512),32u);CHECK_EQ(pimg_page_target(4000,512),512u);
+}
+CM_TEST(pimg, native_mip_selection_and_alpha_resize) {
+    TempPage tmp(mip_texture());
+    auto high=decode_pimg_page(tmp.path.string(),tmp.entry,8);
+    auto low=decode_pimg_page(tmp.path.string(),tmp.entry,4);
+    CHECK_EQ(high.width,8u);CHECK_EQ(int(high.rgba[0]),255);
+    CHECK_EQ(low.width,4u);CHECK_EQ(int(low.rgba[0]),0);CHECK_EQ(int(low.rgba[1]),255);
+    auto blend=resize_pimg_page({2,1,{255,0,0,255,0,255,0,0}},1,1);
+    CHECK_EQ(int(blend.rgba[0]),255);CHECK_EQ(int(blend.rgba[1]),0);CHECK_EQ(int(blend.rgba[3]),128);
+}
+CM_TEST(pimg, streaming_worker_and_generation_reset) {
+    TempPage tmp(mip_texture());PimgStream stream;stream.reset(1);
+    auto path=std::make_shared<const std::string>(tmp.path.string());
+    CHECK(stream.schedule(1,{{1,77,4,tmp.entry,path}}));
+    stream.reset(2);CHECK_FALSE(stream.schedule(1,{{1,77,4,tmp.entry,path}}));
+    CHECK(stream.schedule(2,{{2,88,8,tmp.entry,path}}));
+    for(int i=0;i<200;++i) {
+        auto done=stream.take();
+        if(!done.empty()) {CHECK_EQ(done.size(),size_t(1));CHECK_EQ(done.front().generation,uint64_t(2));
+            CHECK_EQ(done.front().id,88u);CHECK(done.front().error.empty());CHECK_EQ(done.front().pixels.width,8u);return;}
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(false);
+}
+
+CM_TEST(pimg, full_560_page_grid_has_no_skipped_columns) {
+    PimgView v;v.tileW=v.tileH=512;v.maxX=19;v.maxY=27;
+    for(uint32_t y=0;y<28;++y) for(uint32_t x=0;x<20;++x) v.pages.push_back({x,y,1,0,0,false});
+    PimgTransform fit(v.width(),v.height(),981,768,1,0,0,0);
+    size_t n=0; for(const auto& p:v.pages) if(fit.visible(fit.page(v,p))) ++n;
+    CHECK_EQ(n,size_t(560));
+    for(size_t i=0;i<v.pages.size();++i) {
+        auto r=fit.page(v,v.pages[i]);
+        if(i%20!=19) CHECK(r.x1==fit.page(v,v.pages[i+1]).x0);
+        if(i+20<v.pages.size()) CHECK(r.y1==fit.page(v,v.pages[i+20]).y0);
+    }
+    PimgTransform zoom(v.width(),v.height(),981,768,20,0,0,0);n=0;
+    for(const auto& p:v.pages) if(zoom.visible(zoom.page(v,p))) ++n;
+    CHECK(n>0 && n<560);
+}

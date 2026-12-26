@@ -33,7 +33,7 @@ namespace castlemist::extract {
 // `raw_bytes` was read off disk -- this is what makes it safe to run on a
 // background thread. `dat_path` is used to resolve model textures.
 ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t compression_flag,
-                                    const std::string& dat_path, bool already_plain, uint32_t base_id) {
+                                    const std::string& dat_path, bool already_plain, uint32_t base_id, bool tiled_pimg) {
     ExtractedEntry result;
     result.compressed = raw_bytes;
 
@@ -256,16 +256,22 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t com
         }
     }
 
-    // PIMG paged-image atlas -> composite its referenced tiles into a preview image.
-    if (result.decompressed.size() >= 12 && result.decompressed[0] == 'P' && result.decompressed[1] == 'F' &&
-        std::memcmp(result.decompressed.data() + 8, "PIMG", 4) == 0) {
-        PimgAtlas atlas;
-        if (parse_pimg(result.decompressed, atlas) && !dat_path.empty()) {
-            Gw2Dat dat;
-            try { load_dat_file(dat, dat_path); } catch (const std::exception&) {}
-            composite_pimg(atlas, dat, result);
-            result.kind = PreviewKind::Image;
-            result.is_image = true;
+    // Interactive PIMG is metadata only: no full atlas allocation or DAT reload.
+    if (castlemist::core::is_packfile(result.decompressed, "PIMG")) {
+        auto atlas = std::make_shared<PimgImage>();
+        if (parse_pimg(result.decompressed, *atlas) && !dat_path.empty()) {
+            const auto& view=atlas->views.front();
+            if (tiled_pimg) {
+                result.preview_width=view.width(); result.preview_height=view.height();
+                result.preview_format_label="PIMG tiled preview";
+                result.pimg=std::move(atlas);
+            } else {
+                Gw2Dat dat;
+                try { load_dat_file(dat, dat_path); } catch (const std::exception&) {}
+                composite_pimg(view, dat, result);
+            }
+            result.kind=PreviewKind::Image;
+            result.is_image=true;
             return result;
         }
     }
@@ -351,6 +357,14 @@ ExtractedEntry extract_entry_indexed(const std::string& file_path, const MftData
     std::vector<uint8_t> raw = read_entry_bytes(file_path, entry);
     return decompress_raw_entry(std::move(raw), entry.compression_flag, file_path, /*already_plain=*/false,
                                 mft_index + 1);
+}
+
+ExtractedEntry extract_entry_indexed_tiled(const std::string& path,const MftData& entry,uint32_t index) {
+    return decompress_raw_entry(read_entry_bytes(path,entry),entry.compression_flag,path,false,index+1,true);
+}
+
+ExtractedEntry extract_entry_tiled(Gw2Dat& dat,uint32_t index) {
+    return extract_entry_indexed_tiled(dat.file_info.file_path,dat.mft_data_list.at(index),index);
 }
 
 ExtractedEntry extract_loose_file(std::vector<uint8_t> bytes, const std::string& source_path) {

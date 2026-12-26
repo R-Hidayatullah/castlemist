@@ -189,36 +189,8 @@ std::shared_ptr<MapScene> build_map_scene(const std::vector<uint8_t>& map_bytes,
 // -------------------------------------------------------------- PIMG atlases --
 // pimg_atlas.cpp
 
-/// @brief A paged-image atlas: a grid of tiles, each an external texture.
-///
-/// A PIMG packfile (chunk `PGTB`) holds no pixels of its own. Each page names a
-/// texture by fileId and a `(cx, cy)` grid coordinate; the preview is the
-/// composite.
-struct PimgAtlas {
-    int tileW = 0;        ///< Tile width in pixels.
-    int tileH = 0;        ///< Tile height in pixels.
-    uint32_t format = 0;  ///< Tile fourcc, e.g. `'DXT5'`.
-    int minX = 0, minY = 0, maxX = 0, maxY = 0; ///< Grid extent.
-    /// @brief One tile.
-    struct Page {
-        int cx;            ///< Grid column.
-        int cy;            ///< Grid row.
-        uint32_t fileId;   ///< The tile texture.
-    };
-    std::vector<Page> pages; ///< Every tile in the atlas.
-};
-
-/// @brief Parse a PIMG packfile's `PGTB` chunk into a PimgAtlas.
-/// @return false when @p blob is not a PIMG.
-bool parse_pimg(const std::vector<uint8_t>& blob, PimgAtlas& out);
-
-/// @brief Decode the atlas's tiles and blit them into one preview image.
-///
-/// Downscales to fit a 2048-pixel bound without subsampling the page list.
-/// Large atlases may take longer to decode; output memory remains bounded.
-///
-/// @return A human-readable format label, or an empty string on failure.
-std::string composite_pimg(const PimgAtlas& atlas, Gw2Dat& dat, ExtractedEntry& result);
+// Public PIMG metadata and exact-page decoder live in extract/pimg.h.
+std::string composite_pimg(const PimgView& atlas, Gw2Dat& dat, ExtractedEntry& result);
 
 // -------------------------------------------------------------- audio banks --
 // audio_bank.cpp
@@ -308,6 +280,6 @@ bool peek_is_bink_fileid(Gw2Dat& dat, uint32_t file_id);
 ///                         open, or it has no row for this id.
 ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t compression_flag,
                                     const std::string& dat_path, bool already_plain = false,
-                                    uint32_t base_id = 0);
+                                    uint32_t base_id = 0, bool tiled_pimg = false);
 
 } // namespace castlemist::extract

@@ -205,9 +205,20 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
         PAINTSTRUCT ps;
         BeginPaint(hwnd, &ps);
         castlemist::gfx::render();
+        if(g_app && castlemist::gfx::pimg_active()) {
+            auto status=castlemist::gfx::pimg_status();
+            SetWindowTextW(g_app->hwnd_status_label,status.c_str());
+        }
         EndPaint(hwnd, &ps);
         return 0;
     }
+    case WM_TIMER:
+        if(wparam==castlemist::gfx::PIMG_TIMER) {
+            if(IsWindowVisible(hwnd)) InvalidateRect(hwnd,nullptr,FALSE);
+            else KillTimer(hwnd,castlemist::gfx::PIMG_TIMER);
+            return 0;
+        }
+        break;
     case WM_ERASEBKGND:
         return 1;
     case WM_MOUSEWHEEL: {
@@ -215,7 +226,18 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
             break;
         }
         int notches = GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA;
-        zoom_by(std::pow(1.1f, static_cast<float>(notches)));
+        const float factor=std::pow(1.1f,static_cast<float>(notches));
+        if(castlemist::gfx::pimg_active()) {
+            POINT pt{GET_X_LPARAM(lparam),GET_Y_LPARAM(lparam)}; ScreenToClient(hwnd,&pt);
+            RECT r{}; GetClientRect(hwnd,&r);
+            float old=g_app->preview_zoom;
+            float next=std::clamp(old*factor,0.05f,1024.f);
+            float x=float(pt.x)/std::max<LONG>(1,r.right-r.left)-.5f;
+            float y=float(pt.y)/std::max<LONG>(1,r.bottom-r.top)-.5f;
+            g_app->preview_pan_x+=x*(1.f/old-1.f/next);
+            g_app->preview_pan_y+=y*(1.f/old-1.f/next);
+        }
+        zoom_by(factor);
         return 0;
     }
     case WM_LBUTTONDOWN:
@@ -697,6 +719,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         g_app->hwnd_image_background = CreateWindowExW(
             0, L"BUTTON", L"Background...", WS_CHILD | WS_TABSTOP, 0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>(ID_IMAGE_BACKGROUND), g_hinstance, nullptr);
+
+        g_app->hwnd_pimg_layer=CreateWindowExW(0,L"BUTTON",L"PIMG layer...",WS_CHILD|WS_TABSTOP,
+            0,0,0,0,hwnd,reinterpret_cast<HMENU>(ID_PIMG_LAYER),g_hinstance,nullptr);
 
         // Model preview surface (its own D3D device/swapchain) + mode buttons.
         g_app->hwnd_model = CreateWindowExW(WS_EX_CLIENTEDGE, kModelClassName, L"",
@@ -1400,6 +1425,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             return 0;
         case ID_FIT:
             fit_view();
+            return 0;
+        case ID_PIMG_LAYER:
+            if(HIWORD(wparam)==BN_CLICKED) choose_pimg_layer(hwnd);
             return 0;
         case ID_IMAGE_BACKGROUND:
             if (HIWORD(wparam) == BN_CLICKED) choose_image_background(hwnd);

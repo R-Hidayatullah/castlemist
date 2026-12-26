@@ -52,7 +52,7 @@ void zoom_by(float factor) {
     if (g_app == nullptr) {
         return;
     }
-    g_app->preview_zoom = std::clamp(g_app->preview_zoom * factor, 0.05f, 40.0f);
+    g_app->preview_zoom = std::clamp(g_app->preview_zoom * factor, 0.05f, castlemist::gfx::pimg_active()?1024.f:40.f);
     castlemist::gfx::set_view(g_app->preview_zoom, g_app->preview_pan_x, g_app->preview_pan_y);
     InvalidateRect(g_app->hwnd_preview, nullptr, FALSE);
 }

@@ -16,7 +16,9 @@ void render_content_sub() {
     castlemist::gfx::clear_texture();
     castlemist::render::clear_model();
     castlemist::texpanel::set_model(g_app->hwnd_tex_info, nullptr);
-    if (e.is_image && !e.preview_pixels.empty()) {
+    if (e.pimg) {
+        show_pimg_preview(e);
+    } else if (e.is_image && !e.preview_pixels.empty()) {
         castlemist::gfx::set_texture(e.preview_dxgi_format, e.preview_width, e.preview_height,
                             e.preview_pitch, e.preview_pixels.data());
     } else if (e.kind == PreviewKind::Model && e.model) {
@@ -82,7 +84,7 @@ void load_content_asset_fid(uint32_t fid) {
         SetWindowTextW(g_app->hwnd_text_preview, L"(referenced asset is not present in this dat build)");
     } else {
         try {
-            g_app->content_sub = extract_entry(g_app->data_gw2, base - 1);
+            g_app->content_sub = extract_entry_tiled(g_app->data_gw2, base - 1);
             g_app->content_sub_mft_index = base - 1;
             g_app->content_sub_loaded = true;
             render_content_sub();

@@ -16,7 +16,46 @@
 
 namespace castlemist::ui {
 
+void show_pimg_preview(const ExtractedEntry& entry) {
+    if(!entry.pimg || entry.pimg->views.empty()) return;
+    const auto& view=entry.pimg->views.front();
+    castlemist::gfx::set_pimg(g_app->data_gw2,view);
+    g_app->preview_zoom=1.f; g_app->preview_pan_x=g_app->preview_pan_y=0.f;
+    g_app->preview_rotation_quarters=0;
+    castlemist::gfx::set_image_view(castlemist::gfx::ImageView::Composite);
+    SendMessageW(g_app->hwnd_alpha,CB_SETCURSEL,1,0);
+    std::wstring label(view.label.begin(),view.label.end());
+    SetWindowTextW(g_app->hwnd_pimg_layer,label.c_str());
+}
+
+void choose_pimg_layer(HWND hwnd) {
+    const auto& e=g_app->current_entry.kind==PreviewKind::Content ? g_app->content_sub : g_app->current_entry;
+    if(!e.pimg || e.pimg->views.empty()) return;
+    auto atlas=e.pimg;
+    HMENU menu=CreatePopupMenu();
+    if(!menu) return;
+    for(size_t i=0;i<atlas->views.size();++i) {
+        const auto& v=atlas->views[i];
+        std::wstring label(v.label.begin(),v.label.end());
+        label+=L" - "+std::to_wstring(v.width())+L" x "+std::to_wstring(v.height());
+        AppendMenuW(menu,MF_STRING,UINT_PTR(i+1),label.c_str());
+    }
+    RECT r{}; GetWindowRect(g_app->hwnd_pimg_layer,&r);
+    UINT choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,r.left,r.bottom,0,hwnd,nullptr);
+    DestroyMenu(menu);
+    if(!choice || choice>atlas->views.size() || e.pimg!=atlas) return;
+    const auto& view=atlas->views[choice-1];
+    castlemist::gfx::set_pimg(g_app->data_gw2,view);
+    g_app->preview_rotation_quarters=0; fit_view();
+    std::wstring label(view.label.begin(),view.label.end());
+    SetWindowTextW(g_app->hwnd_pimg_layer,label.c_str());
+}
+
 void update_preview_texture() {
+    if(g_app->current_entry.pimg) {
+        show_pimg_preview(g_app->current_entry);
+        return;
+    }
     if (!g_app->current_entry.is_image || g_app->current_entry.preview_pixels.empty()) {
         castlemist::gfx::clear_texture();
         return;
@@ -455,7 +494,7 @@ void on_entry_selected(uint32_t mft_index) {
             // Indexed overload: lets decompress_raw_entry() consult the
             // gw2index DB (base_id = mft_index + 1) for this entry's real
             // type/container/chunks before falling back to byte-sniffing.
-            result->entry = extract_entry_indexed(file_path, entry_copy, mft_index);
+            result->entry = extract_entry_indexed_tiled(file_path, entry_copy, mft_index);
             result->success = true;
         } catch (const std::exception& e) {
             result->success = false;

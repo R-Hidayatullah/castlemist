@@ -15,6 +15,7 @@
 #include "castlemist/extract/map_types.h"
 #include "castlemist/extract/media_types.h"
 #include "castlemist/extract/model_types.h"
+#include "castlemist/extract/pimg.h"
 
 /// @addtogroup extract
 /// @{
@@ -66,6 +67,9 @@ struct ExtractedEntry {
     std::vector<uint8_t> preview_pixels;    ///< The pixel data itself.
     std::string preview_format_label;  ///< Source format and decoder, e.g. "WebP (lossy)  [libwebp 1.6.0]".
     /// @}
+
+    // Metadata-only for interactive PIMG; ordinary bitmap callers still receive pixels.
+    std::shared_ptr<castlemist::extract::PimgImage> pimg;
 
     /// @brief Filled for PreviewKind::Text and PreviewKind::Strs.
     std::wstring text_preview;
@@ -131,6 +135,7 @@ struct ExtractedEntry {
 /// @throws std::runtime_error, castlemist::cmp::decode_error on malformed data.
 /// @see extract_entry(const std::string&, const MftData&) for background-thread use.
 ExtractedEntry extract_entry(Gw2Dat& data_gw2, uint32_t mft_index);
+ExtractedEntry extract_entry_tiled(Gw2Dat& data_gw2, uint32_t mft_index);
 
 /// @brief Background-thread-safe overload.
 ///
@@ -159,6 +164,7 @@ ExtractedEntry extract_entry(const std::string& file_path, const MftData& entry)
 /// @param entry     A copy of the MFT record to extract.
 /// @param mft_index Zero-based MFT index (the UI's row number).
 ExtractedEntry extract_entry_indexed(const std::string& file_path, const MftData& entry, uint32_t mft_index);
+ExtractedEntry extract_entry_indexed_tiled(const std::string& file_path, const MftData& entry, uint32_t mft_index);
 
 /// @brief Identify and preview a file that is not inside a .dat.
 ///

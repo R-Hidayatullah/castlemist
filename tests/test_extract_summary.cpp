@@ -144,11 +144,11 @@ CM_TEST(sniff, effect_detection_needs_both_greyscale_and_dark_regions) {
 }
 
 CM_TEST(pimg, rejects_anything_that_is_not_a_pimg_packfile) {
-    PimgAtlas atlas;
+    PimgImage atlas;
     CHECK_FALSE(parse_pimg({}, atlas));
     CHECK_FALSE(parse_pimg(bytes({'P', 'F'}), atlas));
     CHECK_FALSE(parse_pimg(packfile("MODL", "GEOM"), atlas));
-    CHECK(atlas.pages.empty());
+    CHECK(atlas.views.empty());
 }
 
 CM_TEST(amsp, rejects_anything_that_is_not_an_amsp_packfile) {
