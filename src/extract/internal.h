@@ -214,8 +214,8 @@ bool parse_pimg(const std::vector<uint8_t>& blob, PimgAtlas& out);
 
 /// @brief Decode the atlas's tiles and blit them into one preview image.
 ///
-/// Downscales to fit a 2048-pixel bound and decodes at most a few hundred tiles
-/// (subsampling beyond), so a 67x104-tile world map still previews in seconds.
+/// Downscales to fit a 2048-pixel bound without subsampling the page list.
+/// Large atlases may take longer to decode; output memory remains bounded.
 ///
 /// @return A human-readable format label, or an empty string on failure.
 std::string composite_pimg(const PimgAtlas& atlas, Gw2Dat& dat, ExtractedEntry& result);

@@ -76,13 +76,11 @@ bool parse_pimg(const std::vector<uint8_t>& d, PimgAtlas& out) {
     return !out.pages.empty() && out.tileW > 0 && out.tileH > 0;
 }
 
-// Composite an atlas into a single RGBA preview (downscaled to fit kMaxDim, tiles
-// capped so huge map atlases still preview quickly). Fills result.preview_* + returns
-// a summary line. `dat` must be loaded.
+// Composite an atlas into a single RGBA preview (downscaled to fit kMaxDim
+// so huge map atlases use bounded output memory). Every referenced
+// tile is visited. Fills result.preview_* + returns a summary line. `dat` must be loaded.
 std::string composite_pimg(const PimgAtlas& a, Gw2Dat& dat, ExtractedEntry& result) {
     const int kMaxDim = 2048;   // max preview dimension
-    const int kMaxTiles = 300;  // cap on tiles actually decoded (subsample beyond) -- keeps
-                                // giant map atlases (1000+ tiles) previewing in reasonable time
 
     long long gridW = (long long)a.maxX - a.minX + 1, gridH = (long long)a.maxY - a.minY + 1;
     long long fullW = gridW * a.tileW, fullH = gridH * a.tileH;
@@ -91,17 +89,22 @@ std::string composite_pimg(const PimgAtlas& a, Gw2Dat& dat, ExtractedEntry& resu
     result.preview_pixels.assign((size_t)outW * outH * 4, 0);
     uint8_t* dst = result.preview_pixels.data();
 
-    int stride = 1 + (int)(a.pages.size() / (size_t)kMaxTiles); // subsample if too many
     int loaded = 0;
-    for (size_t pi = 0; pi < a.pages.size(); pi += stride) {
-        const auto& pg = a.pages[pi];
+    for (const auto& pg : a.pages) {
+        // Derive both edges from the same grid-to-output transform. Adjacent
+        // pages share an edge even when the scaled page size is fractional.
+        const long long col = (long long)pg.cx - a.minX;
+        const long long row = (long long)pg.cy - a.minY;
+        const int dx0 = (int)(col * outW / gridW);
+        const int dx1 = (int)((col + 1) * outW / gridW);
+        const int dy0 = (int)(row * outH / gridH);
+        const int dy1 = (int)((row + 1) * outH / gridH);
+        const int dw = dx1 - dx0, dh = dy1 - dy0;
+        if (dw <= 0 || dh <= 0) continue;
+
         ModelTextureCPU tex;
         if (!decode_texture_by_fileid(dat, pg.fileId, tex) || tex.rgba.empty()) continue;
         ++loaded;
-        // Destination rectangle for this tile in the downscaled canvas.
-        int dx0 = (int)(((long long)(pg.cx - a.minX) * a.tileW) * scale);
-        int dy0 = (int)(((long long)(pg.cy - a.minY) * a.tileH) * scale);
-        int dw = std::max(1, (int)(a.tileW * scale)), dh = std::max(1, (int)(a.tileH * scale));
         for (int y = 0; y < dh; ++y) {
             int oy = dy0 + y; if (oy < 0 || oy >= outH) continue;
             int sy = (int)((long long)y * tex.height / dh); if (sy >= tex.height) sy = tex.height - 1;
