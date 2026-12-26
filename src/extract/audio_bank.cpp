@@ -128,7 +128,7 @@ bool build_amsp_audio(const std::vector<uint8_t>& amsp, const std::string& dat_p
         try {
             const MftData& e = dat.mft_data_list[base - 1];
             std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
-            bytes = castlemist::cmp::decode_entry(raw, e.compression_flag != 0);
+            bytes = castlemist::cmp::decode_archive_bytes(raw, e.compression_flag != 0);
         } catch (const std::exception&) { continue; }
         if (bytes.empty()) continue;
         for (auto& c : castlemist::audio::extract(bytes.data(), bytes.size())) {

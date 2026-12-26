@@ -470,7 +470,7 @@ void trace(const char* format, ...) {
 std::vector<uint8_t> decomp(Gw2Dat& dat, uint32_t idx, size_t maxBytes = SIZE_MAX) {
     const MftData& e = dat.mft_data_list[idx];
     std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
-    return castlemist::cmp::decode_entry(raw, e.compression_flag != 0, maxBytes);
+    return castlemist::cmp::decode_archive_bytes(raw, e.compression_flag != 0, maxBytes);
 }
 
 bgfx::UniformHandle uniformFor(const BgfxBlobUniform& u) {

@@ -221,4 +221,84 @@ CM_TEST(method0, canonical_codes_up_to_31_bits) {
     std::vector<uint8_t> payload{8,0,0,0,5,0,0,0};
     payload.insert(payload.end(), bits.begin(), bits.end());
     CHECK_EQ(decompress_entry(add_crc32_framing(payload)), expected);
+    for (auto mode : {Method0Decoder::Fast, Method0Decoder::Streaming,
+                      Method0Decoder::Reference, Method0Decoder::Compare})
+        CHECK_EQ(decode_entry(add_crc32_framing(payload), true, SIZE_MAX,
+                              DecodeOptions{mode, CrcPolicy::Verify}), expected);
+}
+
+CM_TEST(method0, selectable_decoders_agree) {
+    using namespace castlemist::cmp;
+    const Method0Decoder modes[] = {Method0Decoder::Fast, Method0Decoder::Streaming,
+                                   Method0Decoder::Reference, Method0Decoder::Compare};
+    std::vector<uint8_t> repeated(180000);
+    for (size_t i = 0; i < repeated.size(); ++i)
+        repeated[i] = static_cast<uint8_t>((i / 431) % 17);
+    for (const auto& input : {std::vector<uint8_t>{}, std::vector<uint8_t>(4096, 0),
+                              noise(0x30000, 0xC0FFEE), repeated}) {
+        const auto raw = compress_entry(input);
+        for (auto mode : modes) {
+            for (auto crc : {CrcPolicy::Verify, CrcPolicy::Ignore}) {
+                const DecodeOptions options{mode, crc};
+                CHECK_EQ(decode_entry(raw, true, SIZE_MAX, options), input);
+                const size_t n = std::min(input.size(), size_t(65537));
+                CHECK_EQ(decode_entry(raw, true, n, options),
+                         std::vector<uint8_t>(input.begin(), input.begin() + n));
+            }
+        }
+    }
+}
+
+CM_TEST(method0, selectable_decoders_crc_policy_and_truncation) {
+    using namespace castlemist::cmp;
+    const auto input = noise(0x30000, 0x1234);
+    auto compressed = compress_entry(input);
+    auto stored = add_crc32_framing(input);
+    // Damage only the final checksum, not compressed content. Even prefix
+    // reads with Verify must reject this unread-at-decode-time block.
+    compressed.back() ^= 1;
+    stored.back() ^= 1;
+    auto truncated = add_crc32_framing(std::vector<uint8_t>{8,0,0,0,1,0,0,0,0,0,0,0});
+    for (auto mode : {Method0Decoder::Fast, Method0Decoder::Streaming,
+                      Method0Decoder::Reference, Method0Decoder::Compare}) {
+        for (bool is_compressed : {false, true}) {
+            const auto& raw = is_compressed ? compressed : stored;
+            bool threw = false;
+            try { (void)decode_entry(raw, is_compressed, 16, DecodeOptions{mode, CrcPolicy::Verify}); }
+            catch (const decode_error&) { threw = true; }
+            CHECK(threw);
+            CHECK_EQ(decode_entry(raw, is_compressed, SIZE_MAX, DecodeOptions{mode, CrcPolicy::Ignore}), input);
+        }
+        for (auto crc : {CrcPolicy::Verify, CrcPolicy::Ignore}) {
+            bool threw = false;
+            try { (void)decode_entry(truncated, true, SIZE_MAX, DecodeOptions{mode, crc}); }
+            catch (const decode_error&) { threw = true; }
+            CHECK(threw);
+        }
+    }
+}
+
+CM_TEST(method0, application_policy_does_not_override_low_level_defaults) {
+    using namespace castlemist::cmp;
+    struct Restore {
+        DecodeOptions options = archive_decode_options();
+        ~Restore() { set_archive_decode_options(options); }
+    } restore;
+    auto input = noise(4096, 0x1234);
+    auto raw = compress_entry(input);
+    raw.back() ^= 1;
+    for (auto mode : {Method0Decoder::Fast, Method0Decoder::Streaming,
+                      Method0Decoder::Reference, Method0Decoder::Compare}) {
+        set_archive_decode_options({mode, CrcPolicy::Ignore});
+        CHECK(archive_decode_options().decoder == mode);
+        CHECK(archive_decode_options().crc == CrcPolicy::Ignore);
+        CHECK_EQ(decode_archive_bytes(raw, true), input);
+        bool threw = false;
+        try { (void)decode_entry(raw, true); } catch (const decode_error&) { threw = true; }
+        CHECK(threw); // encoder / index / other strict callers remain strict
+    }
+    set_archive_decode_options({Method0Decoder::Compare, CrcPolicy::Verify});
+    bool threw = false;
+    try { (void)decode_archive_bytes(raw, true); } catch (const decode_error&) { threw = true; }
+    CHECK(threw);
 }

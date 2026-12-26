@@ -4,6 +4,7 @@
 #include "detail/app_state.h"
 
 #include "castlemist/core/text.h"
+#include "castlemist/native/cmp_decompress_method0.hpp"
 
 #include <algorithm>
 #include <cwchar>
@@ -16,6 +17,55 @@
 #include "castlemist/ui/struct_tree.h"
 
 namespace castlemist::ui {
+
+namespace {
+HMENU decoder_menu = nullptr;
+
+void sync_decoder_menu() {
+    using namespace castlemist::cmp;
+    const auto options = archive_decode_options();
+    UINT_PTR selected = ID_DECODER_FAST;
+    switch (options.decoder) {
+    case Method0Decoder::Fast: selected = ID_DECODER_FAST; break;
+    case Method0Decoder::Streaming: selected = ID_DECODER_STREAM; break;
+    case Method0Decoder::Reference: selected = ID_DECODER_REFERENCE; break;
+    case Method0Decoder::Compare: selected = ID_DECODER_COMPARE; break;
+    }
+    CheckMenuRadioItem(decoder_menu, ID_DECODER_FAST, ID_DECODER_COMPARE, selected, MF_BYCOMMAND);
+    CheckMenuItem(decoder_menu, ID_DECODER_VERIFY_CRC,
+                  MF_BYCOMMAND | (options.crc == CrcPolicy::Verify ? MF_CHECKED : MF_UNCHECKED));
+}
+
+void change_decoder(HWND hwnd, UINT_PTR id) {
+    using namespace castlemist::cmp;
+    auto options = archive_decode_options();
+    switch (id) {
+    case ID_DECODER_FAST: options.decoder = Method0Decoder::Fast; break;
+    case ID_DECODER_STREAM: options.decoder = Method0Decoder::Streaming; break;
+    case ID_DECODER_REFERENCE: options.decoder = Method0Decoder::Reference; break;
+    case ID_DECODER_COMPARE: options.decoder = Method0Decoder::Compare; break;
+    case ID_DECODER_VERIFY_CRC:
+        if (options.crc == CrcPolicy::Verify) {
+            if (MessageBoxW(hwnd,
+                L"Skip CRC32C checksum verification? Corrupt archive data may go undetected. "
+                L"Bitstream and bounds checks remain enabled. Use only for benchmarking or recovery.",
+                L"DAT decoder", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
+            options.crc = CrcPolicy::Ignore;
+        } else {
+            options.crc = CrcPolicy::Verify;
+        }
+        break;
+    default: return;
+    }
+    set_archive_decode_options(options);
+    sync_decoder_menu();
+    // Do not imply that data already decoded or cached has been re-verified.
+    // Re-select the entry to reload it; in-flight reads retain their own policy.
+    if (g_app && g_app->hwnd_status_label)
+        SetWindowTextW(g_app->hwnd_status_label,
+            L"DAT decoder changed (new reads only). Re-select an entry to reload it.");
+}
+} // namespace
 
 HMENU build_menu() {
     g_file_menu = CreatePopupMenu();
@@ -42,6 +92,16 @@ HMENU build_menu() {
     AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_DECODE_LINK, L"&Decode Chat Link... ([&...])");
     AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_DECODE_TOKEN,
                 L"Decode &Token / Filename Bytes...");
+    AppendMenuW(tools_menu, MF_SEPARATOR, 0, nullptr);
+    decoder_menu = CreatePopupMenu();
+    AppendMenuW(decoder_menu, MF_STRING, ID_DECODER_FAST, L"&Fast lookup (default)");
+    AppendMenuW(decoder_menu, MF_STRING, ID_DECODER_STREAM, L"&Streaming lookup");
+    AppendMenuW(decoder_menu, MF_STRING, ID_DECODER_REFERENCE, L"&Reference Huffman");
+    AppendMenuW(decoder_menu, MF_STRING, ID_DECODER_COMPARE, L"&Compare fast and reference");
+    AppendMenuW(decoder_menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(decoder_menu, MF_STRING, ID_DECODER_VERIFY_CRC, L"&Verify CRC32C");
+    AppendMenuW(tools_menu, MF_POPUP, reinterpret_cast<UINT_PTR>(decoder_menu), L"DAT &Decoder (new reads)");
+    sync_decoder_menu();
 
     g_theme_menu = CreatePopupMenu();
     AppendMenuW(g_theme_menu, MF_STRING, ID_VIEW_THEME_DARK, L"&Dark");
@@ -1288,6 +1348,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             return 0;
         case ID_TOOLS_DECODE_TOKEN:
             open_token_decoder(hwnd);
+            return 0;
+        case ID_DECODER_FAST:
+        case ID_DECODER_STREAM:
+        case ID_DECODER_REFERENCE:
+        case ID_DECODER_COMPARE:
+        case ID_DECODER_VERIFY_CRC:
+            change_decoder(hwnd, LOWORD(wparam));
             return 0;
         case ID_VIEW_THEME_DARK:
             set_theme(hwnd, ThemeMode::Dark);

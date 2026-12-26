@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
 
 #include "castlemist/native/cmp_decompress_method0.hpp"
@@ -111,6 +112,26 @@ void parse_mft_file_id_data(Gw2Dat& data_gw2) {
 
 } // namespace
 
+namespace castlemist::cmp {
+namespace {
+// Packed into a single atomic so readers never observe a mixed configuration.
+std::atomic<uint32_t> archive_policy{0}; // Fast + Verify
+}
+DecodeOptions archive_decode_options() noexcept {
+    const auto value = archive_policy.load(std::memory_order_relaxed);
+    return {static_cast<Method0Decoder>(value & 0xFFu),
+            (value & 0x100u) ? CrcPolicy::Ignore : CrcPolicy::Verify};
+}
+void set_archive_decode_options(DecodeOptions options) noexcept {
+    archive_policy.store(static_cast<uint32_t>(options.decoder) |
+                         (options.crc == CrcPolicy::Ignore ? 0x100u : 0u),
+                         std::memory_order_relaxed);
+}
+std::vector<uint8_t> decode_archive_bytes(std::span<const uint8_t> raw, bool compressed, size_t max_output) {
+    return decode_entry(raw, compressed, max_output, archive_decode_options());
+}
+} // namespace castlemist::cmp
+
 void load_dat_file(Gw2Dat& destination, const std::string& file_path) {
     // A failed reload must not replace a previously valid archive or append aliases.
     Gw2Dat data_gw2;
@@ -219,9 +240,9 @@ std::vector<uint8_t> read_archive_entry(const std::string& file_path, const MftD
     auto raw = read_entry_bytes(file_path, entry);
     switch (mode) {
     case ArchiveStreamMode::Raw: return raw;
-    case ArchiveStreamMode::Legacy: return castlemist::cmp::decode_entry(raw, entry.compression_flag != 0);
-    case ArchiveStreamMode::Stored: return castlemist::cmp::decode_entry(raw, false);
-    case ArchiveStreamMode::Method0: return castlemist::cmp::decode_entry(raw, true);
+    case ArchiveStreamMode::Legacy: return castlemist::cmp::decode_archive_bytes(raw, entry.compression_flag != 0);
+    case ArchiveStreamMode::Stored: return castlemist::cmp::decode_archive_bytes(raw, false);
+    case ArchiveStreamMode::Method0: return castlemist::cmp::decode_archive_bytes(raw, true);
     }
     throw std::invalid_argument("Unknown Archive3 stream read mode");
 }

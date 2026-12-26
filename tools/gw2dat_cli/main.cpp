@@ -17,6 +17,8 @@
 //                                            [--max-depth D] [--max-nodes N] [--out <json>]
 //   sniff    --dat <path> (--index N | --file-id N)
 //   gen-template --exe <Gw2-64.exe> --out <gw2_packfile.json>
+// Archive decoding and decompress: [--decoder fast|stream|reference|compare]
+//                                   [--crc verify|skip] (default verify)
 //
 // On success exit code is 0 and the JSON has "ok": true; on failure exit code
 // is 1 and the JSON is {"ok": false, "error": "..."}.
@@ -100,6 +102,26 @@ std::string need(const Args& a, const std::string& key) {
 
 bool has(const Args& a, const std::string& key) { return a.find(key) != a.end(); }
 
+void configure_decoder(const Args& a) {
+    using namespace castlemist::cmp;
+    DecodeOptions options;
+    if (has(a, "decoder")) {
+        const auto& value = a.at("decoder");
+        if (value == "fast") options.decoder = Method0Decoder::Fast;
+        else if (value == "stream") options.decoder = Method0Decoder::Streaming;
+        else if (value == "reference") options.decoder = Method0Decoder::Reference;
+        else if (value == "compare") options.decoder = Method0Decoder::Compare;
+        else fail("--decoder must be fast, stream, reference, or compare");
+    }
+    if (has(a, "crc")) {
+        const auto& value = a.at("crc");
+        if (value == "verify") options.crc = CrcPolicy::Verify;
+        else if (value == "skip") options.crc = CrcPolicy::Ignore;
+        else fail("--crc must be verify or skip");
+    }
+    set_archive_decode_options(options);
+}
+
 uint64_t to_u64(const std::string& s) { return std::stoull(s); }
 
 std::vector<uint8_t> read_file(const std::string& path) {
@@ -139,7 +161,7 @@ uint32_t resolve_index(Gw2Dat& dat, const Args& a) {
 // Replicates entry_extractor.cpp's decompress_raw_entry() minus the GUI image
 // path: strip the per-chunk CRC32C framing, then (if compressed) run Method0.
 std::vector<uint8_t> decompress_entry(const std::vector<uint8_t>& raw, uint16_t compression_flag) {
-    return castlemist::cmp::decode_entry(raw, compression_flag != 0);
+    return castlemist::cmp::decode_archive_bytes(raw, compression_flag != 0);
 }
 
 ArchiveStreamMode stream_mode(const Args& a) {
@@ -1525,7 +1547,7 @@ void cmd_decompress(const Args& a) {
     std::string out = need(a, "out");
     std::vector<uint8_t> data;
     try {
-        data = castlemist::cmp::decompress_entry(std::span<const uint8_t>(raw));
+        data = castlemist::cmp::decode_archive_bytes(raw, true);
     } catch (const std::exception& ex) {
         fail(std::string("decompress failed: ") + ex.what());
     }
@@ -1602,11 +1624,13 @@ void cmd_encode_texture(const Args& a) {
 int main(int argc, char** argv) {
     if (argc < 2) {
         fail("usage: gw2dat_cli <info|list|lookup|resolve|streams|scanstreams|extract|texture|parse|gen-template|sniff|"
-             "compress|decompress|encode-texture|scananim> [--flags]");
+             "compress|decompress|encode-texture|scananim> [--flags] "
+             "[--decoder fast|stream|reference|compare] [--crc verify|skip]");
     }
     std::string cmd = argv[1];
     Args a = parse_args(argc, argv, 2);
     try {
+        configure_decoder(a);
         if (cmd == "info") cmd_info(a);
         else if (cmd == "list") cmd_list(a);
         else if (cmd == "lookup") cmd_lookup(a);

@@ -21,7 +21,7 @@ static std::atomic<bool> g_tex_full_res{true};
 TextureSource load_texture_source(Gw2Dat& dat, uint32_t fileId, bool full) {
     auto read = [&](uint32_t base) {
         const auto& entry = dat.mft_data_list.at(base - 1);
-        auto bytes = cmp::decode_entry(read_entry_bytes(dat.file_info.file_path, entry),
+        auto bytes = cmp::decode_archive_bytes(read_entry_bytes(dat.file_info.file_path, entry),
                                        entry.compression_flag != 0);
         return bytes;
     };

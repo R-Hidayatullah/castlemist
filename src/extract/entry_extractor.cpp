@@ -45,7 +45,7 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t com
         // below reads `decompressed` and neither knows nor cares where it came from.
         file_bytes = std::move(raw_bytes);
     } else {
-        file_bytes = castlemist::cmp::decode_entry(raw_bytes, compression_flag != 0);
+        file_bytes = castlemist::cmp::decode_archive_bytes(raw_bytes, compression_flag != 0);
     }
 
     result.decompressed = std::move(file_bytes);

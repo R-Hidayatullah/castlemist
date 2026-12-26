@@ -75,6 +75,12 @@ constexpr UINT_PTR ID_VIEW_THEME_CUSTOM = 1012;
 constexpr UINT_PTR ID_VIEW_THEME_ACCENT = 1013;
 constexpr UINT_PTR ID_TOOLS_DECODE_TOKEN = 1015;   // token/filename-bytes decoder popup
 constexpr UINT_PTR ID_TOOLS_CHARACTER = 1016;
+// Tools > DAT decoder. Contiguous IDs for CheckMenuRadioItem.
+constexpr UINT_PTR ID_DECODER_FAST = 1018;
+constexpr UINT_PTR ID_DECODER_STREAM = 1019;
+constexpr UINT_PTR ID_DECODER_REFERENCE = 1020;
+constexpr UINT_PTR ID_DECODER_COMPARE = 1021;
+constexpr UINT_PTR ID_DECODER_VERIFY_CRC = 1022;
 // Chat-link decoder popup controls.
 constexpr int ID_CL_INPUT = 2070;
 constexpr UINT_PTR ID_CL_DECODE = 2071;

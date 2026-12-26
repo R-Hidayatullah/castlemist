@@ -64,6 +64,13 @@ inline constexpr size_t crc_stripped_size(size_t stored) noexcept {
 
 enum class CrcPolicy { Verify, Ignore }; // Ignore is for deliberate recovery only.
 
+// All four backends decode the same Method 0 format. CRC is a separate policy.
+enum class Method0Decoder { Fast, Streaming, Reference, Compare };
+struct DecodeOptions {
+    Method0Decoder decoder = Method0Decoder::Fast;
+    CrcPolicy crc = CrcPolicy::Verify;
+};
+
 // CRC-32C (Castagnoli, reflected poly 0x82F63B78, init/xorout 0xFFFFFFFF). This
 // is the exact checksum GW2 embeds in the .dat chunk framing -- verified against
 // live Gw2.dat entries: crc32c(content_chunk) reproduces every stored word.
@@ -125,6 +132,8 @@ public:
         refill(n);
         return static_cast<uint32_t>((acc_ >> (bits_ - n)) & mask(n));
     }
+    uint32_t peek32() { return peek(32); }
+    void skip(int n) { (void)read(n); }
 
 private:
     static uint64_t mask(int n) { return (n >= 64) ? ~uint64_t{0} : ((uint64_t{1} << n) - 1); }
@@ -238,14 +247,14 @@ inline constexpr uint8_t META_VALUES[256] = {
     0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff,
 };
 
-inline uint8_t decode_meta(BitReader &br) {
-    uint32_t v = br.peek(32);
+template <class Bits> inline uint8_t decode_meta(Bits &br) {
+    uint32_t v = br.peek32();
     for (const auto &row : META_TABLE) {
         if (v >= row.mask) {
             uint32_t rel = (v - row.mask) >> (32 - row.bitlen);
             uint32_t idx = static_cast<uint32_t>(row.offset) - rel;
             if (idx >= 256) throw decode_error("meta huffman decode failed (index out of range)");
-            br.read(row.bitlen);
+            br.skip(row.bitlen);
             return META_VALUES[idx];
         }
     }
@@ -281,7 +290,7 @@ public:
     // A table whose code lengths are ALL zero is legal and common: it means the
     // alphabet has collapsed to its LAST symbol (totalSymbolCount - 1), coded
     // in zero bits. See HuffTable::decode() -- not an error.
-    static HuffTable build(BitReader &br) {
+    template <class Bits> static HuffTable build(Bits &br) {
         uint32_t total_symbols = br.read(16);
 
         std::vector<uint8_t> code_lengths(total_symbols, 0);
@@ -337,7 +346,7 @@ public:
         return table;
     }
 
-    uint16_t decode(BitReader &br) const {
+    template <class Bits> uint16_t decode(Bits &br) const {
         // Degenerate table: every code length in the RLE block decoded to 0, so
         // no symbol got a code and entries_ came out empty. CmpHuff.cpp patches
         // that up explicitly (sub_140DA6800, the `if (totalSymbolCount &&
@@ -512,17 +521,25 @@ struct FastTable {
     }
 };
 
+// Adapt the original sorted-code implementation to the streaming decoder.
+// Use StreamBits (strict EOF handling), not the legacy zero-padding BitReader.
+struct ReferenceTable {
+    HuffTable table;
+    template <class Bits> void build(Bits &br) { table = HuffTable::build(br); }
+    template <class Bits> uint32_t decode(Bits &br) const { return table.decode(br); }
+};
+
 } // namespace detail
 
 // sink: bool(const uint8_t *data, size_t size); return false to stop early.
-template <class Source, class Sink>
+template <class Table = detail::FastTable, class Source, class Sink>
 void decompress_method0_stream(Source &&src, size_t output_size, Sink &&sink) {
     detail::StreamBits<std::remove_reference_t<Source>> br(src);
     if (br.read(4) != 0) throw decode_error("expected Method 0");
     const uint32_t min_match = br.read(4) + 1;
 
     std::vector<uint8_t> win(detail::HISTORY + detail::CHUNK + 512);
-    auto lit = std::make_unique<detail::FastTable>(), dst = std::make_unique<detail::FastTable>();
+    auto lit = std::make_unique<Table>(), dst = std::make_unique<Table>();
     uint8_t *const w = win.data();
     size_t pos = 0, sent = 0, total = 0;     // window positions; total = bytes made
 
@@ -563,7 +580,7 @@ void decompress_method0_stream(Source &&src, size_t output_size, Sink &&sink) {
 // read: size_t(uint8_t *dst, size_t cap), may return short counts, 0 at EOF.
 // Stops after at most max_output decoded bytes. CRCs are verified for blocks
 // actually read; a prefix decode does not validate unread blocks.
-template <class Read, class Sink>
+template <class Table = detail::FastTable, class Read, class Sink>
 void decompress_entry_stream(Read &&read, Sink &&sink, size_t max_output = SIZE_MAX,
                              CrcPolicy crc_policy = CrcPolicy::Verify) {
     std::vector<uint8_t> block(detail::CHUNK);
@@ -595,7 +612,7 @@ void decompress_entry_stream(Read &&read, Sink &&sink, size_t max_output = SIZE_
         n += got;
     }
     size_t size = uint32_t(h[4]) | uint32_t(h[5]) << 8 | uint32_t(h[6]) << 16 | uint32_t(h[7]) << 24;
-    decompress_method0_stream(payload, std::min(size, max_output), sink);
+    decompress_method0_stream<Table>(payload, std::min(size, max_output), sink);
 }
 
 // One-shot wrapper for a bare, dword-aligned Method 0 bitstream.
@@ -741,6 +758,65 @@ inline std::vector<uint8_t> decode_entry(std::span<const uint8_t> raw, bool comp
     if (data.size() > max_output) data.resize(max_output);
     return data;
 }
+
+// Whole-entry adapter for either streaming Huffman table. Validate *all*
+// framing first, even when the caller asks for only a prefix, so Verify has
+// the same semantics as the optimized in-memory decoder.
+template <class Table>
+inline std::vector<uint8_t> decode_streamed_entry(std::span<const uint8_t> raw,
+                                                  size_t max_output, CrcPolicy crc_policy) {
+    if (raw.size() < 16) throw decode_error("input too small to contain the Method 0 header");
+    validate_crc_framing(raw, crc_policy);
+    if (crc_stripped_size(raw.size()) % 4) throw decode_error("unaligned Method 0 payload");
+    size_t pos = 0;
+    std::vector<uint8_t> out;
+    decompress_entry_stream<Table>([&](uint8_t* dst, size_t cap) {
+        size_t n = std::min(cap, raw.size() - pos);
+        if (n) std::memcpy(dst, raw.data() + pos, n);
+        pos += n;
+        return n;
+    }, [&](const uint8_t* data, size_t n) {
+        out.insert(out.end(), data, data + n);
+        return true;
+    }, max_output, CrcPolicy::Ignore); // already verified above; still strip framing
+    return out;
+}
+
+// Explicit per-call options. The original low-level overloads above keep their
+// verified defaults, including callers that self-verify newly encoded files.
+inline std::vector<uint8_t> decode_entry(std::span<const uint8_t> raw, bool compressed,
+                                         size_t max_output, DecodeOptions options) {
+    if (!compressed) return decode_entry(raw, false, max_output, options.crc);
+    switch (options.decoder) {
+    case Method0Decoder::Fast:
+        return decompress_entry(raw, max_output, options.crc);
+    case Method0Decoder::Streaming:
+        return decode_streamed_entry<detail::FastTable>(raw, max_output, options.crc);
+    case Method0Decoder::Reference:
+        return decode_streamed_entry<detail::ReferenceTable>(raw, max_output, options.crc);
+    case Method0Decoder::Compare: {
+        auto fast = decompress_entry(raw, max_output, options.crc);
+        // Fast already applied the requested CRC policy. Reference independently
+        // decodes the bitstream using sorted codes and a sliding history window.
+        auto reference = decode_streamed_entry<detail::ReferenceTable>(raw, max_output, CrcPolicy::Ignore);
+        if (fast != reference) {
+            const auto diff = std::mismatch(fast.begin(), fast.end(), reference.begin(), reference.end());
+            throw decode_error("Method 0 decoder mismatch at output byte " +
+                               std::to_string(diff.first - fast.begin()));
+        }
+        return fast;
+    }
+    }
+    throw decode_error("unknown Method 0 decoder");
+}
+
+// Application-facing policy, implemented in gw2dat.cpp (one shared state even
+// when native/extract/render are built as separate DLLs). Each call snapshots
+// the policy atomically. Header-only callers can keep using decode_entry().
+DecodeOptions archive_decode_options() noexcept;
+void set_archive_decode_options(DecodeOptions options) noexcept;
+std::vector<uint8_t> decode_archive_bytes(std::span<const uint8_t> raw, bool compressed,
+                                          size_t max_output = SIZE_MAX);
 
 } // namespace castlemist::cmp
 

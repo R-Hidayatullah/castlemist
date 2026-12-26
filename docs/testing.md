@@ -90,10 +90,52 @@ checksums. ID 16 is compared byte-for-byte to the supplied plaintext. These
 regressions establish output stability, not independently verified client
 texture accuracy. Without the environment variable this test is skipped.
 
-CRC32C verification is enabled for normal archive decoding. Recovery tools can
-explicitly pass `cmp::CrcPolicy::Ignore`; this bypasses checksum verification,
-not framing or bitstream bounds. `atex::parse(data, size, true)` explicitly
-retains valid earlier mips and exposes `complete`/`error` if a later mip fails.
+### Selectable DAT decoders
+
+In Castlemist, use **Tools > DAT Decoder (new reads)**. The choice is independent
+of the **Verify CRC32C** checkbox:
+
+| Method 0 decoder | Implementation |
+|---|---|
+| Fast lookup (default) | 11-bit Huffman lookup table, direct output buffer |
+| Streaming lookup | Same lookup table, sliding history window and chunked output |
+| Reference Huffman | Sorted canonical codes, bit-by-bit matching, sliding window |
+| Compare fast and reference | Decode with both paths; reject any differing output byte |
+
+The initial configuration is Fast lookup + Verify CRC32C. Choices are session-only
+and apply to subsequent archive reads, including assets referenced by a preview.
+Re-select the asset after changing settings; existing previews and caches are
+not retroactively validated. Restart Castlemist to compare from a clean cache.
+Each read snapshots the current settings, so a read already underway is unaffected.
+Skipping CRC32C is only for benchmarking or recovery of damaged checksum words.
+It never disables CRC framing removal, bitstream bounds or back-reference checks.
+All modes reject a bad checksum even in an unread tail when Verify is selected
+for a whole-entry/prefix read. Compare checks output agreement, not independent
+client accuracy; it also uses more memory. The streaming mode in the GUI still
+starts with a memory-resident raw entry and collects the output into a vector.
+
+Index/database building, persistent content-map creation and encoder self-tests
+keep their verified defaults. Raw exports bypass both decoder and CRC policy.
+ATEX image inflation is a separate stage and is not replaced by this switch.
+
+The CLI accepts the same settings on archive reads and `decompress`:
+
+```cmd
+gw2dat_cli.exe extract --dat "%DAT%" --file-id 96178 --out fast.bin --decoder fast --crc skip
+gw2dat_cli.exe extract --dat "%DAT%" --file-id 96178 --out checked.bin --decoder compare --crc verify
+fc /b fast.bin checked.bin
+```
+
+`--decoder fast|stream|reference|compare` defaults to `fast`;
+`--crc verify|skip` defaults to `verify`. These are separate from `--codec`,
+which selects raw/stored/Method0 interpretation of the archive row.
+
+For native tests, run `cm_test_native.exe method0`. The selectable-decoder tests
+exercise clean data, CRC-only damage, long codes, collapsed alphabets, CRC block
+boundaries, prefix reads and truncated streams. Header-only callers retain their
+verified defaults; recovery tools can explicitly pass `cmp::CrcPolicy::Ignore`.
+
+`atex::parse(data, size, true)` explicitly retains valid earlier mips and exposes `complete`/`error` if a later mip fails.
 The index fingerprint changes to `decode-v2`, so the next index build will
 refresh entries rather than retain metadata from the previous decoder.
 
