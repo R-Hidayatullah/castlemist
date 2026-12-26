@@ -209,3 +209,5 @@ are retained, not interpreted as unknown game-specific blending instructions.
 stripped lists, solid colors, malformed input, native mip selection, alpha-aware
 resizing, tile geometry, viewport culling and generation cancellation. A real
 Windows/D3D11 smoke test is still needed to check shader drawing and timings.
+
+NPC browser regression groups: `build/debug/bin/cm_test_core.exe npc` and `build/debug/bin/cm_test_db.exe npc`. See [NPC browser research and smoke-test workflow](research/gw2-npc-browser.md).

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -20,6 +21,8 @@ struct ContentRecord {
     // Opt-in snapshot fingerprint of serialized object bytes (file-index
     // fixups are zeroed; resolved File IDs are compared separately).
     uint64_t snapshot_hash = 0;
+    // Serialized GUID bytes (no Windows GUID byte-order conversion).
+    std::array<uint8_t, 16> guid{};
 };
 
 struct ContentPack {
@@ -30,7 +33,7 @@ struct ContentPack {
 };
 
 ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strings = false,
-                              bool snapshot_records = false);
+                              bool snapshot_records = false, uint32_t only_type = UINT32_MAX);
 std::vector<uint32_t> content_files(const std::vector<uint8_t>& bytes);
 
 } // namespace castlemist::core

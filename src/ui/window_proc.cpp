@@ -91,6 +91,7 @@ HMENU build_menu() {
     }
     AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_DECODE_LINK, L"&Decode Chat Link... ([&...])");
     AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_UPDATE_TRACKER, L"Game &Update Tracker...");
+    AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_NPC_BROWSER, L"&NPC Browser...");
     AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_DECODE_TOKEN,
                 L"Decode &Token / Filename Bytes...");
     AppendMenuW(tools_menu, MF_SEPARATOR, 0, nullptr);
@@ -1382,6 +1383,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         case ID_TOOLS_DECODE_LINK:
             open_chat_link_decoder(hwnd);
             return 0;
+        case ID_TOOLS_NPC_BROWSER:
+            open_npc_browser(hwnd);
+            return 0;
         case ID_TOOLS_UPDATE_TRACKER:
             open_update_tracker(hwnd);
             return 0;
@@ -1850,6 +1854,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         }
         return 0;
     case WM_DESTROY:
+        close_npc_browser();
         close_update_tracker();
         if (g_app && g_app->character_dialog) DestroyWindow(g_app->character_dialog);
         KillTimer(hwnd, TIMER_ANIM);

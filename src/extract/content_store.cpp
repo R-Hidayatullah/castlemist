@@ -208,6 +208,7 @@ const char* content_type_name(uint32_t type) {
     case 51: return "Outfit";
     case 64: return "Skill";
     case 66: return "Skin";
+    case 67: return "Species";
     case 302: return "Mount skin";
     default: return nullptr;
     }

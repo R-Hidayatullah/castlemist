@@ -86,7 +86,7 @@ std::vector<uint32_t> content_files(const std::vector<uint8_t>& bytes) {
     return files;
 }
 
-ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strings, bool snapshot_records) {
+ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strings, bool snapshot_records, uint32_t only_type) {
     Main m(bytes);
     Array index, files, offsets, strings, data;
     ContentPack pack;
@@ -112,12 +112,19 @@ ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strin
     for (size_t i = 0; i < objects.size(); ++i) {
         const auto [o, type] = objects[i];
         uint32_t end = i + 1 < objects.size() ? objects[i + 1].first : data.count;
+        if (only_type != UINT32_MAX && type != only_type) continue;
         if (end > data.count || o >= end || end - o < 24) {
             ++pack.skipped_records;
             continue;
         }
         const size_t p = data.start + o;
         ContentRecord rec{type, r.u32(p + 20), end - o >= 44 ? r.u32(p + 40) : 0, {}, {}};
+        if (r.u32(p + 16) == type) {
+            std::copy_n(bytes.data() + p, rec.guid.size(), rec.guid.begin());
+        } else if (only_type != UINT32_MAX) {
+            ++pack.skipped_records;
+            continue;
+        }
         if (auto off = name_offset(type); off && off + 4 <= end - o && r.u32(p + 16) == type)
             rec.name_text_id = r.u32(p + off);
         for (auto f = std::lower_bound(fi.begin(), fi.end(), o); f != fi.end() && *f <= end - 4; ++f)
@@ -147,7 +154,7 @@ ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strin
             }
             rec.snapshot_hash = hash;
         }
-        if (snapshot_records || !rec.file_indices.empty() || !rec.strings.empty())
+        if (only_type != UINT32_MAX || snapshot_records || !rec.file_indices.empty() || !rec.strings.empty())
             pack.records.push_back(std::move(rec));
     }
     pack.valid = true;

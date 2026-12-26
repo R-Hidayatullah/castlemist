@@ -49,6 +49,7 @@ castlemist_add_test(native
 
 castlemist_add_test(core
     SOURCES test_core_bitmap_glyphs.cpp
+            test_core_npc_data.cpp
             test_core_bytes.cpp
             test_core_packfile.cpp
             test_core_text.cpp
@@ -98,7 +99,7 @@ if (CASTLEMIST_BUILD_TOOLS)
 endif()
 
 castlemist_add_test(db
-    SOURCES test_db_index.cpp test_db_update_tracker.cpp
+    SOURCES test_db_index.cpp test_db_update_tracker.cpp test_db_npc_browser.cpp
     DEPS    castlemist::db ext::sqlite)
 
 castlemist_add_test(media

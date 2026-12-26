@@ -82,6 +82,7 @@ constexpr UINT_PTR ID_DECODER_REFERENCE = 1020;
 constexpr UINT_PTR ID_DECODER_COMPARE = 1021;
 constexpr UINT_PTR ID_DECODER_VERIFY_CRC = 1022;
 constexpr UINT_PTR ID_TOOLS_UPDATE_TRACKER = 1030;
+constexpr UINT_PTR ID_TOOLS_NPC_BROWSER = 1031;
 // Chat-link decoder popup controls.
 constexpr int ID_CL_INPUT = 2070;
 constexpr UINT_PTR ID_CL_DECODE = 2071;
@@ -697,6 +698,8 @@ void try_autoload_index(HWND hwnd);
 // ---- update_tracker_dialog.cpp -- compare saved DAT/cntc snapshots
 void open_update_tracker(HWND owner);
 void close_update_tracker();
+void open_npc_browser(HWND owner);
+void close_npc_browser();
 
 // ---- window_proc.cpp -- the menu and the three window procedures
 HMENU build_menu();
