@@ -17,6 +17,8 @@
 /// @endcode
 
 #include "test_framework.h"
+#include "../src/extract/internal.h"
+#include "castlemist/native/cmp_decompress_method0.hpp"
 
 #include "castlemist/extract/entry_extractor.h"
 #include "castlemist/extract/composite.h"
@@ -32,6 +34,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 
@@ -105,6 +108,89 @@ ExtractedEntry extract_base(uint32_t base_id) {
 }
 
 } // namespace
+
+CM_TEST(dat, terrain_pimg_material_bindings) {
+    using namespace castlemist;
+    auto& dat = shared_dat();
+    if (!ensure_template()) SKIP("no packfile template");
+    for (uint32_t id : {355223u,135797u}) {
+        if (id > dat.mft_data_list.size()) SKIP("terrain fixture absent");
+        const auto& e = dat.mft_data_list[id-1];
+        auto bytes = cmp::decode_archive_bytes(read_entry_bytes(dat.file_info.file_path,e),e.compression_flag!=0);
+        if (bytes.size()<12 || std::memcmp(bytes.data()+8,"mapc",4)) SKIP("terrain fixture has changed");
+        auto parsed = model::Extractor(bytes,*tpl::get()).parseTerrain();
+        auto grid = extract::build_terrain_grid(parsed);
+        CHECK(grid);
+        extract::bind_terrain_materials(*grid,bytes,dat);
+        CHECK_EQ(grid->chunks.size(),id==355223 ? 800u : 442u);
+        for (const auto& c:grid->chunks) {
+            CHECK(c.blend.slice && c.modx.slice);
+            for (int k=0;k<4;++k) CHECK(c.colors[k] && c.normals[k]);
+        }
+        if (id!=355223) continue;
+        CHECK_EQ(grid->pimgFileId,2687871u);
+        CHECK_EQ(grid->pages.size(),100u);
+        const auto& c=grid->chunks[41];
+        CHECK_EQ(grid->pages.at(c.blend.slice-1).fileId,2687771u);
+        CHECK_EQ(grid->pages.at(c.modx.slice-1).fileId,2687772u);
+        // The research samples are from page (5,2), containing tile (20,10).
+        const auto& sampled=grid->chunks[420];
+        CHECK_EQ(grid->pages.at(sampled.blend.slice-1).fileId,2687821u);
+        CHECK_EQ(grid->pages.at(sampled.modx.slice-1).fileId,2687822u);
+        CHECK_EQ(c.blend.u,.25f);
+        CHECK_EQ(c.blend.v,.25f);
+        CHECK_EQ(grid->details.at(c.colors[0]-1).fileId,1790439u);
+        CHECK_EQ(grid->details.at(c.normals[3]-1).fileId,1605260u);
+        CHECK_EQ(grid->chunks[678].material,908243u);
+        CHECK_NE(grid->chunks[4].blend.slice,c.blend.slice);
+    }
+}
+
+CM_TEST(dat, terrain_scene_shares_prop_textures_and_loads_game_samplers) {
+    if (!ensure_template()) SKIP("no packfile template");
+    auto entry = extract_base(182587);
+    if (!entry.map) SKIP("map fixture absent");
+    auto& scene = *entry.map;
+    CHECK(scene.terrain);
+    CHECK_EQ(scene.terrain->chunks.size(),24u);
+    CHECK_EQ(scene.modelFileIds.size(),scene.models.size());
+    bool collision = false;
+    for (const auto& in : scene.instances) {
+        CHECK(in.model >= 0 && size_t(in.model) < scene.models.size());
+        CHECK(in.layer != 1); // heightfield is not also a prop mesh
+        if (in.layer == 2) {
+            CHECK_EQ(scene.modelFileIds[in.model],0u);
+            collision = true;
+        }
+    }
+    CHECK(collision);
+    std::map<uint32_t,const ModelTextureCPU*> seen;
+    size_t reused = 0;
+    for (const auto& m : scene.models) {
+        for (const auto& tex : m.propTextures) {
+            if (!tex) continue;
+            const auto [it, fresh] = seen.emplace(tex->fileId,tex.get());
+            if (!fresh) {
+                CHECK(it->second == tex.get());
+                ++reused;
+            }
+            CHECK(tex->width <= 512 && tex->height <= 512);
+        }
+        for (const auto& mat : m.materials)
+            if (mat.diffuseTex >= 0) CHECK(m.material_texture(mat.diffuseTex));
+    }
+    CHECK(reused > 0);
+    CHECK(augment_map_scene_game(scene,dat_path()));
+    size_t samplers = 0;
+    for (const auto& m : scene.models)
+        for (const auto& gm : m.gameMaterials)
+            for (const auto& s : gm.samplers) {
+                if (s.global || s.gameTex < 0) continue;
+                CHECK(m.material_texture(s.gameTex));
+                ++samplers;
+            }
+    CHECK(samplers > 0);
+}
 
 CM_TEST(dat, decade_shoulders_use_default_dyes_only_on_the_diffuse_mask) {
     using namespace castlemist;

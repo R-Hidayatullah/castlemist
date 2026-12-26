@@ -1,10 +1,12 @@
 /// @file
-/// @brief Mesh-only fly-through map view: compact upload, baked AO, instanced draw.
+/// @brief Free camera map view: compact upload, baked AO, instanced draw.
 ///
 /// See `detail/map_fly.h` for why this exists as a second path rather than a
 /// mode of `render_scene()`.
 
 #include "detail/map_fly.h"
+#include "detail/terrain.h"
+#include "detail/prop_lod.h"
 #include "detail/state.h"
 
 #include <algorithm>
@@ -79,7 +81,7 @@ struct VoxelGrid {
 /// Sample count follows the triangle's size in cells, so a huge terrain quad and
 /// a tiny prop face both cost about what they should. The per-triangle cap keeps
 /// one pathological triangle (a skybox-sized plane, say) from stalling the bake.
-VoxelGrid voxelize(const std::vector<MapVtx>& v, const std::vector<uint32_t>& idx, int n) {
+VoxelGrid voxelize(const std::vector<MapVtx>& v, std::span<const uint32_t> idx, int n) {
     VoxelGrid g;
     g.n = n;
     float hi[3] = {-1e30f, -1e30f, -1e30f};
@@ -130,7 +132,7 @@ VoxelGrid voxelize(const std::vector<MapVtx>& v, const std::vector<uint32_t>& id
 }
 
 /// @brief Marches the hemisphere and writes the AO byte back into each vertex.
-void bake_ao(std::vector<MapVtx>& v, const std::vector<uint32_t>& idx) {
+void bake_ao(std::vector<MapVtx>& v, std::span<const uint32_t> idx) {
     if (v.empty() || idx.size() < 3) {
         for (auto& x : v) x.ao = 255;
         return;
@@ -206,7 +208,7 @@ void flatten(const ModelPreview& mp, std::vector<MapVtx>& verts,
         vbase += static_cast<uint32_t>(m.vertices.size());
     }
 
-    for (size_t lod = 0; lod < maxLods; ++lod) {
+    for (size_t lod = 0; lod < std::min<size_t>(4,maxLods); ++lod) {
         uint32_t start = static_cast<uint32_t>(indices.size());
         for (size_t mi = 0; mi < mp.meshes.size(); ++mi) {
             const ModelMeshCPU& m = mp.meshes[mi];
@@ -246,6 +248,7 @@ void parallel_for(size_t count, F fn) {
 /// @brief CPU-side result of preparing one model, before any D3D call.
 struct Prepared {
     std::vector<MapVtx> verts;
+    int authoredLods = 0;
     std::vector<uint32_t> indices;
     std::vector<std::pair<uint32_t, uint32_t>> lodRanges;
 };
@@ -266,6 +269,7 @@ bool create_model_buffers(const Prepared& p, const ModelPreview& mp, FlyModelGPU
     if (FAILED(g_dev->CreateBuffer(&bd, &sd, &out.ib))) { out.vb.Reset(); return false; }
 
     out.lodRanges = p.lodRanges;
+    out.authoredLods = p.authoredLods;
     out.vertCount = static_cast<uint32_t>(p.verts.size());
     for (int k = 0; k < 3; ++k) out.center[k] = mp.center[k];
     out.radius = (std::isfinite(mp.radius) && mp.radius > 0) ? mp.radius : 1.0f;
@@ -299,24 +303,6 @@ void pack_inst(const Mat4& w, int layer, MapInstGPU& o) {
     o.tint[3] = 1.0f;
 }
 
-/// @brief Six frustum planes (xyz = normal, w = d) from a row-vector view-proj.
-void frustum_planes(const Mat4& vp, float pl[6][4]) {
-    // Gribb-Hartmann: rows of the matrix combine into the clip planes. With the
-    // row-vector convention the "rows" are the strided columns m[k], m[4+k]...
-    auto col = [&](int c, int r) { return vp.m[r * 4 + c]; };
-    for (int i = 0; i < 6; ++i) {
-        int c = i >> 1;
-        float sgn = (i & 1) ? -1.0f : 1.0f;
-        for (int r = 0; r < 4; ++r) {
-            // near plane is z (not w+z) in the D3D 0..1 depth range
-            float wcomp = (c == 2 && !(i & 1)) ? 0.0f : col(3, r);
-            pl[i][r] = wcomp + sgn * col(c, r);
-        }
-        float n = std::sqrt(pl[i][0] * pl[i][0] + pl[i][1] * pl[i][1] + pl[i][2] * pl[i][2]);
-        if (n > 1e-8f) for (int r = 0; r < 4; ++r) pl[i][r] /= n;
-    }
-}
-
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -341,7 +327,23 @@ void fly_add_models(const std::vector<ModelPreview>& models, size_t base) {
     std::vector<Prepared> prep(models.size());
     parallel_for(models.size(), [&](size_t i) {
         flatten(models[i], prep[i].verts, prep[i].indices, prep[i].lodRanges);
-        bake_ao(prep[i].verts, prep[i].indices);
+        // Collision is a hidden diagnostic overlay. Its world-sized mesh
+        // gains little from model-space occlusion and can dominate load time.
+        const auto& mats = models[i].materials;
+        auto& p = prep[i];
+        p.authoredLods = int(p.lodRanges.size());
+        if (mats.size()==1 && mats.front().kind==3) return;
+        // Bake only the original triangles. Each LOD describes the same surface.
+        if (p.lodRanges.empty()) return;
+        bake_ao(p.verts, std::span(p.indices).first(p.lodRanges.front().second));
+        auto [first,count] = p.lodRanges.back();
+        if (count<480) return;
+        for (int cells : {10,5}) {
+            auto proxy = cluster_prop(p.verts,std::span(p.indices).subspan(first,count),cells);
+            if (proxy.size()<12 || proxy.size()*4 >= p.lodRanges.back().second*3) continue;
+            p.lodRanges.emplace_back(uint32_t(p.indices.size()),uint32_t(proxy.size()));
+            p.indices.insert(p.indices.end(),proxy.begin(),proxy.end());
+        }
     });
     for (size_t i = 0; i < models.size(); ++i)
         create_model_buffers(prep[i], models[i], g_fly_models[base + i]);
@@ -399,7 +401,7 @@ void fly_frame_scene() {
 // ---------------------------------------------------------------------------
 
 void render_fly() {
-    if (!g_fly_pipeline_ok || g_fly_insts.empty()) return;
+    if (!g_fly_pipeline_ok) return;
 
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
@@ -424,11 +426,11 @@ void render_fly() {
     struct Bucket { int model, lod; std::vector<const FlyInstCPU*> insts; };
     static std::vector<Bucket> buckets;      // reused across frames; no per-frame churn
     static std::vector<int> bucketOf;
-    buckets.clear();
-    bucketOf.assign(g_fly_models.size() * 4, -1);
+    size_t usedBuckets = 0;
+    constexpr int maxRanges = 6; // four authored + two clustered
+    bucketOf.assign(g_fly_models.size() * maxRanges, -1);
 
     int visible = 0;
-    float cullDistSq = g_fly_view_dist * g_fly_view_dist;
     for (const auto& in : g_fly_insts) {
         if (!g_layer_visible[in.layer]) continue;
         float dx = in.centerW[0] - g_fly_pos.x;
@@ -436,7 +438,8 @@ void render_fly() {
         float dz = in.centerW[2] - g_fly_pos.z;
         float d2 = dx * dx + dy * dy + dz * dz;
         // Distance cull first: it is one compare and rejects most of a big map.
-        if (d2 > cullDistSq + in.radiusW * in.radiusW) continue;
+        float reach = g_fly_view_dist + in.radiusW;
+        if (d2 > reach * reach) continue;
 
         bool out = false;
         for (int p = 0; p < 6 && !out; ++p) {
@@ -449,30 +452,39 @@ void render_fly() {
         // Screen-relative size picks the LOD: a distant prop that covers a few
         // pixels has no business submitting its full-detail index set.
         const FlyModelGPU& fm = g_fly_models[in.model];
-        int maxLod = static_cast<int>(fm.lodRanges.size()) - 1;
-        int lod = 0;
-        if (maxLod > 0) {
-            float d = std::sqrt(std::max(d2, 1e-4f));
-            float sr = in.radiusW / d;             // ~ tan(angular radius)
-            lod = (sr > 0.20f) ? 0 : (sr > 0.06f ? 1 : (sr > 0.02f ? 2 : 3));
-            lod = std::min(lod, maxLod);
-        }
-        size_t key = static_cast<size_t>(in.model) * 4 + lod;
+        float sr = in.radiusW / std::sqrt(std::max(d2, 1e-4f));
+        int lod = std::min(fm.authoredLods-1, sr>.20f ? 0 : sr>.06f ? 1 : sr>.02f ? 2 : 3);
+        // Use view depth so wide views don't over-simplify props near the edges.
+        float depth = dx*g_fly_fwd.x + dy*g_fly_fwd.y + dz*g_fly_fwd.z;
+        float diameter = g_h*proj.m[5]*in.radiusW / std::max(near_,depth-in.radiusW);
+        if (diameter<1) continue;
+        if (diameter<32 && int(fm.lodRanges.size())>fm.authoredLods)
+            lod = diameter<12 ? int(fm.lodRanges.size())-1 : fm.authoredLods;
+        size_t key = static_cast<size_t>(in.model) * maxRanges + lod;
         if (key >= bucketOf.size()) continue;
         if (bucketOf[key] < 0) {
-            bucketOf[key] = static_cast<int>(buckets.size());
-            buckets.push_back({in.model, lod, {}});
+            if (usedBuckets == buckets.size()) buckets.emplace_back();
+            auto& b = buckets[usedBuckets];
+            b.model = in.model; b.lod = lod;
+            b.insts.clear();
+            bucketOf[key] = static_cast<int>(usedBuckets++);
         }
         buckets[bucketOf[key]].insts.push_back(&in);
         ++visible;
     }
 
-    g_fly_stat_visible = visible;
-    if (visible == 0) {
-        g_fly_stat_draws = 0; g_fly_stat_tris = 0;
+    auto finish = [&](int draws, size_t tris) {
+        auto t = draw_terrain(VP, g_fly_pos, g_h*proj.m[5]*0.5f, g_light_intensity,
+                              !g_fly_wire, true, g_fly_wire);
+        g_fly_stat_visible = visible + int(t.chunks);
+        g_fly_stat_draws = draws + int(t.draws);
+        g_fly_stat_tris = int((tris+t.triangles)/1000);
         QueryPerformanceCounter(&t1);
         if (g_qpc_freq.QuadPart)
             g_fly_stat_ms = static_cast<float>(1000.0 * double(t1.QuadPart - t0.QuadPart) / g_qpc_freq.QuadPart);
+    };
+    if (visible == 0) {
+        finish(0, 0);
         return;
     }
     if (!ensure_inst_capacity(static_cast<uint32_t>(visible))) return;
@@ -482,8 +494,9 @@ void render_fly() {
     if (FAILED(g_ctx->Map(g_flyInstVB.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) return;
     auto* dst = static_cast<MapInstGPU*>(ms.pData);
     uint32_t off = 0;
-    std::vector<uint32_t> bucketOffset(buckets.size());
-    for (size_t b = 0; b < buckets.size(); ++b) {
+    static std::vector<uint32_t> bucketOffset;
+    bucketOffset.resize(usedBuckets);
+    for (size_t b = 0; b < usedBuckets; ++b) {
         bucketOffset[b] = off;
         for (const FlyInstCPU* in : buckets[b].insts) pack_inst(in->world, in->layer, dst[off++]);
     }
@@ -531,7 +544,7 @@ void render_fly() {
 
     int draws = 0;
     size_t tris = 0;
-    for (size_t b = 0; b < buckets.size(); ++b) {
+    for (size_t b = 0; b < usedBuckets; ++b) {
         const Bucket& bk = buckets[b];
         const FlyModelGPU& fm = g_fly_models[bk.model];
         if (!fm.ok || bk.lod >= static_cast<int>(fm.lodRanges.size())) continue;
@@ -540,7 +553,7 @@ void render_fly() {
 
         ID3D11Buffer* vbs[] = {fm.vb.Get(), g_flyInstVB.Get()};
         UINT strides[] = {sizeof(MapVtx), sizeof(MapInstGPU)};
-        UINT offsets[] = {0, bucketOffset[b] * sizeof(MapInstGPU)};
+        UINT offsets[] = {0, bucketOffset[b] * UINT(sizeof(MapInstGPU))};
         g_ctx->IASetVertexBuffers(0, 2, vbs, strides, offsets);
         g_ctx->IASetIndexBuffer(fm.ib.Get(), DXGI_FORMAT_R32_UINT, 0);
         g_ctx->DrawIndexedInstanced(range.second, static_cast<UINT>(bk.insts.size()), range.first, 0, 0);
@@ -548,11 +561,7 @@ void render_fly() {
         tris += static_cast<size_t>(range.second / 3) * bk.insts.size();
     }
 
-    g_fly_stat_draws = draws;
-    g_fly_stat_tris = static_cast<int>(tris / 1000);
-    QueryPerformanceCounter(&t1);
-    if (g_qpc_freq.QuadPart)
-        g_fly_stat_ms = static_cast<float>(1000.0 * double(t1.QuadPart - t0.QuadPart) / g_qpc_freq.QuadPart);
+    finish(draws, tris);
 }
 
 } // namespace castlemist::render

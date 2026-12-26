@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 
+from dat_fixture import framed
+
 
 def archive(path, first):
     entries = [first, b'', b'ATEXDXT1' + struct.pack('<HHII', 8, 8, 40, 0)
@@ -15,7 +17,7 @@ def archive(path, first):
     table = struct.pack('<4sQIII', b'Mft\x1a', 0, 5, 0, 0)
     body = b''
     for data in entries:
-        raw = data + bytes(4) if data else b''
+        raw = framed(data)
         table += struct.pack('<QIHHII', 160 + len(body), len(raw), 0, 3, 0, 0)
         body += raw
     path.write_bytes(header + table + body)

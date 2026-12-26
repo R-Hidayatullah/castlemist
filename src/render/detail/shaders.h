@@ -20,7 +20,7 @@ cbuffer CB : register(b0) {
     row_major float4x4 uModel;
     float3 uLightDir;  float uHasTex;
     float4 uTint;
-    float  uHasNormal; float uIsEffect; float uHasSkin; float uMatKind; // matKind: 0 normal, 1 terrain, 2 water
+    float  uHasNormal; float uIsEffect; float uHasSkin; float uMatKind; // matKind: 0 normal, 3 collision
     float  uExposure; float uLightMode; float uCutout; float _cbpad; // exposure(0=>1); lightMode 1=camera headlight
 };
 // Bone matrix palette as an unbounded StructuredBuffer (4 float4 rows per bone),
@@ -34,8 +34,7 @@ SamplerState gSamp    : register(s0);
 
 struct VSIn  { float3 pos:POSITION; float3 nrm:NORMAL; float3 tan:TANGENT; float3 bit:BITANGENT; float2 uv:TEXCOORD0;
                uint4 bidx:BLENDINDICES; float4 bwt:BLENDWEIGHT; };
-struct VSOut { float4 pos:SV_POSITION; float3 nrm:NORMAL; float3 tan:TANGENT; float3 bit:BITANGENT; float2 uv:TEXCOORD0;
-               float up:TEXCOORD1; float height:TEXCOORD2; };
+struct VSOut { float4 pos:SV_POSITION; float3 nrm:NORMAL; float3 tan:TANGENT; float3 bit:BITANGENT; float2 uv:TEXCOORD0; };
 
 VSOut VSMain(VSIn i){
     VSOut o;
@@ -55,9 +54,6 @@ VSOut VSMain(VSIn i){
     o.tan = normalize(mul(float4(tt,0.0), uModel).xyz);
     o.bit = normalize(mul(float4(bb,0.0), uModel).xyz);
     o.uv  = i.uv;
-    o.up  = -i.nrm.z;  // geometric up-ness before rotation, for slope colour. Negated:
-                       // GW2's +Z points DOWN, so a flat, sky-facing face has nrm.z = -1.
-    o.height = p.z;    // world height (Z), for depth-tinting grass
     return o;
 }
 
@@ -115,25 +111,6 @@ float4 PSMain(VSOut i):SV_TARGET{
     float ndl = saturate(dot(N, -uLightDir));
     float3 amb = lerp(float3(0.18,0.20,0.24), float3(0.42,0.42,0.40), N.y*0.5+0.5);
 
-    // Terrain: grass on flat ground, rock on steep slopes (slope from geometric
-    // up-ness), with a little height variation. No real splat textures yet.
-    if (uMatKind > 0.5 && uMatKind < 1.5){
-        float slope = saturate(1.0 - i.up);                 // 0 flat .. 1 vertical
-        float3 grass = float3(0.24, 0.42, 0.17);
-        float3 grassHi = float3(0.34, 0.52, 0.24);
-        float3 rock  = float3(0.34, 0.30, 0.26);
-        float3 g = lerp(grass, grassHi, saturate(i.height*0.002 + 0.5));
-        float3 albedo = lerp(g, rock, smoothstep(0.28, 0.62, slope));
-        float3 col = albedo * envLight(N);
-        return float4(tonemapGamma(col), 1.0);
-    }
-    // Water: translucent blue sheet (pools where terrain sits below it).
-    if (uMatKind > 1.5 && uMatKind < 2.5){
-        float3 water = float3(0.04, 0.22, 0.38);
-        float fres = pow(1.0 - saturate(N.y), 4.0);          // subtle rim brighten
-        float3 col = water * (0.7 + ndl*0.4) + float3(0.05,0.10,0.14)*fres;
-        return float4(pow(saturate(col), 1.0/2.2), 0.78);
-    }
     // Collision: translucent orange overlay (physics geometry), lit for shape.
     if (uMatKind > 2.5){
         float3 c = float3(1.00, 0.55, 0.08) * (0.45 + ndl*0.55);

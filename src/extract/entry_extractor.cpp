@@ -92,7 +92,7 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t com
                     return false;
                 };
 
-                if (db_has_chunk("prp2")) {
+                if (db_has_chunk("prp2") || (ie.container == "mapc" && db_has_chunk("trn."))) {
                     result.kind = PreviewKind::Map;
                     auto tpl = castlemist::tpl::get_or_auto_load();
                     if (tpl && !dat_path.empty()) {
@@ -296,7 +296,8 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t com
 
     // PF packfile with a prop-placement chunk -> map scene (mapc/area). Checked
     // before GEOM since a map has prp2 but no GEOM of its own.
-    if (castlemist::core::has_chunk(result.decompressed, "prp2")) {
+    if (castlemist::core::has_chunk(result.decompressed, "prp2") ||
+        castlemist::core::has_chunk(result.decompressed, "trn")) {
         result.kind = PreviewKind::Map;
         auto tpl = castlemist::tpl::get_or_auto_load();
         if (tpl && !dat_path.empty()) {

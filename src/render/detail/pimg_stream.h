@@ -19,6 +19,7 @@ public:
         uint32_t id=0, target=0;
         MftData entry;
         std::shared_ptr<const std::string> path;
+        bool square=false; // terrain array slices need identical dimensions
     };
     struct Result {
         uint64_t generation=0;
@@ -46,7 +47,7 @@ public:
         queue_.clear();
         std::set<uint32_t> seen;
         for (const auto& job:wanted) {
-            if (queue_.size()>=48) break;
+            if (queue_.size()+done_.size()>=48) break;
             if (active_.count({generation,job.id}) || !seen.insert(job.id).second) continue;
             bool finished=false;
             for (const auto& r:done_) if(r.id==job.id && r.generation==generation) { finished=true; break; }
@@ -56,9 +57,15 @@ public:
         return !queue_.empty() || !done_.empty() ||
             std::any_of(active_.begin(),active_.end(),[&](const auto& a){return a.first==generation;});
     }
-    std::deque<Result> take() {
+    std::deque<Result> take(size_t limit=SIZE_MAX) {
         std::lock_guard lock(mutex_);
-        std::deque<Result> out; out.swap(done_); return out;
+        std::deque<Result> out;
+        if (done_.size()<=limit) out.swap(done_);
+        else while (out.size()<limit) {
+            out.push_back(std::move(done_.front()));
+            done_.pop_front();
+        }
+        return out;
     }
 private:
     void stop() {
@@ -77,7 +84,10 @@ private:
                 active_.insert({job.generation,job.id});
             }
             Result r{job.generation,job.id,job.target,{}, {}};
-            try { r.pixels=extract::decode_pimg_page(*job.path,job.entry,job.target); }
+            try {
+                r.pixels=extract::decode_pimg_page(*job.path,job.entry,job.target);
+                if (job.square) r.pixels=extract::resize_pimg_page(std::move(r.pixels),job.target,job.target);
+            }
             catch(const std::exception& e) { r.error=e.what(); }
             catch(...) { r.error="unknown PIMG page decode failure"; }
             {

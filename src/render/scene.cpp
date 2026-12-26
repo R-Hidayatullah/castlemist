@@ -2,6 +2,7 @@
 /// @brief Map-scene drawing: the reconstruction pass, the game-shader pass, picking and the inset.
 
 #include "detail/state.h"
+#include "detail/terrain.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,9 +12,24 @@
 
 namespace castlemist::render {
 
+static void cull_scene(const Mat4& vp) {
+    float planes[6][4];
+    frustum_planes(vp,planes);
+    for (auto& in : g_scene_insts) {
+        in.visible = g_layer_visible[in.layer];
+        if (!in.visible) continue;
+        for (const auto& p : planes) {
+            if (p[0]*in.center.x+p[1]*in.center.y+p[2]*in.center.z+p[3] < -in.radius) {
+                in.visible = false;
+                break;
+            }
+        }
+    }
+}
+
 void render_scene() {
     bool wire = (g_mode == RenderMode::Wireframe);
-    bool textured = (g_mode == RenderMode::Full);
+    bool textured = (g_mode == RenderMode::Full || g_mode == RenderMode::GameShader);
     g_ctx->RSSetState(wire ? g_rsWire.Get() : g_rsSolid.Get());
 
     float camDist = g_scene_radius * g_dist;
@@ -24,6 +40,7 @@ void render_scene() {
     Mat4 sceneRot = mul(translate({-g_scene_center.x, -g_scene_center.y, -g_scene_center.z}),
                         mul(g_rot, translate(g_scene_center)));
     Mat4 VP = mul(sceneRot, mul(view, proj));
+    cull_scene(VP);
     Vec3 L = norm({-0.4f, -0.8f, -0.4f});
 
     g_ctx->IASetInputLayout(g_il.Get());
@@ -61,7 +78,7 @@ void render_scene() {
         if (!effectPass) g_ctx->OMSetBlendState(g_blendOpaque.Get(), bf, 0xffffffff);
 
         for (const auto& in : g_scene_insts) {
-            if (!g_layer_visible[in.layer]) continue;
+            if (!in.visible) continue;
             const SceneModelGPU& sm = g_scene_models[in.model];
             if (!sm.ok) continue;
             Mat4 modelMat = mul(in.world, sceneRot);
@@ -109,7 +126,17 @@ void render_scene() {
             }
         }
 
-        if (!effectPass) continue;
+        if (!effectPass) {
+            draw_terrain(VP, orbit_eye(g_scene_center,camDist,g_rot), g_h*proj.m[5]*0.5f,
+                         g_light_intensity, textured, false, wire);
+            // Restore the prop pipeline for the sorted translucent pass.
+            g_ctx->IASetInputLayout(g_il.Get());
+            g_ctx->VSSetShader(g_vs.Get(), nullptr, 0);
+            g_ctx->PSSetShader(g_ps.Get(), nullptr, 0);
+            g_ctx->VSSetConstantBuffers(0, 1, cbs);
+            g_ctx->PSSetConstantBuffers(0, 1, cbs);
+            continue;
+        }
 
         // Farthest-from-camera first so nearer translucent surfaces composite
         // on top of what's behind them.
@@ -161,7 +188,8 @@ void render_scene_game() {
                             g_scene_radius * 0.005f, g_scene_radius * 80.0f);
     Mat4 sceneRot = mul(translate({-g_scene_center.x, -g_scene_center.y, -g_scene_center.z}),
                         mul(g_rot, translate(g_scene_center)));
-    Mat4 VP = mul(view, proj);
+    Mat4 VP = mul(sceneRot, mul(view, proj));
+    cull_scene(VP);
     Vec3 L = norm({-0.4f, -0.8f, -0.4f});
 
     // View-level game uniforms (World / WVP / WorldView are set per instance).
@@ -170,7 +198,7 @@ void render_scene_game() {
         for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) t.m[i * 4 + j] = m.m[j * 4 + i];
         g_game_vals[n] = std::vector<float>(t.m, t.m + 16);
     };
-    pM("ViewProjection", VP);
+    pM("ViewProjection", mul(view, proj));
     g_game_vals["CameraPosition"] = std::vector<float>{eye.x, eye.y, eye.z, 1};
     // (1/w, 1/h, w, h) -- reciprocals first; see the note in model_renderer.cpp.
     // Deferred materials multiply screen position by .xy to index the light buffer.
@@ -279,7 +307,7 @@ void render_scene_game() {
     g_ctx->OMSetBlendState(g_blendOpaque.Get(), bf, 0xffffffff);
     g_ctx->OMSetDepthStencilState(g_dss.Get(), 0);
     for (const auto& in : g_scene_insts) {
-        if (!g_layer_visible[in.layer]) continue;
+        if (!in.visible) continue;
         SceneModelGPU& sm = g_scene_models[in.model];
         if (!sm.ok) continue;
         Mat4 modelMat = mul(in.world, sceneRot);
@@ -294,11 +322,15 @@ void render_scene_game() {
         }
     }
 
+    draw_terrain(VP, orbit_eye(g_scene_center,camDist,g_rot), g_h*proj.m[5]*0.5f,
+                 reconExp, true, false, false);
+    g_ctx->PSSetSamplers(0, 16, samps16);
+
     // --- translucent pass: gather across all instances, sort back-to-front ---
     struct TItem { SceneModelGPU* sm; const SubMesh* sub; Mat4 modelMat, mvp; float depth; };
     std::vector<TItem> titems;
     for (const auto& in : g_scene_insts) {
-        if (!g_layer_visible[in.layer]) continue;
+        if (!in.visible) continue;
         SceneModelGPU& sm = g_scene_models[in.model];
         if (!sm.ok) continue;
         Mat4 modelMat = mul(in.world, sceneRot);

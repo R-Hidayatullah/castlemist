@@ -26,6 +26,7 @@
 #include "castlemist/native/gw2model.hpp"
 
 #include "castlemist/extract/entry_extractor.h"
+#include "castlemist/extract/terrain.h"
 
 namespace castlemist::extract {
 
@@ -109,7 +110,7 @@ std::vector<uint8_t> decompress_by_index(Gw2Dat& dat, uint32_t index);
 /// one before decoding.
 ///
 /// @return false when the fileId is unknown or is not a decodable texture.
-bool decode_texture_by_fileid(Gw2Dat& dat, uint32_t fileId, ModelTextureCPU& out);
+bool decode_texture_by_fileid(Gw2Dat& dat, uint32_t fileId, ModelTextureCPU& out, int maxEdge = 0);
 bool compute_alpha_cutout(const std::vector<uint8_t>& rgba);
 
 // -------------------------------------------------------------- game shaders --
@@ -150,6 +151,8 @@ GameMaterial extract_game_material(Gw2Dat& dat, const nlohmann::json& tpl,
 /// @brief Read the MODL bytes a fileId points at (generic decompress, no parsing).
 std::vector<uint8_t> load_modl_bytes_by_fileid(Gw2Dat& dat, uint32_t fileId);
 
+struct PropTextureCache;
+
 /// @brief Build a renderable model from MODL bytes, using an already-open archive.
 ///
 /// @param modl_bytes Decompressed MODL packfile.
@@ -160,7 +163,8 @@ std::vector<uint8_t> load_modl_bytes_by_fileid(Gw2Dat& dat, uint32_t fileId);
 ///                   map loads crawl).
 /// @return null when the file carries no usable geometry.
 std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& modl_bytes, Gw2Dat& dat,
-                                                  const nlohmann::json& tpl, bool want_game = false, uint32_t base_id = 0);
+                                                  const nlohmann::json& tpl, bool want_game = false, uint32_t base_id = 0,
+                                                  PropTextureCache* props = nullptr);
 
 /// @brief Overload that opens its own archive handle, for background threads with no shared Gw2Dat.
 std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& modl_bytes,
@@ -170,14 +174,9 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
 // ---------------------------------------------------------------- map scene --
 // map_scene.cpp
 
-/// @brief Turn a map's height grid into a renderable terrain mesh.
-///
-/// @param t         Parsed terrain block.
-/// @param hasWaterZ A real water plane height was found in the `havk` chunk.
-/// @param waterZ    That height (GW2 is Z-up, so this is an altitude).
-/// @return null when the map has no terrain.
-std::shared_ptr<ModelPreview> build_terrain_model(const castlemist::model::Extractor::MapTerrain& t,
-                                                  bool hasWaterZ, float waterZ);
+std::shared_ptr<MapTerrainSurface> build_terrain_grid(const model::Extractor::MapTerrain& t);
+bool sample_terrain_height(const MapTerrainSurface& g, float wx, float wy, float& out);
+void bind_terrain_materials(MapTerrainSurface& grid, const std::vector<uint8_t>& bytes, Gw2Dat& dat);
 
 /// @brief Turn a map's collision hull into a renderable wireframe-ish mesh.
 std::shared_ptr<ModelPreview> build_collision_model(const castlemist::model::Extractor::MapCollision& c);

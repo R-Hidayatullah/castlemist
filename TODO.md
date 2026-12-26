@@ -36,12 +36,14 @@ Seen while using the app. Add the `baseId` of a failing entry to each item.
 
 **Models and rendering**
 - [ ] Cloth does not work (data loads, but the result is not working) (baseId: )
-- [ ] Shaders are still broken on some models (baseId: )
+- [ ] Some models render too dark in Shader mode. Check the props on map baseId 182587.
 - [ ] Most effects do not work (baseId: )
 - [ ] Some models have no name (baseId: )
 - [ ] Models play no sound
 - [ ] In-engine (3D) cinematics cannot be played (baseId: )
-- [ ] PIMG map images do not render correctly (baseId: )
+- [x] Show PIMG data in RGB by default so zero alpha leaves the other
+      channels visible (terrain control image baseId 284127).
+- [ ] Collect a failing baseId for other PIMG preview issues.
 
 **Character creation**
 - [ ] UI looks wrong, for example the background image is not aligned
@@ -93,8 +95,11 @@ Small or well-defined work.
 Larger work that needs more reverse engineering.
 
 **Maps**
-- [ ] Real terrain splat textures (current grass is procedural)
-- [ ] Better performance on big maps (streaming, LOD)
+- [x] Blend real terrain textures using MAPC materials and PIMG control pages.
+- [x] Cull terrain chunks, stream visible textures and batch by LOD.
+- [ ] Verify runtime UV transforms, reflection and specular response
+      against the game. See [terrain notes](docs/research/gw2-terrain-heightmap.md).
+- [ ] Stream the remaining props beyond the 600 unique model limit.
 
 **Particles**
 - [ ] Draw the emitter's referenced mesh (particles already spawn on the model surface)

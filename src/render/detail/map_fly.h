@@ -1,18 +1,8 @@
 /// @file
-/// @brief The mesh-only fly-through map view: compact geometry, baked AO, instanced draw.
+/// @brief Free camera with instanced props, baked occlusion and streamed terrain.
 ///
-/// A second, independent draw path for map scenes. Where `render_scene()` walks
-/// every instance and every submesh and issues one constant-buffer update plus
-/// one `DrawIndexedInstanced` each -- tens of thousands of draws on a real map --
-/// this path collapses a whole map to roughly **one draw call per visible model
-/// per LOD**, which is what makes a full map navigable in real time.
-///
-/// It deliberately drops everything the game's look depends on: no textures, no
-/// materials, no game DXBC shaders, no transparency sorting. Shading is a
-/// hemisphere ambient plus one directional light modulated by ambient occlusion
-/// that is **baked into the vertex at upload time**, so it costs nothing at
-/// runtime and survives instancing (AO lives in model space, which every
-/// instance of that model shares).
+/// Compact prop meshes share one draw per visible model and level of detail.
+/// The terrain pass uses its own shared grid and PIMG textures.
 ///
 /// @warning Not a public header -- internal to `src/render/`. The outside world
 ///          goes through `castlemist/render/model_renderer.h`.
@@ -93,6 +83,7 @@ struct FlyModelGPU {
     /// as a whole), so picking a LOD stays a single range.
     std::vector<std::pair<uint32_t, uint32_t>> lodRanges;
 
+    int authoredLods = 0;        ///< Up to four authored ranges, followed by distant proxies.
     float center[3] = {0, 0, 0}; ///< Model-space bounding-sphere centre.
     float radius = 1.0f;         ///< Model-space bounding-sphere radius.
     uint32_t vertCount = 0;

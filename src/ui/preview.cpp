@@ -22,8 +22,10 @@ void show_pimg_preview(const ExtractedEntry& entry) {
     castlemist::gfx::set_pimg(g_app->data_gw2,view);
     g_app->preview_zoom=1.f; g_app->preview_pan_x=g_app->preview_pan_y=0.f;
     g_app->preview_rotation_quarters=0;
-    castlemist::gfx::set_image_view(castlemist::gfx::ImageView::Composite);
-    SendMessageW(g_app->hwnd_alpha,CB_SETCURSEL,1,0);
+    // PIMG can carry independent channels (terrain A is a fourth weight).
+    // Compositing by default hides all RGB data wherever A is zero.
+    castlemist::gfx::set_image_view(castlemist::gfx::ImageView::RGB);
+    SendMessageW(g_app->hwnd_alpha,CB_SETCURSEL,0,0);
     std::wstring label(view.label.begin(),view.label.end());
     SetWindowTextW(g_app->hwnd_pimg_layer,label.c_str());
 }
@@ -312,7 +314,7 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
         break;
     case PreviewKind::Map:
         castlemist::gfx::clear_texture();
-        if (g_app->current_entry.map && !g_app->current_entry.map->instances.empty()) {
+        if (g_app->current_entry.map) {
             const MapScene& ms = *g_app->current_entry.map;
             std::vector<castlemist::render::SceneInstance> insts;
             insts.reserve(ms.instances.size());
@@ -324,11 +326,11 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
                 si.layer = mi.layer;
                 insts.push_back(si);
             }
-            castlemist::render::set_scene(ms.models, insts);
+            castlemist::render::set_scene(ms.models, insts, ms.terrain.get());
             // Light the scene with the map's own env chunk (real per-map sun + SH
             // ambient) when present; otherwise fall back to the baked daylight rig.
             castlemist::render::set_environment_rig(ms.env);
-            // A map opens in the mesh-only fly view: it is the only mode that can
+            // A map opens in the instanced fly view: it is the only mode that can
             // actually push a whole map at frame rate, and it is the one that
             // frames the scene sensibly. The textured/orbit modes stay one click
             // away on the toolbar.

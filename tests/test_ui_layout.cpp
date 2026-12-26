@@ -198,6 +198,11 @@ const Id kIds[] = {
     {"ID_FILE_OPEN_INDEX", ID_FILE_OPEN_INDEX},
     {"ID_TOOLS_DECODE_LINK", ID_TOOLS_DECODE_LINK},
     {"ID_TOOLS_CHARACTER", ID_TOOLS_CHARACTER},
+    {"ID_TOOLS_DECODE_TOKEN", ID_TOOLS_DECODE_TOKEN},
+    {"ID_VIEW_THEME_DARK", ID_VIEW_THEME_DARK},
+    {"ID_VIEW_THEME_LIGHT", ID_VIEW_THEME_LIGHT},
+    {"ID_VIEW_THEME_CUSTOM", ID_VIEW_THEME_CUSTOM},
+    {"ID_VIEW_THEME_ACCENT", ID_VIEW_THEME_ACCENT},
     {"ID_DECODER_FAST", ID_DECODER_FAST},
     {"ID_DECODER_STREAM", ID_DECODER_STREAM},
     {"ID_DECODER_REFERENCE", ID_DECODER_REFERENCE},
@@ -318,7 +323,9 @@ CM_TEST(control_ids, are_unique) {
 CM_TEST(control_ids, menu_and_control_ranges_do_not_overlap) {
     for (const Id& id : kIds) {
         bool is_menu = std::string(id.name).rfind("ID_FILE_", 0) == 0 ||
-                       std::string(id.name).rfind("ID_TOOLS_", 0) == 0;
+                       std::string(id.name).rfind("ID_TOOLS_", 0) == 0 ||
+                       std::string(id.name).rfind("ID_DECODER_", 0) == 0 ||
+                       std::string(id.name).rfind("ID_VIEW_THEME_", 0) == 0;
         if (is_menu) {
             CHECK(id.value >= 1000 && id.value < 2000);
         } else {

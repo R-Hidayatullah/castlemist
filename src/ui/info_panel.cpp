@@ -1,3 +1,4 @@
+#include "castlemist/extract/terrain.h"
 #include "castlemist/ui/info_panel.h"
 
 #include <cwchar>
@@ -416,7 +417,14 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
             swprintf(mb, 256, L"Placed props: %u\r\nUnique models loaded: %u\r\nInstances rendered: %zu\r\n",
                      entry.map->totalProps, entry.map->loadedModels, entry.map->instances.size());
             text += mb;
-            text += L"Drag to orbit, wheel to zoom. (Props only; terrain/water not rendered.)\r\n";
+            if (const auto& t = entry.map->terrain) {
+                swprintf(mb, 256, L"Terrain: %zu chunks, %u x %u tiles\r\n",
+                         t->chunks.size(), t->width-1, t->height-1);
+                text += mb;
+                if (t->pimgFileId)
+                    text += L"PIMG file ID: " + std::to_wstring(t->pimgFileId) + L"\r\n";
+            }
+            text += L"Fly with WASD and Q/E. Drag to look, wheel to change speed.\r\n";
         } else {
             text += L"Map detected, but the scene could not be built (load the struct template).\r\n";
         }

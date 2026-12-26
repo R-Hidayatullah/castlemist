@@ -32,9 +32,17 @@ variant, animation or model also clears manual changes.
 | | |
 | --- | --- |
 | ![](docs/assets/screenshot-texture.png) | ![](docs/assets/screenshot-pimg.png) |
-| **Textures** — ATEX/ATEP/ATEU/ATET and standalone DDS decoded to RGBA, with the alpha channel toggleable. | **PIMG atlases** — paged image tables composited into a single preview. |
+| **Textures** — ATEX/ATEP/ATEU/ATET and standalone DDS decoded to RGBA, with the alpha channel toggleable. | **PIMG atlases** — zoom and pan streamed pages, choose a layer and inspect each channel. |
 | ![](docs/assets/screenshot-strs.png) | ![](docs/assets/screenshot-content.png) |
 | **String tables** — raw UTF-16 records decode directly; packed ones are RC4-encrypted per stringId and are marked as such rather than shown as wrong text. | **Content datastores** — cntc records browsed by type, with each entry's assets and fields. |
+
+**3D maps** open in Fly mode. Use WASD to move, Q/E to change altitude,
+drag to look around and scroll to change speed. The terrain appears first
+with neutral shading while visible PIMG pages and material textures load.
+Fly uses shaded, instanced props. Choose Full to see textured props in orbit.
+The Terrain switch controls the ground and water together. See the
+[terrain notes](docs/research/gw2-terrain-heightmap.md) for supported layouts,
+measurements and visual approximations.
 
 Every panel is driven by what the extractor detected, so an unrecognised entry
 falls back to a hex view rather than an error. The right-hand pane always shows

@@ -115,16 +115,26 @@ static std::string compute_channels(const std::vector<uint8_t>& rgba, bool isNor
 
 // The software preview needs RGBA pixels even for a DDS that Game 1:1
 // can upload directly. The DDS parser validates all pitches and byte ranges.
-static bool decode_dds(std::span<const uint8_t> bytes, ModelTextureCPU& out) {
+// Keep the nearest available mip at or above the requested preview size.
+static size_t preview_mip(const auto& mips, int maxEdge) {
+    size_t level=0;
+    if (maxEdge>0)
+        while (level+1<mips.size() && int(std::max(mips[level+1].width,mips[level+1].height))>=maxEdge)
+            ++level;
+    return level;
+}
+
+static bool decode_dds(std::span<const uint8_t> bytes, ModelTextureCPU& out, int maxEdge) {
     auto ddsTex = dds::parse_texture_2d(bytes);
     if (!ddsTex) return false;
-    const auto& top = ddsTex->mips.front();
+    const size_t level = preview_mip(ddsTex->mips,maxEdge);
+    const auto& top = ddsTex->mips[level];
     out.width = int(top.width);
     out.height = int(top.height);
     out.mipCount = int(ddsTex->mips.size());
     out.isNormal = false;
     if (!ddsTex->block_compressed) {
-        out.rgba = dds::rgba8_mip(bytes, *ddsTex, 0);
+        out.rgba = dds::rgba8_mip(bytes, *ddsTex, level);
         out.fmt = "DDS RGBA8";
         return true;
     }
@@ -144,14 +154,14 @@ static bool decode_dds(std::span<const uint8_t> bytes, ModelTextureCPU& out) {
     return true;
 }
 
-bool decode_texture_by_fileid(Gw2Dat& dat, uint32_t fileId, ModelTextureCPU& out) {
+bool decode_texture_by_fileid(Gw2Dat& dat, uint32_t fileId, ModelTextureCPU& out, int maxEdge) {
     try {
-        auto source = load_texture_source(dat, fileId, g_tex_full_res.load());
+        auto source = load_texture_source(dat, fileId, !maxEdge && g_tex_full_res.load());
         if (!source.dds.empty()) {
-            if (!decode_dds(source.dds, out)) return false;
+            if (!decode_dds(source.dds, out, maxEdge)) return false;
         } else {
             const auto& t = source.texture;
-            auto im = atex::decode(t, 0);
+            auto im = atex::decode(t, int(preview_mip(t.mips,maxEdge)));
             if (im.width <= 0 || im.height <= 0 || im.rgba.empty()) return false;
             out.width = im.width;
             out.height = im.height;
@@ -159,6 +169,13 @@ bool decode_texture_by_fileid(Gw2Dat& dat, uint32_t fileId, ModelTextureCPU& out
             out.mipCount = static_cast<int>(t.mips.size());
             out.rgba = std::move(im.rgba);
             out.isNormal = is_normal_format(t.fmt_name);
+        }
+        int edge=std::max(out.width,out.height);
+        if (maxEdge>0 && edge>maxEdge) {
+            auto scaled=resize_pimg_page({uint32_t(out.width),uint32_t(out.height),std::move(out.rgba)},
+                                         std::max(1,out.width*maxEdge/edge),std::max(1,out.height*maxEdge/edge));
+            out.width=int(scaled.width); out.height=int(scaled.height);
+            out.rgba=std::move(scaled.rgba);
         }
         out.baseId = source.baseId;
         out.fileId = fileId;

@@ -368,10 +368,9 @@ bool environment_rig_active() { return g_env_rig_active; }
 // single-model path (build_game_materials) and the map-scene path
 // (build_scene_game_materials) so both extract identically. `albLumSum/albWSum`,
 // when non-null, accumulate diffuse-albedo luminance for the single-model auto-
-// exposure (the scene path passes null -- it uses the shared exposure). Returns
-
-bool build_one_game_mat(const GameMaterial& c, const ModelPreview& model, GameMatGPU& g,
-                        double* albLumSum, double* albWSum) {
+// exposure (the scene path passes null and uses the shared exposure).
+static bool build_one_game_mat(const GameMaterial& c, const ModelPreview& model, GameMatGPU& g,
+                               double* albLumSum, double* albWSum, SceneTextures* textures = nullptr) {
     if (!c.ok || c.vsDXBC.empty() || c.psDXBC.empty()) return false;
     if (FAILED(g_dev->CreateVertexShader(c.vsDXBC.data(), c.vsDXBC.size(), nullptr, &g.vs))) return false;
     if (FAILED(g_dev->CreatePixelShader(c.psDXBC.data(), c.psDXBC.size(), nullptr, &g.ps))) return false;
@@ -423,9 +422,9 @@ bool build_one_game_mat(const GameMaterial& c, const ModelPreview& model, GameMa
             g.srv[s.slot] = make_solid(static_cast<uint8_t>(lv), static_cast<uint8_t>(lv), static_cast<uint8_t>(lv), 255);
             g.lightSlots |= static_cast<uint16_t>(1u << s.slot); // deferred light buffer (gSs14)
         }
-        else if (s.gameTex >= 0 && s.gameTex < static_cast<int>(model.textures.size())) {
-            const auto& t = model.textures[s.gameTex];
-            g.srv[s.slot] = make_srv(t.rgba, t.width, t.height);
+        else if (const auto* source = model.material_texture(s.gameTex)) {
+            const auto& t = *source;
+            g.srv[s.slot] = textures ? (*textures)(t) : make_srv(t.rgba, t.width, t.height);
             // Whether the prepass alpha-tests ss0 is decided by the GAME'S OWN prepass
             // shader (c.prepassCutout), not by looking at the texture. The alpha
             // histogram cannot tell a coverage mask from a gloss map -- both are
@@ -533,6 +532,7 @@ void build_game_materials(const ModelPreview& model) {
 void build_scene_game_materials(const std::vector<ModelPreview>& models) {
     if (!g_dev) return;
     setup_game_uniforms();
+    SceneTextures textures;
     size_t n = std::min(models.size(), g_scene_models.size());
     for (size_t i = 0; i < n; ++i) {
         SceneModelGPU& sm = g_scene_models[i];
@@ -547,7 +547,7 @@ void build_scene_game_materials(const std::vector<ModelPreview>& models) {
         sm.gameMats.resize(maxIdx + 1);
         for (const auto& c : mp.gameMaterials) {
             GameMatGPU g;
-            if (!build_one_game_mat(c, mp, g, nullptr, nullptr)) continue;
+            if (!build_one_game_mat(c, mp, g, nullptr, nullptr, &textures)) continue;
             if (c.index < sm.gameMats.size()) { sm.gameMats[c.index] = std::move(g); sm.gameOk = true; }
         }
     }

@@ -3,13 +3,13 @@
 
 #include "detail/map_fly.h"
 #include "detail/state.h"
+#include "detail/terrain.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <unordered_map>
 
 namespace castlemist::render {
 
@@ -208,7 +208,7 @@ void set_model(const ModelPreview& model) {
 }
 
 
-bool upload_scene_model(const ModelPreview& model, SceneModelGPU& out) {
+static bool upload_scene_model(const ModelPreview& model, SceneModelGPU& out, SceneTextures& texture) {
     if (!g_dev || model.meshes.empty()) return false;
     std::vector<GVertex> verts;
     std::vector<uint32_t> indices;
@@ -255,15 +255,12 @@ bool upload_scene_model(const ModelPreview& model, SceneModelGPU& out) {
         for (int k = 0; k < 4; ++k) g.tint[k] = m.tint[k];
         g.isEffect = m.isEffect;
         g.kind = m.kind;
-        if (m.diffuseTex >= 0 && m.diffuseTex < static_cast<int>(model.textures.size())) {
-            const auto& t = model.textures[m.diffuseTex];
-            g.srv = make_srv(t.rgba, t.width, t.height);
-            g.cutout = t.hasCutout;
+        if (const auto* t = model.material_texture(m.diffuseTex)) {
+            g.srv = texture(*t);
+            g.cutout = t->hasCutout;
         }
-        if (!m.isEffect && m.normalTex >= 0 && m.normalTex < static_cast<int>(model.textures.size())) {
-            const auto& t = model.textures[m.normalTex];
-            g.srvNormal = make_srv(t.rgba, t.width, t.height);
-        }
+        if (!m.isEffect)
+            if (const auto* t = model.material_texture(m.normalTex)) g.srvNormal = texture(*t);
         if (m.hasRenderState) g.blend = make_blend_state_from_bgfx(m.renderState);
         if (m.index < out.mats.size()) out.mats[m.index] = std::move(g);
     }
@@ -275,18 +272,23 @@ void clear_scene() {
     g_scene_models.clear();
     g_scene_insts.clear();
     clear_fly_scene();
+    clear_terrain();
     g_scene_mode = false;
     g_scene_shown = false;
     g_focus_model = -1;
 }
 
-void set_scene(const std::vector<ModelPreview>& models, const std::vector<SceneInstance>& instances) {
+void set_scene(const std::vector<ModelPreview>& models, const std::vector<SceneInstance>& instances,
+               const MapTerrainSurface* terrain) {
     clear_model();
     clear_scene();
-    if (!g_dev || models.empty() || instances.empty()) return;
+    if (!g_dev) return;
+    const bool ground = terrain && upload_terrain(*terrain);
+    if (ground) g_fly_built = true;
 
     g_scene_models.resize(models.size());
-    for (size_t i = 0; i < models.size(); ++i) upload_scene_model(models[i], g_scene_models[i]);
+    SceneTextures textures;
+    for (size_t i = 0; i < models.size(); ++i) upload_scene_model(models[i], g_scene_models[i], textures);
     // Compact, AO-baked copies for the fly view. Built alongside the textured
     // upload because this is the only place the CPU-side ModelPreview is still
     // in hand -- SceneModelGPU keeps no geometry.
@@ -310,20 +312,21 @@ void set_scene(const std::vector<ModelPreview>& models, const std::vector<SceneI
         g.model = in.model;
         g.world = sceneWorld(in.pos, in.rot, in.scale);
         g.layer = in.layer;
+        if (g.layer<0 || g.layer>=LAYER_COUNT) continue;
+        const auto& sm = g_scene_models[g.model];
+        g.center = transformPoint({sm.center[0],sm.center[1],sm.center[2]},g.world);
+        g.radius = sm.radius*std::abs(in.scale);
+        if (!std::isfinite(g.radius) || !std::isfinite(dot(g.center,g.center))) continue;
         g_scene_insts.push_back(g);
-        {
-            const ModelPreview& fmp = models[in.model];
-            float fr = fmp.radius * in.scale;
-            if (std::isfinite(fr) && fr > 0) fly_add_instance(in.model, g.world, fr, in.layer);
-        }
+        if (g.radius > 0) fly_add_instance(in.model, g.world, g.radius, in.layer);
         if (in.layer == LAYER_COLLISION || in.layer == LAYER_ZONE) continue;
-        const ModelPreview& mp = models[in.model];
-        float r = mp.radius * in.scale;
+        const float center[] = {g.center.x,g.center.y,g.center.z};
+        float r = g.radius;
         // Extra guard: ignore non-finite / absurd extents outright instead of
         // letting one bad instance poison the whole bounding box.
         if (!std::isfinite(r) || r > 200000.0f) continue;
         for (int k = 0; k < 3; ++k) {
-            float c = in.pos[k] + mp.center[k] * in.scale;
+            float c = center[k];
             if (!std::isfinite(c)) continue;
             lo[k] = std::min(lo[k], c - r);
             hi[k] = std::max(hi[k], c + r);
@@ -333,7 +336,14 @@ void set_scene(const std::vector<ModelPreview>& models, const std::vector<SceneI
             }
         }
     }
-    if (g_scene_insts.empty()) return;
+    if (ground) {
+        const auto& t = *terrain;
+        lo[0] = std::min(lo[0], t.x0); lo[1] = std::min(lo[1], t.y0);
+        lo[2] = std::min(lo[2], t.minZ);
+        hi[0] = std::max(hi[0], t.x0 + (t.width-1)*t.dx);
+        hi[1] = std::max(hi[1], t.y0 + (t.height-1)*t.dy);
+        hi[2] = std::max(hi[2], t.maxZ);
+    } else if (g_scene_insts.empty() || lo[0] > hi[0]) return;
 
     // Prefer the prop box; fall back to the full (prop+terrain) box if no props.
     bool haveProps = plo[0] <= phi[0];
@@ -354,6 +364,7 @@ void set_scene(const std::vector<ModelPreview>& models, const std::vector<SceneI
     g_scene_mode = true;
     g_scene_shown = true;   // a freshly loaded map takes the surface
     reset_view();
+    fly_frame_scene(); // also when changing maps while already in fly mode
 }
 
 // Appends more models + instances (e.g. a lazily-loaded zone layer) to the live
@@ -362,7 +373,8 @@ void add_scene_models(const std::vector<ModelPreview>& models, const std::vector
     if (!g_dev || !g_scene_mode || models.empty() || instances.empty()) return;
     int base = static_cast<int>(g_scene_models.size());
     g_scene_models.resize(g_scene_models.size() + models.size());
-    for (size_t i = 0; i < models.size(); ++i) upload_scene_model(models[i], g_scene_models[base + i]);
+    SceneTextures textures;
+    for (size_t i = 0; i < models.size(); ++i) upload_scene_model(models[i], g_scene_models[base + i], textures);
     fly_add_models(models, static_cast<size_t>(base));
     for (const auto& in : instances) {
         if (in.model < 0 || in.model >= static_cast<int>(models.size())) continue;
@@ -372,9 +384,13 @@ void add_scene_models(const std::vector<ModelPreview>& models, const std::vector
         g.model = gm;
         g.world = sceneWorld(in.pos, in.rot, in.scale);
         g.layer = in.layer;
+        if (g.layer<0 || g.layer>=LAYER_COUNT) continue;
+        const auto& sm = g_scene_models[g.model];
+        g.center = transformPoint({sm.center[0],sm.center[1],sm.center[2]},g.world);
+        g.radius = sm.radius*std::abs(in.scale);
+        if (!std::isfinite(g.radius) || !std::isfinite(dot(g.center,g.center))) continue;
         g_scene_insts.push_back(g);
-        float fr = models[in.model].radius * in.scale;
-        if (std::isfinite(fr) && fr > 0) fly_add_instance(gm, g.world, fr, in.layer);
+        if (g.radius > 0) fly_add_instance(gm, g.world, g.radius, in.layer);
     }
 }
 

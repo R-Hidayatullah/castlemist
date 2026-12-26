@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 
+from dat_fixture import framed
+
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('hero_resolver', ROOT / 'tools/hero_ui/resolve_hero_ui.py')
@@ -26,7 +28,7 @@ def archive(path):
     body = b''
     for entry in entries:
         table += struct.pack('<QIHHII', 40 + count * 24 + len(body), len(entry) + 4, 0, 3, 0, 0)
-        body += entry + bytes(4)
+        body += framed(entry)
     path.write_bytes(header + table + body)
 
 

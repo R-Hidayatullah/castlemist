@@ -270,9 +270,7 @@ void render() {
     // A map and a single model can be loaded at once; g_scene_shown is the single
     // authority on which of the two owns the surface.
     if (g_scene_mode && g_scene_shown) {
-        // Mesh-only fly-through: its own camera, its own compact buffers, and no
-        // materials at all -- so it bypasses both scene paths entirely (including
-        // the focus inset, which belongs to the orbit view).
+        // Free camera with instanced props and the shared terrain pass.
         if (g_mode == RenderMode::MapFly && g_fly_pipeline_ok && g_fly_built) {
             render_fly();
             g_swap->Present(1, 0);
@@ -538,6 +536,12 @@ void render() {
 void save_screenshot(const char* path) {
     if (!g_swap || !g_dev || !g_ctx) return;
     render(); // ensure the latest frame is drawn
+    // Headless map captures run before the window can pump the streaming timer.
+    const auto deadline = GetTickCount64() + 10000;
+    while (terrain_streaming() && GetTickCount64() < deadline) {
+        Sleep(10);
+        render();
+    }
     ComPtr<ID3D11Texture2D> back;
     if (FAILED(g_swap->GetBuffer(0, IID_PPV_ARGS(&back)))) return;
     D3D11_TEXTURE2D_DESC td; back->GetDesc(&td);

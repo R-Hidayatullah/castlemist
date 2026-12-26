@@ -16,7 +16,7 @@ enum class RenderMode {
     Plain,     // untextured flat lambert (no textures, white)
     Wireframe, // wireframe, untextured
     GameShader, // the GAME's own bgfx DXBC shaders per material (from the AMAT package)
-    MapFly,    // mesh-only fly-through of a map: no textures, baked AO, instanced
+    MapFly,    // free camera, instanced props and streamed terrain
 };
 
 bool initialize(HWND target_window);
@@ -44,7 +44,9 @@ struct SceneInstance {
 /// Uploads a set of unique models + a list of instances, and renders them all at
 /// their world transforms (a coordinated map scene) with the orbit camera. The
 /// same surface/camera controls as the single-model path apply.
-void set_scene(const std::vector<ModelPreview>& models, const std::vector<SceneInstance>& instances);
+void set_scene(const std::vector<ModelPreview>& models, const std::vector<SceneInstance>& instances,
+               const MapTerrainSurface* terrain = nullptr);
+bool terrain_streaming();
 /// Appends more models + instances to the current scene (for lazily-added layers
 /// like zone models); instance.model is relative to the appended models list.
 void add_scene_models(const std::vector<ModelPreview>& models, const std::vector<SceneInstance>& instances);
@@ -231,17 +233,9 @@ void orbit(float delta_yaw, float delta_pitch);
 void zoom(float factor);
 void reset_view();
 
-/// --- mesh-only fly-through map view (RenderMode::MapFly) --------------------
-/// A second draw path for map scenes that throws away everything the game's look
-/// depends on -- textures, materials, the game's DXBC shaders, transparency --
-/// and keeps only geometry. Shading is a sky/ground hemisphere plus one
-/// directional light, modulated by ambient occlusion BAKED INTO THE VERTEX when
-/// the map loads. That makes every instance of a model identical on the GPU, so
-/// the whole map draws as roughly one instanced call per visible model per LOD
-/// instead of one per instance per submesh, and a full map becomes navigable.
-///
-/// Vertices are 16 bytes here (position + packed normal + AO) against the 144 of
-/// the textured path, which is most of why it fits in bandwidth.
+/// --- fly-through map view (RenderMode::MapFly) -------------------------------
+/// Terrain shares the orbit renderer's PIMG material pass. Props use compact
+/// 16-byte vertices with baked occlusion and one draw per visible model and LOD.
 ///
 /// The camera is a fully free fly camera: it carries its own orthonormal basis
 /// rather than yaw/pitch angles, so pitch is UNCLAMPED -- it can look straight

@@ -2,6 +2,7 @@
 /// @brief mapc/area packfile to a coordinated MapScene (props, terrain, collision, zones).
 
 #include "internal.h"
+#include "prop_texture_cache.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,218 +14,6 @@
 #include "castlemist/core/packfile.h"
 
 namespace castlemist::extract {
-
-/// @brief The de-tiled terrain heightfield, for sampling ground height.
-///
-/// Same de-tiling as build_terrain_model (chunk-major with a 3-vertex overlap);
-/// see the long comment there for why a raw sqrt() of heights.size() is wrong.
-struct TerrainGrid {
-    std::vector<float> hz;
-    int Gx = 0, Gy = 0;
-    float x0 = 0, y0 = 0, dx = 1, dy = 1;
-    bool ok = false;
-};
-
-TerrainGrid build_terrain_grid(const castlemist::model::Extractor::MapTerrain& t) {
-    TerrainGrid g;
-    if (!t.present || t.heights.size() < 4) return g;
-    const int TILES_PER_CHUNK = 32;
-    bool chunked = false;
-    if (t.dimX >= (uint32_t)TILES_PER_CHUNK && t.dimY >= (uint32_t)TILES_PER_CHUNK &&
-        t.dimX % TILES_PER_CHUNK == 0 && t.dimY % TILES_PER_CHUNK == 0) {
-        int cX = (int)t.dimX / TILES_PER_CHUNK, cY = (int)t.dimY / TILES_PER_CHUNK;
-        size_t chunks = (size_t)cX * cY;
-        int vps = (int)std::lround(std::sqrt((double)(t.heights.size() / chunks)));
-        if (vps > TILES_PER_CHUNK && chunks * (size_t)vps * vps == t.heights.size()) {
-            g.Gx = (cX - 1) * TILES_PER_CHUNK + vps;
-            g.Gy = (cY - 1) * TILES_PER_CHUNK + vps;
-            g.hz.assign((size_t)g.Gx * g.Gy, 0.0f);
-            for (int cy = 0; cy < cY; ++cy)
-                for (int cx = 0; cx < cX; ++cx) {
-                    const float* blk = &t.heights[((size_t)cy * cX + cx) * vps * vps];
-                    for (int ly = 0; ly < vps; ++ly)
-                        for (int lx = 0; lx < vps; ++lx)
-                            g.hz[(size_t)(cy * TILES_PER_CHUNK + ly) * g.Gx + (cx * TILES_PER_CHUNK + lx)] =
-                                blk[ly * vps + lx];
-                }
-            chunked = true;
-        }
-    }
-    if (g.hz.empty()) {
-        int G = (int)std::lround(std::sqrt((double)t.heights.size()));
-        if (G < 2 || (size_t)G * G > t.heights.size()) return g;
-        g.Gx = g.Gy = G;
-        g.hz.assign(t.heights.begin(), t.heights.begin() + (size_t)G * G);
-    }
-    float x1, y1;
-    g.x0 = t.rect[0]; g.y0 = t.rect[1]; x1 = t.rect[2]; y1 = t.rect[3];
-    if (!t.hasRect || x1 <= g.x0 || y1 <= g.y0) { g.x0 = g.y0 = -3072; x1 = y1 = 3072; }
-    g.dx = chunked ? (x1 - g.x0) / (float)t.dimX : (x1 - g.x0) / (g.Gx - 1);
-    g.dy = chunked ? (y1 - g.y0) / (float)t.dimY : (y1 - g.y0) / (g.Gy - 1);
-    g.ok = g.dx > 0 && g.dy > 0;
-    return g;
-}
-
-/// @brief Bilinear ground height at a world (x, y); false when outside the grid.
-bool sample_terrain_height(const TerrainGrid& g, float wx, float wy, float& out) {
-    if (!g.ok) return false;
-    float fx = (wx - g.x0) / g.dx, fy = (wy - g.y0) / g.dy;
-    if (fx < 0 || fy < 0 || fx > g.Gx - 1 || fy > g.Gy - 1) return false;
-    int i0 = (int)fx, j0 = (int)fy;
-    int i1 = std::min(g.Gx - 1, i0 + 1), j1 = std::min(g.Gy - 1, j0 + 1);
-    float tx = fx - i0, ty = fy - j0;
-    auto H = [&](int i, int j) { return g.hz[(size_t)j * g.Gx + i]; };
-    float a = H(i0, j0) + (H(i1, j0) - H(i0, j0)) * tx;
-    float b = H(i0, j1) + (H(i1, j1) - H(i0, j1)) * tx;
-    out = a + (b - a) * ty;
-    return true;
-}
-
-// waterSurfaceZ in the `havk` chunk (see parseMapCollision) -- NOT guessed.
-std::shared_ptr<ModelPreview> build_terrain_model(const castlemist::model::Extractor::MapTerrain& t, bool hasWaterZ, float waterZ) {
-    if (!t.present || t.heights.size() < 4) return nullptr;
-
-    // GW2 terrain heightmaps are stored CHUNKED, not as one flat row-major grid.
-    // The map is split into cX*cY square terrain chunks (each covering a fixed
-    // TILES_PER_CHUNK = 32 tiles / 3072 world units per side, matching dims). Each
-    // chunk stores VERTS_PER_CHUNK_SIDE = 35 height samples per side, laid out
-    // chunk-major (row-major over the cY*cX chunk grid) then row-major within a
-    // chunk. Adjacent chunks OVERLAP: a chunk's origin advances by only 32 verts
-    // (TILES_PER_CHUNK) while it spans 35, so its last 3 columns/rows duplicate the
-    // next chunk's first 3 (verified: overlapping samples are bit-identical). The
-    // de-tiled grid is therefore Gx = (cX-1)*32 + 35 verts wide, Gy likewise tall.
-    //
-    // The old code assumed heights.size() was a perfect square and read it as one
-    // flat sqrt(n) x sqrt(n) grid -- since a real map (e.g. 4x6 chunks = 29400
-    // samples, sqrt ~ 171.5) is neither square nor flat, the rows wrapped at the
-    // wrong stride and the whole surface came out as a diagonally-corrugated
-    // "wavy mat", horizontally squeezed. De-tile properly here.
-    const int TILES_PER_CHUNK = 32;
-    int Gx = 0, Gy = 0;
-    bool chunked = false;                // true once the de-tiled grid is built
-    std::vector<float> hz;               // de-tiled row-major height grid (Gx*Gy)
-    if (t.dimX >= (uint32_t)TILES_PER_CHUNK && t.dimY >= (uint32_t)TILES_PER_CHUNK &&
-        t.dimX % TILES_PER_CHUNK == 0 && t.dimY % TILES_PER_CHUNK == 0) {
-        int cX = (int)t.dimX / TILES_PER_CHUNK, cY = (int)t.dimY / TILES_PER_CHUNK;
-        size_t chunks = (size_t)cX * cY;
-        int vps = (int)std::lround(std::sqrt((double)(t.heights.size() / chunks)));
-        if (vps > TILES_PER_CHUNK && chunks * (size_t)vps * vps == t.heights.size()) {
-            Gx = (cX - 1) * TILES_PER_CHUNK + vps;
-            Gy = (cY - 1) * TILES_PER_CHUNK + vps;
-            hz.assign((size_t)Gx * Gy, 0.0f);
-            for (int cy = 0; cy < cY; ++cy)
-                for (int cx = 0; cx < cX; ++cx) {
-                    const float* blk = &t.heights[((size_t)cy * cX + cx) * vps * vps];
-                    for (int ly = 0; ly < vps; ++ly)
-                        for (int lx = 0; lx < vps; ++lx) {
-                            int gx = cx * TILES_PER_CHUNK + lx, gy = cy * TILES_PER_CHUNK + ly;
-                            hz[(size_t)gy * Gx + gx] = blk[ly * vps + lx];
-                        }
-                }
-            chunked = true;
-        }
-    }
-    if (hz.empty()) {
-        // Fallback for any layout we don't recognise: treat as a flat square grid.
-        int G = static_cast<int>(std::lround(std::sqrt(static_cast<double>(t.heights.size()))));
-        if (G < 2 || static_cast<size_t>(G) * G > t.heights.size()) return nullptr;
-        Gx = Gy = G;
-        hz.assign(t.heights.begin(), t.heights.begin() + (size_t)G * G);
-    }
-
-    float x0 = t.rect[0], y0 = t.rect[1], x1 = t.rect[2], y1 = t.rect[3];
-    if (!t.hasRect || x1 <= x0 || y1 <= y0) { x0 = y0 = -3072; x1 = y1 = 3072; }
-    // Vertex spacing = one terrain tile. When the chunked layout is used this is
-    // (rect / dims) (== 96 units on real maps); the far-edge overhang from the
-    // chunk overlap simply extends a couple of tiles past the rect, harmlessly.
-    float dx = chunked ? (x1 - x0) / (float)t.dimX : (x1 - x0) / (Gx - 1);
-    float dy = chunked ? (y1 - y0) / (float)t.dimY : (y1 - y0) / (Gy - 1);
-    auto H = [&](int i, int j) {
-        i = std::clamp(i, 0, Gx - 1); j = std::clamp(j, 0, Gy - 1);
-        return hz[static_cast<size_t>(j) * Gx + i];
-    };
-    // Median height, to clamp sentinel "no-data" spikes to something sane.
-    float med;
-    {
-        std::vector<float> s = hz;
-        std::nth_element(s.begin(), s.begin() + s.size() / 2, s.end());
-        med = s[s.size() / 2];
-    }
-    const float kClamp = 4000.0f; // reject heights absurdly far from the median
-
-    auto model = std::make_shared<ModelPreview>();
-    model->meshes.emplace_back();
-    ModelMeshCPU& mesh = model->meshes[0];
-    mesh.materialIndex = 0;
-    mesh.vertices.reserve(static_cast<size_t>(Gx) * Gy);
-    float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
-    for (int j = 0; j < Gy; ++j) {
-        for (int i = 0; i < Gx; ++i) {
-            float h = H(i, j);
-            if (std::abs(h - med) > kClamp) h = med;
-            float wx = x0 + i * dx, wy = y0 + j * dy;
-            float nzx = (H(i - 1, j) - H(i + 1, j)) / (2 * dx);
-            float nzy = (H(i, j - 1) - H(i, j + 1)) / (2 * dy);
-            float nl = std::sqrt(nzx * nzx + nzy * nzy + 1.0f);
-            // Negated: the sky-facing normal points along -Z, because GW2's +Z is
-            // DOWN (see kWorldUp in render/detail/math.h). The gradient normal
-            // (-dh/dx, -dh/dy, +1) faces into the ground, so the ground used to be
-            // lit from underneath and came out flat and unshaded.
-            GVertex v{wx, wy, h, -nzx / nl, -nzy / nl, -1.0f / nl, 0, 0, 0, 0, 0, 0,
-                      static_cast<float>(i) / (Gx - 1), static_cast<float>(j) / (Gy - 1)};
-            mesh.vertices.push_back(v);
-            lo[0] = std::min(lo[0], wx); lo[1] = std::min(lo[1], wy); lo[2] = std::min(lo[2], h);
-            hi[0] = std::max(hi[0], wx); hi[1] = std::max(hi[1], wy); hi[2] = std::max(hi[2], h);
-        }
-    }
-    for (int j = 0; j < Gy - 1; ++j) {
-        for (int i = 0; i < Gx - 1; ++i) {
-            uint32_t a = j * Gx + i, b = j * Gx + i + 1, c = (j + 1) * Gx + i, d = (j + 1) * Gx + i + 1;
-            mesh.indices.insert(mesh.indices.end(), {a, c, b, b, c, d});
-        }
-    }
-    ModelMaterialCPU mat; mat.index = 0; mat.kind = 1; // terrain (grass/rock, procedural)
-    model->materials.push_back(mat);
-
-    // Water: emit a translucent quad ONLY over terrain cells that sit below the
-    // *real* water plane (parsed from the havk chunk), so land is always what
-    // you see and water only fills in where the ground actually dips under it.
-    // Previously this guessed a Z from the 20th-percentile of terrain heights,
-    // which has no relationship to the map's actual water level -- on a lot of
-    // maps that guess sat far too high and flooded huge stretches of normal,
-    // dry land, making the whole map look "squeezed" into the water's footprint.
-    // With no real water data, we skip water entirely rather than guess wrong.
-    if (hasWaterZ) {
-        ModelMeshCPU wm;
-        wm.materialIndex = 1;
-        for (int j = 0; j < Gy - 1; ++j)
-            for (int i = 0; i < Gx - 1; ++i) {
-                float h00 = H(i, j), h10 = H(i + 1, j), h01 = H(i, j + 1), h11 = H(i + 1, j + 1);
-                // +Z is DOWN, so a cell is under water when its height is GREATER
-                // than waterZ; a corner with a smaller z is dry land and wins.
-                if (std::min(std::min(h00, h10), std::min(h01, h11)) <= waterZ) continue;
-                uint32_t base = static_cast<uint32_t>(wm.vertices.size());
-                float xa = x0 + i * dx, xb = x0 + (i + 1) * dx, ya = y0 + j * dy, yb = y0 + (j + 1) * dy;
-                wm.vertices.push_back(GVertex{xa, ya, waterZ, 0,0,-1, 0,0,0, 0,0,0, 0,0});
-                wm.vertices.push_back(GVertex{xb, ya, waterZ, 0,0,-1, 0,0,0, 0,0,0, 0,0});
-                wm.vertices.push_back(GVertex{xa, yb, waterZ, 0,0,-1, 0,0,0, 0,0,0, 0,0});
-                wm.vertices.push_back(GVertex{xb, yb, waterZ, 0,0,-1, 0,0,0, 0,0,0, 0,0});
-                wm.indices.insert(wm.indices.end(), {base+0, base+2, base+1, base+1, base+2, base+3});
-            }
-        if (!wm.vertices.empty()) {
-            model->meshes.push_back(std::move(wm));
-            ModelMaterialCPU wmat; wmat.index = 1; wmat.kind = 2; // water (translucent blue)
-            model->materials.push_back(wmat);
-        }
-    }
-
-    model->totalVerts = 0; model->totalTris = 0;
-    for (const auto& m : model->meshes) { model->totalVerts += (uint32_t)m.vertices.size(); model->totalTris += (uint32_t)m.indices.size() / 3; }
-    for (int k = 0; k < 3; ++k) model->center[k] = (lo[k] + hi[k]) * 0.5f;
-    float ext[3] = {hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]};
-    model->radius = 0.5f * std::sqrt(ext[0] * ext[0] + ext[1] * ext[1] + ext[2] * ext[2]);
-    return model;
-}
 
 // Builds a renderable model from the Havok collision mesh (walls/floors/ramps).
 // Rendered as a translucent orange overlay (material kind 3) so the collidable
@@ -266,6 +55,24 @@ std::shared_ptr<ModelPreview> build_collision_model(const castlemist::model::Ext
     float ext[3] = {hi[0]-lo[0], hi[1]-lo[1], hi[2]-lo[2]};
     model->radius = 0.5f * std::sqrt(ext[0]*ext[0] + ext[1]*ext[1] + ext[2]*ext[2]);
     return model;
+}
+
+// The orbit and fly views share the geometry. Choose a smaller native
+// texture mip for large prop sets to limit peak CPU and GPU memory.
+static std::vector<std::shared_ptr<ModelPreview>> load_static_props(
+        const std::vector<uint32_t>& ids, Gw2Dat& dat, const nlohmann::json& tpl) {
+    std::vector<std::shared_ptr<ModelPreview>> loaded(ids.size());
+    PropTextureCache cache(ids.size()>128 ? 256 : 512);
+    parallel_for(ids.size(), [&](size_t i) {
+        try {
+            auto bytes = load_modl_bytes_by_fileid(dat, ids[i]);
+            if (core::has_chunk(bytes,"GEOM"))
+                loaded[i] = build_model_preview(bytes, dat, tpl, false, 0, &cache);
+        } catch (const std::exception&) {
+            // A malformed prop must not terminate a worker or hide the map.
+        }
+    });
+    return loaded;
 }
 
 // Builds a coordinated map scene from a mapc/area packfile: parse the prop
@@ -322,14 +129,7 @@ std::shared_ptr<MapScene> build_map_scene(const std::vector<uint8_t>& map_bytes,
     //    model re-parsing the whole MFT table from scratch -- that redundant
     //    reparse (times up to kMaxModels) used to be the actual "loading lambat"
     //    cost, not a lack of threads.
-    std::vector<std::shared_ptr<ModelPreview>> loaded(uniqueIds.size());
-    parallel_for(uniqueIds.size(), [&](size_t i) {
-        std::vector<uint8_t> modl = load_modl_bytes_by_fileid(dat, uniqueIds[i]);
-        if (!modl.empty() && castlemist::core::has_chunk(modl, "GEOM")) {
-            auto mp = build_model_preview(modl, dat, tpl);
-            if (mp) loaded[i] = std::move(mp);
-        }
-    });
+    auto loaded = load_static_props(uniqueIds, dat, tpl);
 
     // 3) Compact the successful loads into scene->models and map slot -> index.
     std::vector<int> slotToModel(uniqueIds.size(), -1);
@@ -354,25 +154,25 @@ std::shared_ptr<MapScene> build_map_scene(const std::vector<uint8_t>& map_bytes,
         scene->instances.push_back(in);
     }
 
-    // 5) Terrain ground surface (layer 1) + Havok collision mesh (layer 2), both
-    //    world-space with identity instances. Collision is hidden by default.
-    if (auto tm = build_terrain_model(terr, coll.hasWater, coll.waterZ)) {
-        MapInstance in;
-        in.model = static_cast<int>(scene->models.size());
-        in.scale = 1.0f; in.layer = 1;
-        scene->models.push_back(std::move(*tm));
-        scene->instances.push_back(in);
+    // Terrain has its own GPU grid. Never flatten it into prop geometry or bake
+    // a second copy for the free camera.
+    scene->terrain = build_terrain_grid(terr);
+    if (scene->terrain) {
+        auto& grid = *scene->terrain;
+        grid.hasWater = coll.hasWater && std::isfinite(coll.waterZ);
+        grid.waterZ = grid.hasWater ? coll.waterZ : 0;
+        bind_terrain_materials(grid, map_bytes, dat);
     }
     if (auto cm = build_collision_model(coll)) {
         MapInstance in;
         in.model = static_cast<int>(scene->models.size());
         in.scale = 1.0f; in.layer = 2;
         scene->models.push_back(std::move(*cm));
+        scene->modelFileIds.push_back(0); // synthetic overlay, no AMAT to re-extract
         scene->instances.push_back(in);
     }
-    scene->loadedModels = static_cast<uint32_t>(scene->models.size());
 
-    if (scene->instances.empty()) return nullptr;
+    if (!scene->terrain && scene->instances.empty()) return nullptr;
     return scene;
 }
 
@@ -388,7 +188,7 @@ std::shared_ptr<MapScene> build_map_zone_layer(const std::vector<uint8_t>& map_b
     if (!tplp || dat_path.empty()) return nullptr;
     const nlohmann::json& tpl = *tplp;
     std::vector<castlemist::model::Extractor::MapZoneInst> zones;
-    TerrainGrid grid;
+    std::shared_ptr<MapTerrainSurface> grid;
     try {
         castlemist::model::Extractor ex(map_bytes, tpl);
         zones = ex.parseMapZones();
@@ -399,10 +199,10 @@ std::shared_ptr<MapScene> build_map_zone_layer(const std::vector<uint8_t>& map_b
         return nullptr;
     }
     if (zones.empty()) return nullptr;
-    if (grid.ok)
+    if (grid)
         for (auto& z : zones) {
             float h = 0;
-            if (sample_terrain_height(grid, z.pos[0], z.pos[1], h)) z.pos[2] = h;
+            if (sample_terrain_height(*grid, z.pos[0], z.pos[1], h)) z.pos[2] = h;
         }
 
     Gw2Dat dat;
@@ -417,14 +217,7 @@ std::shared_ptr<MapScene> build_map_zone_layer(const std::vector<uint8_t>& map_b
         if (uniqueIds.size() < kMaxModels) { idSlot[z.fileId] = static_cast<int>(uniqueIds.size()); uniqueIds.push_back(z.fileId); }
         else idSlot[z.fileId] = -1;
     }
-    std::vector<std::shared_ptr<ModelPreview>> loaded(uniqueIds.size());
-    parallel_for(uniqueIds.size(), [&](size_t i) {
-        std::vector<uint8_t> modl = load_modl_bytes_by_fileid(dat, uniqueIds[i]);
-        if (!modl.empty() && castlemist::core::has_chunk(modl, "GEOM")) {
-            auto mp = build_model_preview(modl, dat, tpl);
-            if (mp) loaded[i] = std::move(mp);
-        }
-    });
+    auto loaded = load_static_props(uniqueIds, dat, tpl);
     std::vector<int> slotToModel(uniqueIds.size(), -1);
     for (size_t i = 0; i < uniqueIds.size(); ++i)
         if (loaded[i]) { slotToModel[i] = static_cast<int>(scene->models.size()); scene->models.push_back(std::move(*loaded[i])); }
@@ -455,18 +248,25 @@ bool augment_map_scene_game(MapScene& scene, const std::string& dat_path) {
     Gw2Dat dat;
     try { load_dat_file(dat, dat_path); } catch (const std::exception&) { return false; }
 
+    PropTextureCache cache(scene.loadedModels>128 ? 256 : 512);
     std::atomic<bool> any{false};
     parallel_for(scene.models.size(), [&](size_t i) {
         if (!scene.models[i].gameMaterials.empty()) { any.store(true); return; } // already have
         uint32_t fid = scene.modelFileIds[i];
         if (!fid) return;
-        std::vector<uint8_t> modl = load_modl_bytes_by_fileid(dat, fid);
-        if (modl.empty() || !castlemist::core::has_chunk(modl, "GEOM")) return;
-        // Rebuild the model WITH game shaders. Geometry/material indices are
-        // identical (same MODL), so the already-uploaded scene geometry stays valid;
-        // we only need the new gameMaterials + textures for GPU material building.
-        auto mp = build_model_preview(modl, dat, tpl, /*want_game=*/true);
-        if (mp && !mp->gameMaterials.empty()) { scene.models[i] = std::move(*mp); any.store(true); }
+        try {
+            auto modl = load_modl_bytes_by_fileid(dat, fid);
+            if (!castlemist::core::has_chunk(modl, "GEOM")) return;
+            // The same MODL keeps geometry and material indices stable, so
+            // only the game samplers and shader resources need a GPU upload.
+            auto mp = build_model_preview(modl, dat, tpl, true, 0, &cache);
+            if (mp && !mp->gameMaterials.empty()) {
+                scene.models[i] = std::move(*mp);
+                any.store(true);
+            }
+        } catch (const std::exception&) {
+            // Keep this prop's preview materials if game extraction fails.
+        }
     });
     scene.gameMaterialsLoaded = any.load();
     return scene.gameMaterialsLoaded;

@@ -89,7 +89,7 @@ void layout_children(int client_w, int client_h) {
         show_preview && (ek == PreviewKind::Video || ek == PreviewKind::Cinematic) && castlemist::vid::is_open();
     bool show_image = show_preview && (ek == PreviewKind::Image || show_video);
     bool map_entry = show_preview && !content_mode && ek == PreviewKind::Map &&
-                     g_app->current_entry.map != nullptr && !g_app->current_entry.map->instances.empty();
+                     g_app->current_entry.map != nullptr;
     // A loaded map now outlives the entry that loaded it -- previewing a model no
     // longer tears the scene down -- so the map controls stay available whenever a
     // scene is live, not only while a map entry happens to be selected. That is

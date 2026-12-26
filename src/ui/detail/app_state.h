@@ -192,7 +192,7 @@ constexpr UINT_PTR ID_LAYER_COLL = 2054;
 /// Terrain had no toggle -- it was forced on -- so the ground plane could not be
 /// hidden to look at what sits under it.
 constexpr UINT_PTR ID_LAYER_TERRAIN = 2132;
-/// "Fly": the mesh-only free-camera map view (RenderMode::MapFly).
+/// "Fly": the free-camera map view (RenderMode::MapFly).
 constexpr UINT_PTR ID_MODE_FLY = 2133;
 /// "Map": with a map and a model both loaded, picks which owns the surface.
 constexpr UINT_PTR ID_SHOW_MAP = 2134;
@@ -479,7 +479,7 @@ struct AppState {
     HWND hwnd_show_map = nullptr;    // "Map": surface shows the map, not the model
     bool map_zone_loaded = false; // whether the zone layer has been lazily loaded
 
-    // --- mesh-only fly view (RenderMode::MapFly) ---
+    // --- fly view (RenderMode::MapFly) ---
     HWND hwnd_mode_fly = nullptr;
     HWND hwnd_fly_hud = nullptr;   // overlay label: position, speed, draws, ms
     bool fly_looking = false;      // a mouse-look drag is in progress
@@ -575,7 +575,7 @@ void ensure_map_game_materials();
 void set_model_mode(castlemist::render::RenderMode mode);
 void reset_model_view();
 void update_gizmo_readout();
-/// True when the mesh-only fly view currently owns the model surface.
+/// True when the fly view currently owns the model surface.
 bool fly_view_active();
 /// Starts/stops TIMER_FLY to match fly_view_active(), and shows/hides the HUD.
 void update_fly_timer();

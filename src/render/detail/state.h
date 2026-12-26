@@ -396,6 +396,9 @@ struct SceneInstGPU {
     int model = 0;
     Mat4 world; // model->world (row-major, row-vector)
     int layer = 0;
+    Vec3 center{};
+    float radius = 0;
+    bool visible = false; // shared by the orbit depth, opaque and translucent passes
 };
 inline std::vector<SceneModelGPU> g_scene_models;
 inline std::vector<SceneInstGPU> g_scene_insts;
@@ -501,14 +504,20 @@ void game_update_cb(ID3D11Buffer* b, const std::vector<GameShaderUniform>& u, ui
                     const std::map<std::string, std::vector<float>>& vals,
                     const std::vector<GameConstOverride>& consts);
 UINT game_sem_off(const char* semantic, UINT index);
-bool build_one_game_mat(const GameMaterial& c, const ModelPreview& model, GameMatGPU& g,
-                        const std::vector<ComPtr<ID3D11ShaderResourceView>>& srvs);
+// Share archive textures within a map upload, including game shader samplers.
+// The materials keep the views alive when the temporary lookup goes away.
+struct SceneTextures {
+    std::map<uint32_t,ComPtr<ID3D11ShaderResourceView>> views;
+    ComPtr<ID3D11ShaderResourceView> operator()(const ModelTextureCPU& t) {
+        if (!t.baseId) return make_srv(t.rgba,t.width,t.height);
+        auto& srv = views[t.baseId];
+        if (!srv) srv = make_srv(t.rgba,t.width,t.height);
+        return srv;
+    }
+};
 void build_game_materials(const ModelPreview& model);
 void setup_game_uniforms();
 void apply_env_uniforms();
-
-// geometry.cpp
-bool upload_scene_model(const ModelPreview& model, SceneModelGPU& out);
 
 // skeleton.cpp
 void build_skeleton(const ModelPreview& model);

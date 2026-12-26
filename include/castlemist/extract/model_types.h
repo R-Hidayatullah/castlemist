@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 #include <utility>
+#include <memory>
 #include <vector>
 
 #include "castlemist/native/granny_anim.hpp"
@@ -99,8 +100,8 @@ struct ModelMaterialCPU {
     float tint[4] = {1, 1, 1, 1};         ///< Flat colour multiplier.
     bool isEffect = false;                ///< Additive/translucent effect material.
     int kind = 0;                         ///< 0 normal, 1 terrain, 2 water (procedural shading).
-    int diffuseTex = -1;                  ///< Index into ModelPreview::textures (-1 = none).
-    int normalTex = -1;                   ///< Index into ModelPreview::textures (-1 = none).
+    int diffuseTex = -1;                  ///< Texture index for ModelPreview::material_texture (-1 = none).
+    int normalTex = -1;                   ///< Texture index for ModelPreview::material_texture (-1 = none).
     std::vector<uint32_t> textureFileIds; ///< Every texture the material references (for the info panel).
 
     /// @brief Real bgfx blend-state word, carried over from game-shader extraction.
@@ -134,7 +135,7 @@ struct GameShaderUniform {
 /// @brief A texture binding resolved to a t#/s# register.
 struct GameSamplerCPU {
     int slot = 0;      ///< The t#/s# register the pixel shader binds this texture to.
-    int gameTex = -1;  ///< Index into ModelPreview::textures, or -1 for a global stand-in.
+    int gameTex = -1;  ///< Index for ModelPreview::material_texture, or -1 for a global stand-in.
     int global = 0;    ///< 0 = material texture, 1 = white 1x1, 2 = grey env cubemap.
 };
 
@@ -332,6 +333,15 @@ struct ModelPreview {
     std::vector<ModelMeshCPU> meshes;         ///< Submeshes.
     std::vector<ModelMaterialCPU> materials;  ///< Materials, indexed by ModelMeshCPU::materialIndex.
     std::vector<ModelTextureCPU> textures;    ///< Deduped decoded textures.
+    // Static props share the same images across models. Their material indices
+    // address this table when present. Standalone previews use textures.
+    std::vector<std::shared_ptr<const ModelTextureCPU>> propTextures;
+    const ModelTextureCPU* material_texture(int index) const {
+        if (index < 0) return nullptr;
+        const auto i = static_cast<size_t>(index);
+        if (!propTextures.empty()) return i < propTextures.size() ? propTextures[i].get() : nullptr;
+        return i < textures.size() ? &textures[i] : nullptr;
+    }
     std::vector<ClothPieceCPU> clothPieces;   ///< Authored cloth (`ModelFileData.clothData`).
     float center[3] = {0, 0, 0};              ///< Bounding-sphere centre, model space.
     float radius = 1.0f;                      ///< Bounding-sphere radius.

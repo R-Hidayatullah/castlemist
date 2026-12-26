@@ -2,6 +2,7 @@
 /// @brief MODL packfile to renderable ModelPreview.
 
 #include "internal.h"
+#include "prop_texture_cache.h"
 #include "castlemist/extract/model_effects.h"
 #include "castlemist/extract/composite.h"
 #include "castlemist/extract/dye.h"
@@ -77,7 +78,8 @@ void copy_effects(const model::CloudSystem& fx, const model::Skeleton& rig, Mode
 
 std::vector<uint8_t> load_modl_bytes_by_fileid(Gw2Dat& dat, uint32_t fileId); // defined below
 std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& modl_bytes, Gw2Dat& dat,
-                                                   const nlohmann::json& tpl, bool want_game, uint32_t base_id) {
+                                                   const nlohmann::json& tpl, bool want_game, uint32_t base_id,
+                                                   PropTextureCache* props) {
     castlemist::model::Model model;
     try {
         model = castlemist::model::Extractor(modl_bytes, tpl).extract();
@@ -100,7 +102,7 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
     // "shared skeleton" failure. `skel` then feeds the joint list below.
     castlemist::model::Model extRig;                              // storage kept alive for the joints section
     const castlemist::model::Skeleton* skel = &model.skeleton;
-    if (model.skeleton.bones.empty() && model.skeleton.externalRef != 0) {
+    if (!props && model.skeleton.bones.empty() && model.skeleton.externalRef != 0) {
         try {
             std::vector<uint8_t> rigBytes = load_modl_bytes_by_fileid(dat, model.skeleton.externalRef);
             if (!rigBytes.empty()) {
@@ -129,7 +131,12 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
         if (it != tex_cache.end()) return it->second;
         ModelTextureCPU tex;
         int idx = -1;
-        if (decode_texture_by_fileid(dat, fileId, tex)) {
+        if (props) {
+            if (auto shared = props->get(dat,fileId)) {
+                idx = int(out->propTextures.size());
+                out->propTextures.push_back(std::move(shared));
+            }
+        } else if (decode_texture_by_fileid(dat, fileId, tex)) {
             idx = static_cast<int>(out->textures.size());
             out->textures.push_back(std::move(tex));
         }
@@ -171,9 +178,9 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
         for (const auto& tex : m.textures) {
             int ti = tex.fileId ? get_texture(tex.fileId) : get_atlas(composite::channel(tex.blitId));
             textures.push_back(ti);
-            mat.textureFileIds.push_back(ti < 0 ? tex.fileId : out->textures[ti].fileId);
+            mat.textureFileIds.push_back(ti < 0 ? tex.fileId : out->material_texture(ti)->fileId);
             if (ti < 0) continue;
-            const ModelTextureCPU& t = out->textures[ti];
+            const ModelTextureCPU& t = *out->material_texture(ti);
             long area = static_cast<long>(t.width) * t.height;
             if (t.isNormal) {
                 if (area > bestNormalArea) { bestNormalArea = area; mat.normalTex = ti; }
@@ -197,7 +204,7 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
             // single-model path the authoritative blend word below decides, so we
             // skip this leaky heuristic -- it was the source of opaque weapon/armor/
             // mount skins being wrongly forced into the effect glow shader.
-            mat.isEffect = looks_like_effect(out->textures[mat.diffuseTex].rgba);
+            mat.isEffect = looks_like_effect(out->material_texture(mat.diffuseTex)->rgba);
         }
         // A single plausible [0,1] color constant becomes the material tint.
         if (m.constants.size() == 1) {
@@ -209,8 +216,8 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
         bool matIsEffect = mat.isEffect; // captured before the move below
 
         // Real game shaders (bgfx DXBC from the material's AMAT), for the
-        // "Shader" render mode. Only for the single-model preview path -- the
-        // map scene loads many props and skips this to stay fast. Pass the effect
+        // "Shader" render mode. Map props defer this until the user asks for
+        // the game shaders. Pass the effect
         // flag so translucent materials pick the AMAT's transparent variant.
         GameMaterial gm;
         if (want_game) {
@@ -238,7 +245,9 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
             long bestSlotArea = -1;
             for (const auto& s : gm.samplers) {
                 if (s.global != 0 || s.gameTex < 0) continue;
-                const ModelTextureCPU& t = out->textures[s.gameTex];
+                const auto* source = out->material_texture(s.gameTex);
+                if (!source) continue;
+                const ModelTextureCPU& t = *source;
                 if (t.isNormal) continue;
                 long area = static_cast<long>(t.width) * t.height;
                 if (area > bestSlotArea) { bestSlotArea = area; bestSlotTex = s.gameTex; }
@@ -323,6 +332,25 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
         return nullptr;
     }
 
+    for (int i = 0; i < 3; ++i) out->center[i] = (lo[i] + hi[i]) * 0.5f;
+    float ext[3] = {hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]};
+    out->radius = 0.5f * std::sqrt(ext[0] * ext[0] + ext[1] * ext[1] + ext[2] * ext[2]);
+    if (out->radius < 1e-3f) out->radius = 1.0f;
+    // Map props are drawn in their static pose. Leave external animation
+    // banks, effects, and cloth to the single-model preview.
+    if (props) {
+        if (want_game) return out; // game samplers also need the auxiliary masks
+        // Drop auxiliary masks that the two-texture prop shader never binds.
+        std::vector<bool> used(out->propTextures.size());
+        for (const auto& mat : out->materials) {
+            if (mat.diffuseTex>=0) used[mat.diffuseTex]=true;
+            if (!mat.isEffect && mat.normalTex>=0) used[mat.normalTex]=true;
+        }
+        for (size_t i=0;i<used.size();++i)
+            if (!used[i]) out->propTextures[i].reset();
+        return out;
+    }
+
     // Authored cloth pieces (ModelFileData.clothData) -> CPU proxy meshes for the
     // file-driven cloth sim. Each carries its own low-res mesh + constraints + pins.
     for (const auto& cp : model.clothPieces) {
@@ -395,10 +423,6 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
 
     copy_effects(model.effects, *skel, *out);
 
-    for (int i = 0; i < 3; ++i) out->center[i] = (lo[i] + hi[i]) * 0.5f;
-    float ext[3] = {hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]};
-    out->radius = 0.5f * std::sqrt(ext[0] * ext[0] + ext[1] * ext[1] + ext[2] * ext[2]);
-    if (out->radius < 1e-3f) out->radius = 1.0f;
     return out;
 }
 
@@ -433,11 +457,5 @@ std::vector<uint8_t> load_modl_bytes_by_fileid(Gw2Dat& dat, uint32_t fileId) {
         return {};
     }
 }
-
-// Builds a lit grey ground surface from the terrain height-map grid. Vertices
-// are placed in the same world space as the props (GW2 is Z-up: X/Y horizontal,
-// Z = height), so the terrain lines up under the placed models. Normals come
-// from height central-differences for shading. No terrain textures yet.
-// hasWaterZ/waterZ: the real water plane, parsed from PackMapCollideV16::
 
 } // namespace castlemist::extract

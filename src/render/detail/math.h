@@ -43,6 +43,24 @@ inline Mat4 mul(const Mat4& a, const Mat4& b) {
         }
     return r;
 }
+/// @brief Six frustum planes (xyz = normal, w = d) from a row-vector view-proj.
+inline void frustum_planes(const Mat4& vp, float pl[6][4]) {
+    // Gribb-Hartmann: rows of the matrix combine into the clip planes. With the
+    // row-vector convention the "rows" are the strided columns m[k], m[4+k]...
+    auto col = [&](int c, int r) { return vp.m[r * 4 + c]; };
+    for (int i = 0; i < 6; ++i) {
+        int c = i >> 1;
+        float sgn = (i & 1) ? -1.0f : 1.0f;
+        for (int r = 0; r < 4; ++r) {
+            // near plane is z (not w+z) in the D3D 0..1 depth range
+            float wcomp = (c == 2 && !(i & 1)) ? 0.0f : col(3, r);
+            pl[i][r] = wcomp + sgn * col(c, r);
+        }
+        float n = std::sqrt(pl[i][0] * pl[i][0] + pl[i][1] * pl[i][1] + pl[i][2] * pl[i][2]);
+        if (n > 1e-8f) for (int r = 0; r < 4; ++r) pl[i][r] /= n;
+    }
+}
+
 inline Mat4 perspective(float fovy, float aspect, float zn, float zf) {
     float f = 1.0f / std::tan(fovy * 0.5f);
     Mat4 r{};

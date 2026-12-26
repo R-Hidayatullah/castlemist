@@ -5,9 +5,12 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "castlemist/extract/model_types.h"
+
+struct MapTerrainSurface;
 
 /// @addtogroup extract
 /// @{
@@ -44,6 +47,7 @@ struct MapEnvRig {
 
 /// @brief A whole map's coordinated model set: unique models plus every placement.
 struct MapScene {
+    std::shared_ptr<MapTerrainSurface> terrain; ///< Shared heightfield and per-chunk materials.
     std::vector<ModelPreview> models;     ///< Unique prop models, deduped by fileId.
     std::vector<uint32_t> modelFileIds;   ///< fileId of each `models[i]`, for lazy re-extraction.
     std::vector<MapInstance> instances;   ///< One per placed prop.

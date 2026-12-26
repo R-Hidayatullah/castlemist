@@ -303,7 +303,7 @@ void render_scene_light_prepass(const Mat4& sceneRot, const Mat4& VP) {
     g_ctx->PSSetSamplers(0, 1, nsamp);
     UINT stride = sizeof(GVertex), off = 0;
     for (const auto& in : g_scene_insts) {
-        if (!g_layer_visible[in.layer]) continue;
+        if (!in.visible) continue;
         const SceneModelGPU& sm = g_scene_models[in.model];
         if (!sm.ok) continue;
         Mat4 modelMat = mul(in.world, sceneRot);

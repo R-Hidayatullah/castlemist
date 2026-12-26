@@ -102,7 +102,7 @@ castlemist_add_test(media
 
 castlemist_add_test(extract
     SOURCES test_extract_classify.cpp
-            test_extract_summary.cpp test_extract_pimg.cpp
+            test_extract_summary.cpp test_extract_pimg.cpp test_extract_terrain.cpp
     DEPS    castlemist::extract
     PRIVATE_HEADERS "${PROJECT_SOURCE_DIR}/src/extract")
 
@@ -118,9 +118,13 @@ castlemist_add_test(sim
     DEPS    castlemist::sim)
 
 castlemist_add_test(render
-    SOURCES test_render_math.cpp test_render_preview_rig.cpp test_render_character.cpp
+    SOURCES test_render_math.cpp test_render_terrain.cpp test_render_preview_rig.cpp test_render_character.cpp
     DEPS    castlemist::render
     PRIVATE_HEADERS "${PROJECT_SOURCE_DIR}/src/render")
+
+if (NOT CASTLEMIST_SHARED_LAYERS)
+    target_compile_definitions(cm_test_render PRIVATE CASTLEMIST_TEST_TERRAIN_WARP)
+endif()
 
 castlemist_add_test(ui
     SOURCES test_ui_layout.cpp test_ui_hero_art.cpp test_ui_hero_surface.cpp

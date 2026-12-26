@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 
+from dat_fixture import framed
+
 
 def pack(tag, chunk, data, version=0, wide=True):
     return struct.pack('<2sHHH4s4sIHHI', b'PF', 5 if wide else 1, 0, 12, tag, chunk,
@@ -44,7 +46,7 @@ def archive(path):
     body = b''
     for entry in entries:
         table += struct.pack('<QIHHII', 40 + count * 24 + len(body), len(entry) + 4, 0, 3, 0, 0)
-        body += entry + bytes(4)
+        body += framed(entry)
     path.write_bytes(header + table + body)
 
 

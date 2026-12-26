@@ -1,19 +1,106 @@
 ---
 name: gw2-terrain-heightmap
-description: GW2 mapc trn heightmap is CHUNK-TILED (not flat) — de-tile fix for castlemist terrain that rendered as a squeezed wavy mat
+description: GW2 MAPC heightfields, per-chunk materials and PIMG texture splatting
 metadata: 
   node_type: memory
   type: project
   originSessionId: 2f6f1674-8f99-4cd3-88f9-9dd7abdb5770
 ---
 
-**GW2 map terrain heightmap layout (mapc `trn` chunk, v14) — de-tiled, verified.** The `trn` heightMapArray is stored **chunk-tiled**, NOT one flat row-major grid. Fields: `dims`(dwordX,dwordY = tiles, e.g. 128×192), `swapDistance`, `heightMapArray`, `tileFlagArray`, `chunkArray` (count = number of terrain chunks), `materials`.
+# MAPC terrain
 
-Layout (proven on 2 maps + zero overlap conflicts):
-- `TILES_PER_CHUNK = 32` constant (chunk = 3072 world units = 32 tiles × 96 units/tile).
-- chunk grid: `cX = dimX/32`, `cY = dimY/32`; `cX*cY == chunkArray.count`. (128×192→4×6=24; 160×160→5×5=25.)
-- verts-per-chunk-side `vps = 35` (constant; `= round(sqrt(heightCount/chunkCount))`; heightCount = chunks·35²).
-- Storage order: **chunk-major** (row-major over cY×cX chunk grid), then **row-major within a chunk** (ly outer, lx inner): `heights[(cy*cX+cx)*vps*vps + ly*vps + lx]`.
-- Chunks **OVERLAP with stride 32**: chunk origin advances 32 verts but each spans 35, so a chunk's last 3 cols/rows are bit-identical to the next chunk's first 3 (verified: chunk0 idx32,33,34 == chunk1 idx0,1,2 for all edge pairs). De-tiled grid = `Gx=(cX-1)*32+35`, `Gy=(cY-1)*32+35` (e.g. 131×195); world vertex spacing = one tile = `(rect_x1-rect_x0)/dimX` (=96); far-edge overhang from the last chunk extends ~2 tiles past the `parm.rect`, harmless.
+## Verified layouts
 
-**Bug fixed (2026-07-17):** `entry_extractor.cpp` `build_terrain_model` assumed a flat perfect-square grid `G=round(sqrt(heights.size()))` — for a real map (29400 samples, sqrt≈171.5, non-square/non-flat) the rows wrapped at the wrong stride → terrain rendered as a **diagonally-corrugated "wavy mat", horizontally squeezed** (exactly the user's complaint). Rewrote it to de-tile per the layout above (keeps a flat-square fallback for unrecognised layouts). Verified headless (`GW2_AUTOLOAD=182586` mapc → shot_map.bmp): coherent valley landscape, correct proportions, props placed right. `parseTerrain` (gw2model.hpp) already exposes dimX/dimY; no parser change needed. See [[gw2-map-scene]] [[castlemist-app]].
+The `trn` v14 and v15 roots reference `PackMapTerrainMaterialsV14`. The
+pointer width comes from the PF header. BaseId 355223 uses 32-bit pointers,
+and 135797 uses 64-bit pointers. The v15 root has one additional trailing
+field. The dimensions count tiles. The `parm` rectangle covers XY and
+negative Z points toward the sky.
+
+The height array stores row-major chunks, each containing a row-major
+35 by 35 block for 32 by 32 cells. Three rows or columns repeat between
+neighbours. The preview treats one sample on each side as padding and
+retains the 33 vertices per axis that cover the chunk. Adjacent patches
+use the same height texel at every edge. Zone scatter samples that same
+grid. A 40 by 20 chunk map yields a 1281 by 641 heightfield. An unrecognised
+square array retains the flat-grid fallback.
+
+The material table contains one record per chunk. Each high material
+references texture table indices. The preview also accepts a low material
+when the high reference is absent. Slots are identified by texture token.
+The color and normal slots name archive files. The two control slots
+supply a layer and a pair of coordinates in the paged image.
+
+| MAPC baseId | Chunk grid | PIMG fileId | Resolved chunks |
+| --- | --- | --- | --- |
+| 355223 | 40 x 20 | 2687871 | 800 |
+| 135797 | 17 x 26 | 195276 | 442 |
+| 181141 | 10 x 10 | 1956285 | 100 |
+| 182587 | 4 x 6 | 1513589 | 24 |
+| 179283 | 2 x 2 | 2257414 | 4 |
+| 119196 | 2 x 2 | 184791 | 4 |
+
+On 355223, fileId 2687871 resolves to PIMG baseId 284127. Its two layers
+each cover a 10 by 5 grid of 512-pixel pages. The preview uses 128 pixels
+per chunk. Divide the binding coordinates by four to locate the page and
+use the remainder for the subrectangle. For example, chunk 420 at (20,10)
+uses page (5,2), fileIds 2687821 and 2687822. Solid PGTB entries use their
+stored color. Missing entries use neutral controls.
+
+## Surface reconstruction
+
+The supplied terrain shader research identifies AMATs 184988 and 908243,
+their low aliases 184989 and 908244, and the PS81 surface operations.
+The implementation is in `src/render/detail/terrain_shader.h`.
+
+- Blend R, G, B and A select detail layers D, C, B and A respectively.
+  An empty control selects A. Multiply each weight by its texture alpha
+  plus 0.01, then normalize. Use those weights for both color and normal.
+- Standard materials use twice modx red for brightness and twice blue for
+  saturation around the weighted RGB luminance (0.30, 0.59, 0.11).
+  Green supplies the reflection mask.
+- Alternate materials use blue for coverage and discard pixels below 0.5.
+  The alpha channel in a control image is data, so the standalone PIMG
+  preview starts in RGB mode. Use Alpha to inspect the fourth layer.
+
+## Preview choices and unknowns
+
+The page layout agrees with the six maps above. Exact runtime UV transforms,
+animated UV data, sampler settings, normal tangent frame, specular response
+and the game's reflection resources remain unverified. The preview uses
+the second tiling byte for repeats, with a fallback of eight per chunk.
+It projects the same detail textures onto steep walls to reduce stretching.
+PIMG coordinates remain fixed. A missing material leaves neutral ground.
+
+The GPU reads a single R32 heightfield. Four shared index ranges use strides
+1, 2, 4 and 8 and all retain the full perimeter. A visible LOD costs one
+instanced draw. A separate draw handles water. Frustum and distance tests
+run before scheduling textures. Up to four workers decode the requested
+archive rows, with at most eight streamed uploads per frame. The renderer
+caches slices for the scene lifetime and scales their dimensions to stay
+within 112 MiB for controls and 64 MiB for detail maps before mipmaps.
+
+At 960 by 560 on the D3D11 software renderer, the 355223 overview submitted
+134,400 ground triangles in one draw versus 1,638,400 at full density.
+A close view submitted 36,616 triangles across 42 visible chunks in three
+draws. These are geometry counts for two camera positions, independent of
+prop and water draws. They do not predict hardware frame rates.
+
+With props enabled at the initial Fly camera on 355223, adding the distant
+prop meshes reduced submitted triangles from 23.51 million to 4.19 million.
+The separate detail groups increased draws from 608 to 674. Both runs used
+chunked terrain, reduced texture mips and the 600-model limit. Sharing
+decoded images and dropping unused masks reduced retained RGBA data for
+those props from 916 MiB to 175 MiB. This measures the images in the
+initial preview, excluding the GPU copies and temporary decoding buffers.
+
+At 1920 by 1080 on AMD Radeon(TM) Graphics, three offscreen runs of the
+same Fly view averaged 4.93 to 5.03 ms per frame for the terrain alone
+and 16.73 to 19.11 ms with props. Each run measured 40 stationary frames
+after streaming and warmup, including a final readback. Interactive camera
+movement, window presentation and loading time are outside these timings.
+
+The `terrain` tests cover grid boundaries, malformed references, both pointer
+widths, LOD edges, PIMG bindings and a minified color check on D3D11 WARP.
+Run `cm_test_dat.exe terrain` with the archive and packfile template available
+to check the two terrain layouts and the Shader mode switch on 182587.

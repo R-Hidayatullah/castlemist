@@ -420,11 +420,17 @@ LRESULT CALLBACK BgfxWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
 
 LRESULT CALLBACK ModelWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     switch (msg) {
+    case WM_TIMER:
+        if (wparam != 1) break;
+        KillTimer(hwnd, 1);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         BeginPaint(hwnd, &ps);
         castlemist::render::render();
         EndPaint(hwnd, &ps);
+        if (castlemist::render::terrain_streaming()) SetTimer(hwnd, 1, 16, nullptr);
         return 0;
     }
     case WM_ERASEBKGND:
@@ -756,7 +762,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         g_app->hwnd_mode_shader =
             CreateWindowExW(0, L"BUTTON", L"Shader", WS_CHILD, 0, 0, 0, 0, hwnd,
                              reinterpret_cast<HMENU>(ID_MODE_SHADER), g_hinstance, nullptr);
-        // Mesh-only free-camera map view: no textures, no game shaders, baked AO.
+        // Free camera with streamed terrain and instanced props.
         g_app->hwnd_mode_fly =
             CreateWindowExW(0, L"BUTTON", L"Fly", WS_CHILD, 0, 0, 0, 0, hwnd,
                              reinterpret_cast<HMENU>(ID_MODE_FLY), g_hinstance, nullptr);
