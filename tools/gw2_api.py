@@ -109,11 +109,14 @@ def main():
     mode.add_argument("--character", metavar="NAME", help="export an equipped character using a private API key")
     parser.add_argument("--output", type=Path, default=ROOT / "dumps/character.json",
                         help="character JSON path, separate from the public dump")
+    parser.add_argument("--api-key", metavar="KEY",
+                        help="GW2 API key (overrides GW2_API_KEY; may be visible in process arguments)")
     args = parser.parse_args()
     if args.list_characters or args.character is not None:
         if args.refresh:
             parser.error("Run --refresh separately to import public data")
-        key = (os.getenv("GW2_API_KEY") or getpass.getpass("GW2 API key (hidden): ")).strip()
+        key = (args.api_key or os.getenv("GW2_API_KEY")
+               or getpass.getpass("GW2 API key (hidden): ")).strip()
         if not key or not key.isascii() or not key.isprintable():
             parser.error("Enter a valid GW2 API key")
         try:
