@@ -357,8 +357,9 @@ std::wstring manifest_references(uint32_t base_id) {
     // Use the reverse file index. A sound shared across maps can have hundreds
     // of memberships. Show each group once, without replacing the asset label.
     return references(base_id, R"(
-        SELECT DISTINCT m.name FROM file_ids f JOIN manifest_records r USING(file_id)
-        JOIN asset_manifests m USING(manifest_id) WHERE f.base_id=? ORDER BY m.name
+        SELECT DISTINCT m.name || '    Asset ID ' || r.asset_id || '    File ID ' || r.file_id
+        FROM file_ids f JOIN manifest_records r USING(file_id)
+        JOIN asset_manifests m USING(manifest_id) WHERE f.base_id=? ORDER BY 1
     )");
 }
 
@@ -501,13 +502,16 @@ std::vector<uint32_t> query_base_ids(const std::string& type, const std::string&
         if (!content.api_name.empty()) sql += " WHERE instr(lower(label),lower(?))>0";
         sql += ")";
     }
-    if (!content.manifest_name.empty()) {
-        // Select the small set of groups first. IN also deduplicates shared assets.
+    if (!content.manifest_name.empty() || content.manifest_asset) {
+        // Drive the (manifest_id, asset_id) primary key from the small directory.
+        // An asset can occur in many groups. Only its versioned file resolves a row.
         sql += R"( AND base_id IN (
-            SELECT f.base_id FROM manifest_records r JOIN file_ids f USING(file_id)
-            WHERE r.manifest_id IN (SELECT manifest_id FROM asset_manifests
-                                     WHERE instr(lower(name),lower(?))>0)
-        ))";
+            SELECT f.base_id FROM asset_manifests m
+            CROSS JOIN manifest_records r ON r.manifest_id=m.manifest_id
+            JOIN file_ids f ON f.file_id=r.file_id WHERE 1=1)";
+        if (!content.manifest_name.empty()) sql += " AND instr(lower(m.name),lower(?))>0";
+        if (content.manifest_asset) sql += " AND r.asset_id=?";
+        sql += ")";
     }
     if (id_active) {
         if (id_by_fileid) sql += " AND base_id IN (SELECT base_id FROM file_ids WHERE file_id=?)";
@@ -530,6 +534,7 @@ std::vector<uint32_t> query_base_ids(const std::string& type, const std::string&
         sqlite3_bind_text16(st, p++, content.api_name.c_str(), -1, SQLITE_TRANSIENT);
     if (!content.manifest_name.empty())
         sqlite3_bind_text16(st, p++, content.manifest_name.c_str(), -1, SQLITE_TRANSIENT);
+    if (content.manifest_asset) sqlite3_bind_int64(st, p++, content.manifest_asset);
     if (id_active)          sqlite3_bind_int64(st, p++, id_value);
     sqlite3_bind_int(st, p++, limit);
     while (sqlite3_step(st) == SQLITE_ROW)

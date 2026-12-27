@@ -1,6 +1,7 @@
 /// @file The MFST browser occupies the archive list column. A record selection
 /// goes through the normal asynchronous preview, including CNTC and map tools.
 #include "detail/manifest_browser.h"
+#include "detail/manifest_lookup.h"
 #include "detail/app_state.h"
 
 #include "castlemist/core/text.h"
@@ -29,6 +30,8 @@ struct Browser {
     bool active = false;
     std::unique_ptr<Gw2Dat> source; // separate Local.dat directory, never used for asset previews
     std::shared_ptr<AssetManifest> root, child;
+    LanguageGroups languages;
+    uint32_t group_id = 0;
     std::vector<Row> rows;
     std::vector<std::wstring> kinds;
     std::wstring breakdown;
@@ -37,6 +40,53 @@ struct Browser {
     bool ascending = true;
 };
 Browser browser;
+
+std::optional<AssetManifest> load_group(const core::ManifestGroup& group) {
+    auto& b = browser;
+    if (b.source) return db::read_manifest_group(*b.source, b.root->build, group);
+    return db::manifest_group(b.root->build, group);
+}
+
+// Compare the small set of language groups with the active DAT. A copied
+// index or a different Local.dat can have a different set of installed files.
+void check_languages() {
+    auto& b = browser;
+    b.languages.clear();
+    if (!b.root || !g_app->dat_loaded) return;
+    auto& dat = g_app->data_gw2;
+    for (const auto& group : b.root->groups) {
+        if (!(group.flags & 8)) continue;
+        std::optional<AssetManifest> child;
+        try {
+            child = load_group(group);
+        } catch (const std::runtime_error&) {
+            continue; // selecting the group shows the specific read error
+        }
+        if (!child || child->records.empty()) continue;
+        LanguageCoverage coverage{group.flags, child->records.size(), 0, false};
+        for (const auto& record : child->records) {
+            if (get_by_base_id(dat, record.file_id)) ++coverage.found;
+            else if (!coverage.has_other_version && get_by_base_id(dat, record.asset_id))
+                coverage.has_other_version = true;
+        }
+        b.languages.emplace(group.id, coverage);
+    }
+}
+
+std::wstring language_summary() {
+    auto& b = browser;
+    std::wstring result;
+    if (b.languages.empty()) return result;
+    result += L"\r\n\r\nLanguage groups in the open archive\r\n";
+    for (const auto& g : b.root->groups) {
+        auto it = b.languages.find(g.id);
+        if (it == b.languages.end()) continue;
+        result += g.name + L"   " + to_wstring(it->second.found) + L" / " + to_wstring(it->second.total);
+        if (language_pack_absent(b.languages, g.id)) result += L"   Language pack not installed";
+        result += L"\r\n";
+    }
+    return result;
+}
 
 void toggle(bool active) {
     auto& b = browser;
@@ -64,13 +114,18 @@ void fill_groups() {
         if (*filter && std::wstring::npos == to_wstring(g.id).find(filter) &&
             std::wstring::npos == to_wstring(g.file_id).find(filter) &&
             FindStringOrdinal(FIND_FROMSTART, g.name.c_str(), -1, filter, -1, TRUE) < 0) continue;
-        lv_add_row(b.groups, i, g.name.c_str(), to_wstring(g.id).c_str(), to_wstring(g.file_id).c_str(),
+        auto label = g.name;
+        if (language_pack_absent(b.languages, g.id)) label += L" (not installed)";
+        lv_add_row(b.groups, i, label.c_str(), to_wstring(g.id).c_str(), to_wstring(g.file_id).c_str(),
                    to_wstring(g.size).c_str(), to_wstring(g.flags).c_str());
     }
 }
 
 std::wstring kind_for(uint32_t base, bool indexed) {
-    if (!base) return g_app->dat_loaded ? L"Missing" : L"No archive";
+    if (!base) {
+        if (!g_app->dat_loaded) return L"No archive";
+        return language_pack_absent(browser.languages, browser.group_id) ? L"Not installed" : L"Missing";
+    }
     if (indexed) {
         auto it = g_app->index_meta.find(base);
         if (it != g_app->index_meta.end()) {
@@ -93,13 +148,17 @@ void filter_records() {
     }
     const auto& records = b.child->records;
     const int kind = int(SendMessageW(b.type, CB_GETCURSEL, 0, 0)) - 1;
-    wchar_t search[32]{};
-    GetWindowTextW(b.search, search, 32);
-    auto id = std::wcstoull(search, nullptr, 10);
+    wchar_t search[64]{};
+    GetWindowTextW(b.search, search, 64);
+    const auto id = parse_manifest_id(search);
+    if (*search && !id.value) {
+        SetWindowTextW(b.count, L"Use a positive ID, asset:ID, file:ID or base:ID");
+        return;
+    }
     for (size_t i = 0; i < records.size(); ++i) {
         const auto& r = records[i];
         if (kind >= 0 && b.rows[i].kind != kind) continue;
-        if (*search && id != r.asset_id && id != r.file_id && id != b.rows[i].base) continue;
+        if (*search && !id.matches(r.asset_id, r.file_id, b.rows[i].base)) continue;
         b.visible.push_back(i);
     }
     auto key = [&](size_t i) -> uint32_t {
@@ -122,11 +181,13 @@ void filter_records() {
     ListView_SetItemCount(b.records, int(b.visible.size()));
     auto text = L"Build " + to_wstring(b.child->build) + L"    " + to_wstring(b.visible.size()) +
                 L" / " + to_wstring(records.size()) + L" records";
+    if (*search && id.field == IdField::Any && b.visible.size() > 1)
+        text = to_wstring(b.visible.size()) + L" matches. Narrow by asset:, file: or base:";
     SetWindowTextW(b.count, text.c_str());
 }
 
 // Resolve once per group against the open archive. No per-cell SQL or disk reads.
-void set_child(std::shared_ptr<AssetManifest> child) {
+void set_child(std::shared_ptr<AssetManifest> child, uint32_t group_id = 0) {
     auto& b = browser;
     ListView_SetItemCount(b.records, 0);
     b.visible.clear();
@@ -134,6 +195,7 @@ void set_child(std::shared_ptr<AssetManifest> child) {
     b.kinds.clear();
     b.breakdown.clear();
     b.child = std::move(child);
+    b.group_id = group_id;
     b.sort = -1;
     SendMessageW(b.type, CB_RESETCONTENT, 0, 0);
     SendMessageW(b.type, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"All file types"));
@@ -172,19 +234,21 @@ void select_group(size_t index) {
     if (!b.root || index >= b.root->groups.size()) return;
     const auto& group = b.root->groups[index];
     try {
-        std::optional<AssetManifest> data;
-        if (b.source) data = db::read_manifest_group(*b.source, b.root->build, group);
-        else data = db::manifest_group(b.root->build, group);
+        auto data = load_group(group);
         if (!data) throw std::runtime_error("No matching MFST in the index. Open the corresponding Local.dat.");
-        set_child(std::make_shared<AssetManifest>(std::move(*data)));
+        set_child(std::make_shared<AssetManifest>(std::move(*data)), group.id);
         const auto& m = *b.child;
         std::wstring text = group.name + L"   /   MFST v6\r\nBuild " + to_wstring(m.build) +
             L"   Manifest ID " + to_wstring(group.id) + L"   File ID " + to_wstring(group.file_id) +
             L"\r\n\r\n" + to_wstring(m.records.size()) + L" records, " + to_wstring(m.streams.size()) +
             L" stream links\r\nReported totalRecordSize   " + to_wstring(m.total_size) + L" bytes\r\n";
         if (b.source) text += to_wstring(m.property_count) + L" properties, " + to_wstring(m.property_refs) + L" references\r\n";
-        text += L"\r\nChoose a record to preview it. Linked textures appear below the records.\r\n"
-                L"Use File > Open .dat to load Gw2.dat and File > Open Index DB for file types.\r\n\r\n";
+        if (language_pack_absent(b.languages, group.id))
+            text += L"\r\nLanguage pack not installed in this archive. The manifest still lists its file IDs.\r\n";
+        else
+            text += L"\r\nChoose a record to preview it. Linked textures appear below the records.\r\n"
+                    L"Use File > Open .dat to load Gw2.dat and File > Open Index DB for file types.\r\n";
+        text += L"Search by number or use asset:ID, file:ID or base:ID to match one column.\r\n\r\n";
         show_manifest_note(text + b.breakdown);
     } catch (const std::exception& e) {
         set_child({});
@@ -217,9 +281,12 @@ void show_asset(size_t i) {
     const auto& r = b.child->records[i];
     const auto base = get_by_base_id(g_app->data_gw2, r.file_id);
     if (!base || base != b.rows[i].base || base > g_app->data_gw2.mft_data_list.size()) {
+        const auto reason = language_pack_absent(b.languages, b.group_id)
+            ? L"Language pack not installed in this archive. Only the manifest metadata is available."
+            : L"This file is unavailable in the open archive.\r\nOpen the matching Gw2.dat to preview it.";
         show_manifest_note(L"MFST asset " + to_wstring(r.asset_id) + L"   File ID " + to_wstring(r.file_id) +
             L"\r\nSize " + to_wstring(r.size) + L" bytes   Flags " + to_wstring(r.flags) +
-            L"\r\n\r\nThis file is unavailable in the open archive.\r\nOpen the matching Gw2.dat to preview it.");
+            L"\r\n\r\n" + reason);
         return;
     }
     TabCtrl_SetCurSel(g_app->hwnd_tab, int(MiddleTab::Preview));
@@ -250,6 +317,17 @@ void select_record(size_t visible) {
     show_asset(i);
 }
 
+void display_manifest(std::shared_ptr<AssetManifest> data, std::unique_ptr<Gw2Dat> source) {
+    auto& b = browser;
+    b.source = std::move(source);
+    b.root = data->directory ? data : nullptr;
+    check_languages();
+    SetWindowTextW(b.group_search, L"");
+    fill_groups();
+    set_child(b.root ? nullptr : data);
+    toggle(true);
+}
+
 void pick_local() {
     wchar_t path[MAX_PATH]{};
     OPENFILENAMEW file{};
@@ -265,9 +343,8 @@ void pick_local() {
         auto source = std::make_unique<Gw2Dat>();
         load_dat_file(*source, core::to_ansi(path));
         auto root = std::make_shared<AssetManifest>(db::read_manifest_root(*source));
-        preview_manifest(root, false);
-        browser.source = std::move(source);
-        show_manifest_note(core::manifest_summary(*root));
+        display_manifest(root, std::move(source));
+        show_manifest_note(core::manifest_summary(*root) + language_summary());
     } catch (const std::exception& e) {
         MessageBoxA(file.hwndOwner, e.what(), "Cannot open manifests", MB_ICONWARNING);
     }
@@ -285,9 +362,9 @@ void create_manifest_browser(HWND owner) {
     b.local = make(Local, L"BUTTON", L"Open Local.dat...", 0);
     b.group_search = make(GroupSearch, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL);
     SendMessageW(b.group_search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Manifest name or ID"));
-    b.search = make(Search, L"EDIT", L"", WS_BORDER | ES_NUMBER | ES_AUTOHSCROLL);
-    SendMessageW(b.search, EM_SETLIMITTEXT, 10, 0);
-    SendMessageW(b.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Exact ID"));
+    b.search = make(Search, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL);
+    SendMessageW(b.search, EM_SETLIMITTEXT, 63, 0);
+    SendMessageW(b.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"ID, asset:, file:, base:"));
     b.type = make(Type, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL);
     b.count = make(0, L"STATIC", L"", SS_LEFTNOWORDWRAP);
     constexpr DWORD style = LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS;
@@ -296,7 +373,7 @@ void create_manifest_browser(HWND owner) {
     b.links = make(Links, WC_LISTVIEWW, L"", style | LVS_NOSORTHEADER);
     for (auto h : {b.groups, b.records, b.links})
         ListView_SetExtendedListViewStyle(h, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
-    lv_add_col(b.groups, 0, L"Manifest", 176);
+    lv_add_col(b.groups, 0, L"Manifest", 212);
     lv_add_col(b.groups, 1, L"ID", 78);
     lv_add_col(b.groups, 2, L"File ID", 80);
     lv_add_col(b.groups, 3, L"Bytes", 85);
@@ -338,22 +415,17 @@ void layout_manifest_browser(int width, int height) {
 bool manifest_browser_active() { return browser.active; }
 
 void preview_manifest(std::shared_ptr<AssetManifest> data, bool from_archive) {
-    auto& b = browser;
-    b.source.reset();
-    b.root = data->directory ? data : nullptr;
-    if (b.root && from_archive) {
+    std::unique_ptr<Gw2Dat> source;
+    if (data->directory && from_archive) {
         try {
-            auto source = std::make_unique<Gw2Dat>();
+            source = std::make_unique<Gw2Dat>();
             load_dat_file(*source, g_app->data_gw2.file_info.file_path);
-            b.source = std::move(source);
         } catch (const std::exception&) {
             // The same build may still be available through the index.
+            source.reset();
         }
     }
-    SetWindowTextW(b.group_search, L"");
-    fill_groups();
-    set_child(b.root ? nullptr : data);
-    toggle(true);
+    display_manifest(std::move(data), std::move(source));
 }
 
 void open_manifest_browser() {
@@ -365,12 +437,14 @@ void open_manifest_browser() {
     preview_manifest(root, false);
     show_manifest_note(L"MFST   /   Build " + to_wstring(root->build) + L"\r\n\r\n" +
         to_wstring(root->groups.size()) + L" indexed manifests\r\n\r\nChoose a group on the left to browse its files.\r\n"
-        L"Open Local.dat to browse a different build without changing the index.");
+        L"Open Local.dat to browse a different build without changing the index." + language_summary());
 }
 
 void refresh_manifest_archive() {
     if (!browser.active) return;
-    set_child(browser.child);
+    check_languages();
+    fill_groups();
+    set_child(browser.child, browser.group_id);
     toggle(true);
 }
 
@@ -381,6 +455,7 @@ bool manifest_command(WPARAM command) {
         toggle(false);
         browser.source.reset();
         browser.root.reset();
+        browser.languages.clear();
         set_child({});
         return true;
     case Local: pick_local(); return true;

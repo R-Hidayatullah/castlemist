@@ -88,8 +88,9 @@ For example, search for file 202680 in Global and click **Stream**.
 
 The index contained 307 groups with 2,537,235 memberships. Of these,
 2,427,957 resolved by file ID. All matched record sizes agreed with the
-indexed decompressed sizes. Unavailable language packs can account for
-unmatched files. A group can share records with another group. The
+indexed decompressed sizes. [Checking the archive directory](gw2-manifest-coverage.md)
+traced all 109,278 unresolved memberships to three language groups.
+A group can share records with another group. The
 reported `totalRecordSize` is displayed verbatim because it can differ
 from the sum of the rows.
 
@@ -123,7 +124,7 @@ files in the content browser. It keeps repeated and zero tokens as separate
 rows. The text view lists exits and start positions. Truncating a long text
 listing leaves the interactive file list intact.
 
-In Global, search for file **2892432**. Searching for its asset ID 81639
-also matches another record's archive Base ID on this installation. The
+In Global, search for `file:2892432` or `asset:81639`. A plain search for
+`81639` also matches another record's archive Base ID on this installation. The
 portal file has 13 maps. The first map has 17 starts and its first start
 has 944 model references. These filenames use normal PF reference decoding.

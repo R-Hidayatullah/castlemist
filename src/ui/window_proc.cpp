@@ -653,7 +653,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 0, 0, 0, 0, hwnd,
                              reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SEARCH_EDIT)), g_hinstance, nullptr);
         SendMessageW(g_app->hwnd_search_edit, EM_SETCUEBANNER, TRUE,
-                     reinterpret_cast<LPARAM>(L"Base ID, file ID or API name"));
+                     reinterpret_cast<LPARAM>(L"ID, asset:ID, mfst:group or API name"));
         SendMessageW(g_app->hwnd_search_edit, EM_SETLIMITTEXT, 255, 0);
         g_app->hwnd_search_fileid_check = CreateWindowExW(
             0, L"BUTTON", L"By File ID", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 0, 0, 0, 0, hwnd,

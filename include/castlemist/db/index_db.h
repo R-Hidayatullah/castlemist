@@ -99,8 +99,9 @@ struct ContentFilter {
     std::wstring api_name;
     bool named_models = false;
     std::wstring manifest_name; ///< Case-insensitive substring of an ARMF group name.
+    uint32_t manifest_asset = 0; ///< Exact logical asset ID, resolved through its MFST file ID.
     bool empty() const {
-        return !named_models && api_name.empty() && manifest_name.empty() &&
+        return !named_models && api_name.empty() && manifest_name.empty() && !manifest_asset &&
                magics.empty() && require_chunk.empty() && exclude_chunk.empty();
     }
 };

@@ -215,13 +215,22 @@ reads a directory and individual groups on demand while keeping Gw2.dat open
 for previews. You can also open an exported `.armf` or `.mfst` as a loose file.
 
 1. Find a group such as **MapCanthaKaineng**, **Global** or **ClientContent64**.
-2. Filter by file type or enter an exact asset, file or archive Base ID.
-   Click a column header to sort. Select a row to open its usual preview.
+2. Enter a number to search all three ID columns, or use `asset:81639`,
+   `file:2892432` or `base:402651` to search one. These examples select the
+   same portal file in Global on the tested build. Filter by file type,
+   click a column header to sort and select a row to preview it.
 3. Select **Parent** or **Stream** below the records to inspect a linked texture.
    Missing files stay in the list. **Archive list** returns to normal browsing.
 
-To also enable searches like `mfst:Kaineng` in the archive list and show
-manifest membership in the info panel, refresh an existing Gw2.dat index.
+The opening summary shows language coverage in the active archive.
+**Not installed** marks a whole language pack that appears absent.
+**Missing** marks unresolved files that lack that evidence.
+See [ID lookup and language coverage](docs/research/gw2-manifest-coverage.md).
+
+In the archive list, `file:` searches the archive directory including aliases,
+and `base:` selects a physical row. To enable `asset:81639`, `mfst:Kaineng`
+and manifest IDs in the info panel, import manifests into the Gw2.dat
+index once. Skip this step if the index already has the current manifests.
 
 ```powershell
 .\build\release\bin\gw2index.exe --out dumps\index\gw2_index.db --local-dat "$env:APPDATA\Guild Wars 2\Local.dat"

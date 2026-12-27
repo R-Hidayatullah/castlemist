@@ -109,7 +109,8 @@ CM_TEST(index_db, manifest_filter_uses_versioned_ids_and_deduplicates_shared_ass
     )");
     CHECK(open(index.wpath(), err));
     CHECK(has_manifests());
-    CHECK(manifest_references(100) == L"MapTestA\r\nMapTestB\r\n");
+    CHECK(manifest_references(100) == L"MapTestA    Asset ID 555    File ID 2440959\r\n"
+                                      L"MapTestB    Asset ID 555    File ID 2440959\r\n");
     ContentFilter filter;
     filter.manifest_name = L"TEST";
     CHECK_FALSE(filter.empty());
@@ -117,6 +118,16 @@ CM_TEST(index_db, manifest_filter_uses_versioned_ids_and_deduplicates_shared_ass
     CHECK(query_base_ids("", "MODL", filter, 0, false, false, 10) == std::vector<uint32_t>{100});
     filter.manifest_name = L"testa";
     CHECK(query_base_ids("", "", filter, 8000, true, true, 10).empty());
+    filter.manifest_asset = 100;
+    CHECK(query_base_ids("", "", filter, 0, false, false, 10).empty());
+    filter.manifest_name.clear();
+    CHECK_FALSE(filter.empty());
+    // Asset 100 resolves to archive Base ID 101. Base ID 100 belongs to asset 555.
+    CHECK(query_base_ids("", "", filter, 0, false, false, 10) == std::vector<uint32_t>{101});
+    filter.manifest_asset = 555;
+    CHECK(query_base_ids("", "", filter, 0, false, false, 10) == std::vector<uint32_t>{100});
+    filter.manifest_asset = 102;
+    CHECK(query_base_ids("", "", filter, 0, false, false, 10).empty());
 }
 
 CM_TEST(index_db, manifest_browser_selects_one_complete_version_with_streams) {

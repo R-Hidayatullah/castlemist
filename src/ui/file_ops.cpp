@@ -3,6 +3,7 @@
 
 #include "detail/app_state.h"
 #include "detail/manifest_browser.h"
+#include "detail/manifest_lookup.h"
 
 #include "castlemist/core/asset_type.h"
 #include "castlemist/core/packfile.h"
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cwchar>
+#include <filesystem>
 #include <commdlg.h>
 #include <shlobj.h>
 #include "castlemist/db/api_import.h"
@@ -501,12 +503,32 @@ void apply_filters() {
 
     wchar_t buf[256]{};
     GetWindowTextW(g_app->hwnd_search_edit, buf, 256);
-    const bool by_name = buf[0] && std::wcsspn(buf, L"0123456789") != std::wcslen(buf);
-    bool id_active = buf[0] && !by_name;
-    uint32_t id_val = id_active ? static_cast<uint32_t>(wcstoul(buf, nullptr, 10)) : 0;
-    bool by_file_id = SendMessageW(g_app->hwnd_search_fileid_check, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    const auto query = parse_manifest_id(buf);
+    const bool scoped = query.field != IdField::Any;
+    const bool by_name = buf[0] && !scoped && std::wcsspn(buf, L"0123456789") != std::wcslen(buf);
+    if (buf[0] && !by_name && !query.value) {
+        castlemist::mft::set_filter(g_app->hwnd_list, {});
+        SetWindowTextW(g_app->hwnd_status_label, L"Enter a positive ID, for example asset:81639.");
+        return;
+    }
+    if (query.field == IdField::Asset && (!g_app->index_loaded || !db::has_manifests())) {
+        castlemist::mft::set_filter(g_app->hwnd_list, {});
+        SetWindowTextW(g_app->hwnd_status_label, L"Open an index with MFST records or use Tools > MFST Browser.");
+        return;
+    }
+    const bool id_active = buf[0] && !by_name && query.field != IdField::Asset;
+    const uint32_t id_val = query.value;
+    const bool by_file_id = scoped ? query.field == IdField::File :
+        SendMessageW(g_app->hwnd_search_fileid_check, BM_GETCHECK, 0, 0) == BST_CHECKED;
 
     if (g_app->index_loaded) {
+        std::error_code ec;
+        if (scoped && g_app->dat_loaded && !std::filesystem::equivalent(
+                g_app->data_gw2.file_info.file_path, db::dat_path(), ec)) {
+            castlemist::mft::set_filter(g_app->hwnd_list, {});
+            SetWindowTextW(g_app->hwnd_status_label, L"Open the archive that matches this index.");
+            return;
+        }
         std::string type = combo_sel(g_app->hwnd_filter_type);
         std::string cont = combo_sel(g_app->hwnd_filter_container);
 
@@ -528,7 +550,9 @@ void apply_filters() {
             content.named_models = c.named_models;
         }
 
-        if (by_name && _wcsnicmp(buf, L"mfst:", 5) == 0) {
+        if (query.field == IdField::Asset) {
+            content.manifest_asset = query.value;
+        } else if (by_name && _wcsnicmp(buf, L"mfst:", 5) == 0) {
             if (!castlemist::db::has_manifests()) {
                 SetWindowTextW(g_app->hwnd_status_label, L"Import Local.dat with gw2index --local-dat to search manifests.");
                 return;
@@ -567,7 +591,10 @@ void apply_filters() {
     // Parse mode: id search only (no type/container without an index).
     if (!id_active) { castlemist::mft::clear_filter(g_app->hwnd_list); return; }
     std::vector<uint32_t> base_ids;
-    if (by_file_id) {
+    if (scoped) {
+        auto base = by_file_id ? get_by_base_id(g_app->data_gw2, id_val) : id_val;
+        if (base && base <= g_app->data_gw2.mft_data_list.size()) base_ids.push_back(base);
+    } else if (by_file_id) {
         for (uint32_t file_id : search_by_file_id(g_app->data_gw2, id_val)) {
             uint32_t base_id = get_by_base_id(g_app->data_gw2, file_id);
             if (base_id != 0) base_ids.push_back(base_id);

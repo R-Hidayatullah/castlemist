@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cwchar>
+#include <filesystem>
 #include <string>
 
 #include "castlemist/native/gw2model.hpp" // castlemist::model::describeFvf
@@ -342,6 +343,7 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
     wchar_t buf[1024];
     int written = swprintf(buf, 1024,
                             L"\r\n=== Selected Entry ===\r\n"
+                            L"Base ID: %u\r\n"
                             L"MFT index: %u\r\n"
                             L"Detected type: %ls\r\n"
                             L"Offset: 0x%llX\r\n"
@@ -352,7 +354,7 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
                             L"CRC32C: 0x%08X\r\n"
                             L"Compressed (before) bytes: %zu\r\n"
                             L"Decompressed (after) bytes: %zu\r\n",
-                            mft_index, kind_name, static_cast<unsigned long long>(mft.offset), mft.size,
+                            mft_index + 1, mft_index, kind_name, static_cast<unsigned long long>(mft.offset), mft.size,
                             mft.compression_flag, mft.entry_flag, mft.counter, mft.crc, entry.compressed.size(),
                             entry.decompressed.size());
 
@@ -391,8 +393,11 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
         text += L"\r\n=== API references ===\r\n" + refs;
     if (auto refs = db::archive_references(mft_index + 1); !refs.empty())
         text += L"\r\n=== Archive names and hints ===\r\n" + refs;
-    if (auto refs = db::manifest_references(mft_index + 1); !refs.empty())
-        text += L"\r\n=== Asset manifests (MFST) ===\r\n" + refs;
+    std::error_code ec;
+    if (db::is_open() && std::filesystem::equivalent(data_gw2.file_info.file_path, db::dat_path(), ec)) {
+        if (auto refs = db::manifest_references(mft_index + 1); !refs.empty())
+            text += L"\r\n=== Asset manifests (MFST) ===\r\n" + refs;
+    }
 
     if (entry.kind == PreviewKind::Text || entry.kind == PreviewKind::None) {
         const auto type = core::asset_type(entry.decompressed);
