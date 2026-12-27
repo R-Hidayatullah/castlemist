@@ -3,6 +3,7 @@
 
 #include "detail/map_fly.h"
 #include "detail/state.h"
+#include "detail/particles.h"
 
 #include <algorithm>
 #include <cmath>
@@ -79,73 +80,32 @@ void render_game(ID3D11Buffer* vbUse) {
     float tf = static_cast<float>(g_effect_time);
     g_game_vals["Time"] = std::vector<float>{tf, tf, tf, tf};
 
+    const auto& fx = preview_particles();
+    const auto& frame = fx.frame;
+    std::vector<GameConstOverride> overrides;
     for (auto& g : g_game_mats) {
         if (!g.ok) continue;
-        game_update_cb(g.vcb.Get(), g.vsU, g.vsCB, g_game_vals, g.vsConsts);
-        game_update_cb(g.pcb.Get(), g.psU, g.psCB, g_game_vals, g.psConsts);
+        auto upload = [&](auto* buffer, const auto& uniforms, uint32_t size, const auto& constants) {
+            if (!frame.hasUniforms()) {
+                game_update_cb(buffer, uniforms, size, g_game_vals, constants);
+                return;
+            }
+            overrides = constants;
+            for (const auto& u : uniforms) {
+                if (u.type != 2 || u.vec4s != 1) continue;
+                if (auto value = frame.uniform(g.target, u.token, u.name)) {
+                    auto& ov = overrides.emplace_back();
+                    ov.byteOff = u.byteOff;
+                    std::copy_n(value->data(), 4, ov.value);
+                }
+            }
+            game_update_cb(buffer, uniforms, size, g_game_vals, overrides);
+        };
+        upload(g.vcb.Get(), g.vsU, g.vsCB, g.vsConsts);
+        upload(g.pcb.Get(), g.psU, g.psCB, g.psConsts);
     }
 
     const float bf[4] = {0, 0, 0, 0};
-
-    // Not every material yields a game shader. Its AMAT may be missing, its BGFX
-    // chunk may hold nothing but depth-only and prepass effects, or the DXBC may
-    // fail to create. Those submeshes used to be skipped outright, so the geometry
-    // simply WAS NOT THERE -- a model rendered with holes, or (when every material
-    // failed) not at all. Draw them with the reconstruction material instead: a
-    // textured approximation is the right answer for "this material has no game
-    // shader", an invisible mesh never is.
-    {
-        std::vector<const SubMesh*> fallback;
-        for (const auto& s : g_subs)
-            if (mesh_visible(s) && (s.matIndex >= g_game_mats.size() || !g_game_mats[s.matIndex].ok))
-                fallback.push_back(&s);
-        if (!fallback.empty() && g_vs && g_ps && g_il) {
-            UINT rstride = sizeof(GVertex), roff = 0;
-            ID3D11Buffer* rvbs[] = {vbUse};
-            g_ctx->IASetInputLayout(g_il.Get());
-            g_ctx->IASetVertexBuffers(0, 1, rvbs, &rstride, &roff);
-            g_ctx->IASetIndexBuffer(g_ib.Get(), DXGI_FORMAT_R32_UINT, 0);
-            g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            g_ctx->VSSetShader(g_vs.Get(), nullptr, 0);
-            g_ctx->PSSetShader(g_ps.Get(), nullptr, 0);
-            ID3D11Buffer* rcbs[] = {g_cb.Get()};
-            g_ctx->VSSetConstantBuffers(0, 1, rcbs);
-            g_ctx->PSSetConstantBuffers(0, 1, rcbs);
-            ID3D11SamplerState* rsamp[] = {g_samp.Get()};
-            g_ctx->PSSetSamplers(0, 1, rsamp);
-            g_ctx->OMSetDepthStencilState(g_dss.Get(), 0);
-            Vec3 L = recon_light_dir();
-            for (const SubMesh* s : fallback) {
-                const MaterialGPU* mat = (s->matIndex < g_mats.size()) ? &g_mats[s->matIndex] : nullptr;
-                // vbUse is already CPU-skinned for the game VS, so the reconstruction
-                // VS must NOT skin it a second time.
-                CB cb{};
-                cb.exposure = g_light_intensity;
-                cb.lightMode = g_light_follow ? 1.0f : 0.0f;
-                cb.model = model; cb.mvp = mvp;
-                cb.lx = L.x; cb.ly = L.y; cb.lz = L.z;
-                cb.hasSkin = 0.0f;
-                cb.hasTex = (mat && mat->srv) ? 1.0f : 0.0f;
-                cb.hasNormal = (mat && mat->srvNormal) ? 1.0f : 0.0f;
-                cb.isEffect = (mat && mat->isEffect) ? 1.0f : 0.0f;
-                cb.cutout = (mat && mat->cutout) ? 1.0f : 0.0f;
-                cb.tintR = mat ? mat->tint[0] : 1.0f; cb.tintG = mat ? mat->tint[1] : 1.0f;
-                cb.tintB = mat ? mat->tint[2] : 1.0f; cb.tintA = mat ? mat->tint[3] : 1.0f;
-                D3D11_MAPPED_SUBRESOURCE ms;
-                if (SUCCEEDED(g_ctx->Map(g_cb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-                    std::memcpy(ms.pData, &cb, sizeof cb);
-                    g_ctx->Unmap(g_cb.Get(), 0);
-                }
-                bool eff = mat && mat->isEffect;
-                g_ctx->OMSetBlendState(eff ? (mat->blend ? mat->blend.Get() : g_blendAlpha.Get())
-                                           : g_blendOpaque.Get(), bf, 0xffffffff);
-                ID3D11ShaderResourceView* rsrv[2] = {mat ? mat->srv.Get() : nullptr,
-                                                     mat ? mat->srvNormal.Get() : nullptr};
-                g_ctx->PSSetShaderResources(0, 2, rsrv);
-                g_ctx->DrawIndexed(s->indexCount, s->indexStart, 0);
-            }
-        }
-    }
 
     // The game VS wants pre-skinned vertices (it has no bone inputs). `vbUse` was
     // chosen by render() (CPU-skinned when a rig is posed) and shared with the
@@ -159,10 +119,7 @@ void render_game(ID3D11Buffer* vbUse) {
     for (int i = 0; i < 16; i++) samps[i] = g_samp.Get();
     g_ctx->PSSetSamplers(0, 16, samps);
 
-    auto drawSub = [&](const SubMesh& s) {
-        if (s.matIndex >= g_game_mats.size()) return;
-        GameMatGPU& g = g_game_mats[s.matIndex];
-        if (!g.ok) return;
+    auto bind = [&](const GameMatGPU& g) {
         g_ctx->IASetInputLayout(g.layout.Get());
         g_ctx->VSSetShader(g.vs.Get(), nullptr, 0);
         g_ctx->PSSetShader(g.ps.Get(), nullptr, 0);
@@ -179,6 +136,9 @@ void render_game(ID3D11Buffer* vbUse) {
                 if (g.lightSlots & (1u << i)) srvs[i] = g_lightSRV.Get();
         }
         g_ctx->PSSetShaderResources(0, 16, srvs);
+    };
+    auto drawSub = [&](const SubMesh& s) {
+        bind(g_game_mats[s.matIndex]);
         g_ctx->DrawIndexed(s.indexCount, s.indexStart, 0);
     };
 
@@ -216,6 +176,21 @@ void render_game(ID3D11Buffer* vbUse) {
             g_ctx->OMSetDepthStencilState(gm.depthWrite ? g_dss.Get() : g_dssNoWrite.Get(), 0);
             g_ctx->OMSetBlendState(gm.blend.Get(), bf, 0xffffffff);
             drawSub(*s);
+        }
+        g_ctx->OMSetBlendState(g_blendOpaque.Get(), bf, 0xffffffff);
+        g_ctx->OMSetDepthStencilState(g_dss.Get(), 0);
+    }
+
+    // Submit planes to the same AMAT programs and render target as the
+    // model, before tone mapping. No synthetic light discs in Shader mode.
+    if (g_show_effects && !fx.particles.empty()) {
+        const auto spans = upload_game_particles(fx, model);
+        for (const auto& span : spans) {
+            const auto& mat = g_game_mats[span.material];
+            bind(mat);
+            g_ctx->OMSetDepthStencilState(mat.depthWrite ? g_dss.Get() : g_dssNoWrite.Get(), 0);
+            g_ctx->OMSetBlendState(mat.blend ? mat.blend.Get() : mat.opaqueBlend.Get(), bf, 0xffffffff);
+            g_ctx->Draw(span.count, span.start);
         }
         g_ctx->OMSetBlendState(g_blendOpaque.Get(), bf, 0xffffffff);
         g_ctx->OMSetDepthStencilState(g_dss.Get(), 0);
@@ -292,10 +267,12 @@ void render() {
         return;
     }
 
-    // GameShader mode draws each submesh with its own game bgfx VS+PS; the
-    // reconstruction (Full/Plain/Wireframe) path is skipped. Falls back to the
-    // reconstruction draw if no material had usable game shaders.
-    bool useGame = (g_mode == RenderMode::GameShader) && g_game_any_ok;
+    // Never substitute reconstruction shaders for a missing game program.
+    const bool useGame = g_mode == RenderMode::GameShader;
+    if (useGame && !g_game_any_ok) {
+        g_swap->Present(1, 0);
+        return;
+    }
     bool wire = (g_mode == RenderMode::Wireframe);
     bool textured = (g_mode == RenderMode::Full);
     if (!useGame) g_ctx->RSSetState(wire ? g_rsWire.Get() : g_rsSolid.Get());
@@ -515,7 +492,7 @@ void render() {
     // Baked particle effects (fire/glow/infusion) + effect lights, drawn on top
     // with additive blending. Bind the backbuffer + the model's depth so they are
     // correctly occluded by geometry in front of them.
-    if (g_show_effects && effects_present()) {
+    if (g_mode != RenderMode::GameShader && g_show_effects && effects_present()) {
         ID3D11RenderTargetView* frt[] = {g_rtv.Get()};
         g_ctx->OMSetRenderTargets(1, frt, g_dsv.Get());
         g_ctx->RSSetViewports(1, &vp);

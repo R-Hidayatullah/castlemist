@@ -15,6 +15,81 @@ using castlemist::model::amatRemapEffectToken;
 using castlemist::model::decodeToken23;
 using castlemist::model::kAmatDefaultEffectToken;
 
+CM_TEST(amat, material_vectors_keep_magnitude_and_signed_values_at_both_pointer_widths) {
+    using namespace castlemist::granny;
+    for (int p : {4, 8}) {
+        // Group 0 is empty. Group 1, vector 1 has a float4 linear curve.
+        std::vector<uint8_t> bytes(320);
+        auto put = [&](size_t at, auto value) { std::memcpy(bytes.data()+at, &value, 4); };
+        put(p, 2.f);
+        put(p+4, .04f);
+        put(p+12, 2);
+        put(p+16, 40);
+        put(40+p, 64);
+        put(64+p, 2);
+        put(68+p, 112);
+        const size_t track = 112 + 3*p + 8;
+        put(track+p+4, 4);
+        put(track+2*p+8, 192);
+        bytes[192] = F_K32fC32f;
+        bytes[193] = 1;
+        put(196, 2);
+        put(200, 240);
+        put(200+p, 8);
+        put(204+p, 248);
+        put(244, 2.f);
+        put(248, 4.f);
+        put(264, -2.f);
+        put(268, 6.f);
+        VectorBinding binding{VectorBinding::Kind::MaterialId, 51, 123, 1, 1, {9,0,0,0}};
+        auto clip = parse(bytes.data(), bytes.size(), p, {&binding,1});
+        CHECK(clip.valid);
+        CHECK_EQ(clip.vectors.size(), 1u);
+        auto value = sampleVector(clip.vectors[0], 1);
+        CHECK(value[0] == 1 && value[1] == 3);
+        castlemist::model::MaterialFrame frame;
+        frame.update(&clip, 1);
+        CHECK(frame.uniform({8,51,{}}, 123, "value") == value);
+        CHECK_FALSE(frame.uniform({51,8,{}}, 123, "value").has_value());
+        CHECK_FALSE(frame.uniform({8,51,{}}, 321, "value").has_value());
+        frame.update(nullptr, 0);
+        CHECK_FALSE(frame.hasUniforms());
+
+        // A bad control pointer must leave this vector at its initial
+        // value, without discarding the rest of the clip.
+        put(204+p, 314);
+        auto bad = parse(bytes.data(), bytes.size(), p, {&binding,1});
+        CHECK(sampleVector(bad.vectors.at(0), 1) == binding.initial);
+    }
+}
+
+CM_TEST(amat, unkeyed_uv_and_cloud_values_are_local_to_the_selected_clip) {
+    using namespace castlemist::granny;
+    using Kind = VectorBinding::Kind;
+    Anim clip;
+    auto add = [&](Kind kind, uint64_t key, uint32_t field, float x) {
+        clip.vectors.push_back({{kind, key, field, UINT32_MAX, UINT32_MAX, {x,0,0,0}}, {}});
+    };
+    add(Kind::UV, 7, 1, 2);
+    add(Kind::UV, 7, 4, -.25f);
+    add(Kind::Cloud, 0x100000007ull, 6, 0);
+    add(Kind::Cloud, 0x100000007ull, 4, .3f);
+    add(Kind::Cloud, 7, 9, 1.5f);
+    castlemist::model::MaterialFrame frame;
+    frame.update(&clip, .2f);
+    const castlemist::model::MaterialTarget mat{5, 0, {{7,2}}};
+    CHECK_FALSE(frame.uniform(mat, 0, "TexTransform0A").has_value());
+    CHECK_EQ(frame.uniform(mat, 0, "TexTransform2A").value()[0], 2.f);
+    CHECK_EQ(frame.uniform(mat, 0, "TexTransform2B").value()[3], -.25f);
+    CHECK_EQ(frame.emitter(0x100000007ull).frequency.value(), 0.f);
+    CHECK_EQ(frame.emitter(0x100000007ull).color[3], .3f);
+    CHECK_EQ(frame.emitter(7).scale, 1.5f);
+    CHECK_FALSE(frame.emitter(7).frequency.has_value());
+    frame.update(nullptr, 0);
+    CHECK_EQ(frame.emitter(7).scale, 1.f);
+    CHECK_EQ(frame.emitter(0x100000007ull).color[3], 1.f);
+}
+
 CM_TEST(model, legacy_geometry_names_packed_vertices_and_exact_schema) {
     using namespace castlemist::model;
     const auto doc = json::parse(R"({

@@ -45,6 +45,39 @@ CM_TEST(model_textures, particle_joint_and_flipbook_start_are_respected) {
     CHECK_EQ(sprite.nextV, sprite.v0);
 }
 
+CM_TEST(model_textures, animation_controls_emission_and_live_plane_values) {
+    ModelPreview model;
+    model.clouds.resize(1);
+    model.clouds.front().emitterIndices = {0};
+    auto& e = model.emitters.emplace_back();
+    e.hasPlane = true;
+    e.visBone = 0x10000000dull;
+    e.spawnPeriod = 1;
+    e.colorBegin[0][3] = e.colorEnd[0][3] = 1;
+    e.scaleInitial[0][0] = 4;
+    castlemist::render::ParticleSystem fx;
+    fx.init(model);
+    fx.gameShaders = true;
+    castlemist::granny::Anim clip;
+    using Binding = castlemist::granny::VectorBinding;
+    for (auto [type,value] : {std::pair{6u, 20.f}, {4u, .25f}, {9u, 3.f}, {0u, 2.f}})
+        clip.vectors.push_back({{Binding::Kind::Cloud, e.visBone, type, UINT32_MAX, UINT32_MAX, {value}}, {}});
+    fx.frame.update(&clip, 0);
+    fx.advance(.06f, 10, {}, 0);
+    CHECK_EQ(fx.particles.size(), 1u);
+    const auto& p = fx.particles.front();
+    CHECK_EQ(p.life, 2.f);
+    CHECK_EQ(fx.sprite(p).sx, 6.f);
+    CHECK_EQ(fx.sprite(p).rgba[3], .25f);
+    clip.vectors.front().binding.initial[0] = 0;
+    fx.frame.update(&clip, .06f);
+    fx.advance(.1f, 10, {}, 0);
+    CHECK_EQ(fx.particles.size(), 1u);
+    fx.frame.update(nullptr, 0);
+    CHECK_EQ(fx.sprite(p).sx, 2.f);
+    CHECK_EQ(fx.sprite(p).rgba[3], 1.f);
+}
+
 CM_TEST(model_textures, particles_follow_the_emitter_basis_and_animate_both_extents) {
     ModelPreview model;
     model.clouds.resize(1);
@@ -227,6 +260,39 @@ int different(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b) {
     return count;
 }
 } // namespace
+
+CM_TEST(model_textures, archive_model_versions_and_material_animation) {
+    const char* path = std::getenv("GW2_TEST_BGFX_DAT");
+    if (!path || !view::available()) SKIP("set GW2_TEST_BGFX_DAT for D3D11 archive test");
+    Gw2Dat dat;
+    load_dat_file(dat, path);
+    std::string error;
+    if (auto tpl = std::getenv("GW2_TEST_TEMPLATE"))
+        CHECK(castlemist::tpl::load_from_file(tpl, error));
+    HiddenWindow window;
+    CHECK(window.hwnd && view::initialize(window.hwnd));
+    // MODL 65 through 70, including a model with the older ANIM 24.
+    for (uint32_t base : {136292u, 37628u, 744312u, 81614u, 40926u, 317708u}) {
+        if (base > dat.mft_data_list.size()) SKIP("model fixtures absent");
+        std::printf("Rendering base %u\n", base);
+        CHECK(view::set_model(dat, base - 1, error));
+        CHECK(view::base_draw_count() > 0);
+        view::zoom(.72f);
+        view::set_playing(false);
+        if (base == 317708) {
+            for (int i = 0; i < view::animation_count(); ++i)
+                if (std::string_view(view::animation_name(i)).starts_with("DrawingA")) view::set_animation(i);
+            CHECK(view::current_animation() >= 0);
+            view::set_anim_time(.99f * view::animation_duration(view::current_animation()));
+        }
+        auto pixels = frame(("version-" + std::to_string(base)).c_str());
+        CHECK(different(pixels, std::vector<uint32_t>(pixels.size(), pixels.front())) > 100);
+        if (base == 317708) {
+            view::set_anim_time(0);
+            CHECK(different(pixels, frame("drawingStart")) > 100);
+        }
+    }
+}
 
 CM_TEST(model_textures, prop_surfaces) {
     const char* path = std::getenv("GW2_TEST_BGFX_DAT");

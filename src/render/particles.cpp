@@ -13,6 +13,7 @@
 namespace castlemist::render {
 
 static ParticleSystem simulation;
+const ParticleSystem& preview_particles() { return simulation; }
 static std::vector<EffectLightCPU> lights;
 static float playbackSpeed = 1;
 
@@ -47,7 +48,12 @@ void capture_effects(const ModelPreview& model) {
     simulation.addSurface(model.meshes);
 }
 
+void restart_particles() { simulation.restart(); }
+
 void update_particles(float dt) {
+    simulation.gameShaders = g_mode == RenderMode::GameShader;
+    simulation.frame.update(g_clip_index >= 0 && size_t(g_clip_index) < g_clips.size()
+                                ? &g_clips[g_clip_index] : nullptr, g_anim_time);
     if ((!simulation.emitters.empty() || !lights.empty()) && g_show_effects && !g_joints.empty()) {
         std::vector<granny::PoseXform> pose;
         compute_world(pose);
@@ -56,7 +62,7 @@ void update_particles(float dt) {
             if (light.boneJoint >= 0 && size_t(light.boneJoint) < pose.size())
                 std::copy_n(pose[light.boneJoint].pos, 3, light.pos);
     }
-    simulation.advance(dt, g_radius, g_visibility.select(g_clip_index), visibility_phase());
+    simulation.advance(dt, g_radius, g_visibility.select(g_clip_index), visibility_phase(), g_clip_index < 0);
 }
 bool effects_present() { return !simulation.clouds.empty() || !lights.empty(); }
 
@@ -125,6 +131,7 @@ static Vec3 transformVector(const float* m, int stride, Vec3 v) {
 
 void ParticleSystem::spawn(int emIdx, float radius) {
     const ParticleEmitterCPU& e = emitters[emIdx];
+    const auto& keys = frame.emitter(e.visBone);
     int cloud = emitterCloud[emIdx];
     FxParticle p;
     p.emitter = emIdx;
@@ -141,7 +148,9 @@ void ParticleSystem::spawn(int emIdx, float radius) {
 
     // Position from spawnShape (mirrors sub_140ACA4B0). {base,span} radius pairs.
     Vec3 pos{0, 0, 0};
-    float r = fxSample(e.spawnRadius);
+    const float rMin = keys.radiusMin.value_or(e.spawnRadius[0]);
+    const float rMax = keys.radiusMax.value_or(e.spawnRadius[0] + e.spawnRadius[1]);
+    float r = rMin + fxRand01() * (rMax - rMin);
     switch (e.spawnShape) {
         case 0: { float a = fxRand01()*6.2831853f; pos = {std::cos(a)*r, std::sin(a)*r, -fxRand01()*r}; } break; // cylinder
         case 1: { float a = fxRand01()*6.2831853f; pos = {std::cos(a)*r, std::sin(a)*r, 0}; } break;             // disc
@@ -191,12 +200,13 @@ void ParticleSystem::spawn(int emIdx, float radius) {
     p.acc = {adir.x * amag, adir.y * amag, adir.z * amag};
     if (cloud >= 0) addCloud(p.acc, clouds[cloud].acceleration);
 
-    p.life = std::max(0.05f, fxSample(e.lifetime));
+    p.life = fxSample(e.lifetime) * keys.lifetime;
+    if (!(p.life > 0)) return;
     p.age = 0;
     for (int k = 0; k < 4; ++k) { p.c0[k] = e.colorBegin[0][k] + fxRand01()*e.colorBegin[1][k]; p.c1[k] = e.colorEnd[0][k] + fxRand01()*e.colorEnd[1][k]; }
     // A separate height rate denotes two animated extents. Treating the
     // height as an aspect there turned a 20 x 7 splash into a 20 x 140 strip.
-    p.sx = 0.5f * std::max(0.05f, fxSample(e.scaleInitial[0]));
+    p.sx = 0.5f * std::max(0.0f, fxSample(e.scaleInitial[0]));
     const float height = fxSample(e.scaleInitial[1]);
     p.dx = 0.5f * fxSample(e.scaleChange[0]);
     if (e.scaleChange[1][0] || e.scaleChange[1][1]) {
@@ -208,11 +218,28 @@ void ParticleSystem::spawn(int emIdx, float radius) {
         p.dy = p.dx * aspect;
     }
     p.rot = fxSample(e.rotationInitial); p.rotVel = fxSample(e.rotationChange);
-    p.frameSeed = fxRand01();
     particles.push_back(p);
 }
 
-void ParticleSystem::advance(float dt, float radius, const model::Visibility& visibility, float phase) {
+void ParticleSystem::restart() {
+    particles.clear();
+    std::fill(accum.begin(), accum.end(), 0.f);
+    time = 0;
+    rng = 0x1234567u;
+}
+
+void ParticleSystem::advance(float dt, float radius, const model::Visibility& visibility, float phase, bool idle) {
+    // Show a continuous idle effect at steady state on the first preview
+    // frame. Never run ahead of an animation's visibility or emission keys.
+    if (idle && time == 0 && g_show_effects) {
+        float lifetime = 0;
+        for (const auto& e : emitters)
+            if ((!gameShaders || e.hasPlane) && visibility.shown(e.visBone, phase))
+                lifetime = std::max(lifetime, e.lifetime[0] + e.lifetime[1]);
+        // Bound preview startup work for long-lived environmental emitters.
+        for (float s = std::min(lifetime, 2.f); s > 0; s -= 1.f / 30)
+            update(std::min(s, 1.f / 30), radius, visibility, phase);
+    }
     if (!visibility.tracks.empty())
         std::erase_if(particles, [&](const auto& p) { return !visibility.shown(emitters[p.emitter].visBone, phase); });
     // The speed multiplier can produce several integration steps per frame.
@@ -229,14 +256,20 @@ void ParticleSystem::update(float dt, float radius, const model::Visibility& vis
     for (int ei = 0; ei < (int)emitters.size(); ++ei) {
         if (emitterCloud[ei] < 0) continue;
         const ParticleEmitterCPU& e = emitters[ei];
-        if (e.spawnPeriod <= 1e-5f || !visibility.shown(e.visBone, phase)) continue;
-        if (fxIsDistortion(e)) continue; // heat-haze/refraction field -> not renderable additively
-        accum[ei] += dt;
-        int guard = 0;
-        while (accum[ei] >= e.spawnPeriod && particles.size() < kMaxParticles && guard++ < 64) {
-            accum[ei] -= e.spawnPeriod;
+        if (!visibility.shown(e.visBone, phase)) continue;
+        if (gameShaders && !e.hasPlane) continue;
+        if (!gameShaders && fxIsDistortion(e)) continue;
+        // Store fractional emissions. A frequency key changes the rate from
+        // this instant, without reinterpreting all previously elapsed time.
+        const auto& keys = frame.emitter(e.visBone);
+        const float rate = keys.frequency.value_or(e.spawnPeriod > 1e-5f ? 1 / e.spawnPeriod : 0);
+        if (!(rate > 0)) continue;
+        accum[ei] += dt * rate;
+        const int groups = int(std::min(64.f, std::floor(accum[ei])));
+        accum[ei] -= std::floor(accum[ei]);
+        for (int group = 0; group < groups && particles.size() < kMaxParticles; ++group) {
             if (fxRand01() > e.spawnProbability) continue;
-            int n = (int)std::lround(fxSample(e.spawnGroupSize));
+            int n = (int)std::lround(std::clamp(fxSample(e.spawnGroupSize), 0.f, float(kMaxParticles)));
             for (int k = 0; k < n && particles.size() < kMaxParticles; ++k) spawn(ei, radius);
         }
     }
@@ -249,7 +282,7 @@ void ParticleSystem::update(float dt, float radius, const model::Visibility& vis
         p.vel.x += p.acc.x * dt; p.vel.y += p.acc.y * dt; p.vel.z += p.acc.z * dt;
         // Gusting wind push (turbulent, per-particle phase) for wind-influenced
         // particles -> the "blown by the wind" sway of sand/dust.
-        if (e.windInfluence > 0) {
+        if (!gameShaders && e.windInfluence > 0) {
             float gust = g_fxWindGust * radius * (0.55f + 0.45f * std::sin(time * 1.9f + p.pos.x * 2.0f + p.pos.y));
             float infl = std::clamp(e.windInfluence / 255.0f, 0.15f, 1.0f);
             p.vel.x += g_fxWindDir.x * gust * infl * dt;
@@ -267,7 +300,7 @@ void ParticleSystem::update(float dt, float radius, const model::Visibility& vis
     }
 }
 
-// Evaluate a lifetime curve (keys (t,value)) at t; empty -> default fade.
+// Evaluate a lifetime curve (keys (t,value)) at t.
 float fxEvalCurve(const std::vector<std::pair<float,float>>& keys, float t, float dflt) {
     if (keys.empty()) return dflt;
     if (t <= keys.front().first) return keys.front().second;
@@ -284,16 +317,14 @@ float fxEvalCurve(const std::vector<std::pair<float,float>>& keys, float t, floa
 Sprite ParticleSystem::sprite(const FxParticle& p, float defaultIntensity) const {
     const ParticleEmitterCPU& e = emitters[p.emitter];
     float t = p.age / p.life;
-    // Opacity: use the emitter curve if present, else a bell (fade in ~15%,
-    // fade out the rest) so additively-stacked particles don't pop to full.
-    float env = (t < 0.15f) ? (t / 0.15f) : (1.0f - t) / 0.85f;
-    float op = e.opacityCurve.empty() ? env : fxEvalCurve(e.opacityCurve, t, 1.0f);
-    float sc = fxEvalCurve(e.scaleCurve, t, 1.0f);
+    const auto& keys = frame.emitter(e.visBone);
+    float op = fxEvalCurve(e.opacityCurve, t, 1.0f);
+    float sc = fxEvalCurve(e.scaleCurve, t, 1.0f) * keys.scale;
     // Some planes hold the hot start colour through much of their life.
     const float begin = e.colorFalloff[0], end = e.colorFalloff[1];
     const float fade = end > begin ? std::clamp((t - begin) / (end - begin), 0.0f, 1.0f) : t;
     float col[4];
-    for (int k = 0; k < 4; ++k) col[k] = p.c0[k] + (p.c1[k] - p.c0[k]) * fade;
+    for (int k = 0; k < 4; ++k) col[k] = (p.c0[k] + (p.c1[k] - p.c0[k]) * fade) * keys.color[k];
     col[3] *= std::clamp(op, 0.0f, 1.0f) * (g_fxIntensity > 0 ? g_fxIntensity : defaultIntensity);
     // UV: start from the emitter's texCoordRect -- its assigned sub-rectangle of
     // the (usually shared, atlas) particle texture. Sampling the full [0,1] here
@@ -309,8 +340,9 @@ Sprite ParticleSystem::sprite(const FxParticle& p, float defaultIntensity) const
     // the animation frame within THAT rect (not the whole texture).
     if (e.flipbook.present && e.flipbook.count > 0 && e.flipbook.columns > 0 && e.flipbook.rows > 0) {
         int total = e.flipbook.count;
-        const bool loop = e.flipbook.fps > 0.01f;
-        const float cursor = loop ? p.age * e.flipbook.fps + p.frameSeed * total : t * total;
+        const float fps = keys.fps.value_or(e.flipbook.fps);
+        const bool loop = fps > 0.01f;
+        const float cursor = loop ? p.age * fps : t * total;
         const int index = int(cursor) % total;
         const int cells = e.flipbook.columns * e.flipbook.rows;
         const int frame = (e.flipbook.start + index) % cells;
@@ -325,6 +357,78 @@ Sprite ParticleSystem::sprite(const FxParticle& p, float defaultIntensity) const
     return {p.pos, std::max(0.0f, p.sx + p.dx*p.age) * sc, std::max(0.0f, p.sy + p.dy*p.age) * sc,
             p.rot, u0, v0, u1, v1, nextU, nextV, blend,
             {col[0], col[1], col[2], col[3]}, p.material};
+}
+
+template<class Vertex>
+static bool uploadVertices(const std::vector<Vertex>& vertices) {
+    if (vertices.empty()) return false;
+    const UINT bytes = UINT(vertices.size() * sizeof(Vertex));
+    if (!g_partVb || g_partVbCap < bytes) {
+        D3D11_BUFFER_DESC desc{};
+        desc.Usage = D3D11_USAGE_DYNAMIC;
+        desc.ByteWidth = bytes + bytes / 2;
+        desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(g_dev->CreateBuffer(&desc, nullptr, g_partVb.ReleaseAndGetAddressOf()))) {
+            g_partVbCap = 0;
+            return false;
+        }
+        g_partVbCap = desc.ByteWidth;
+    }
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(g_ctx->Map(g_partVb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
+    std::memcpy(mapped.pData, vertices.data(), bytes);
+    g_ctx->Unmap(g_partVb.Get(), 0);
+    UINT stride = sizeof(Vertex), offset = 0;
+    ID3D11Buffer* vb = g_partVb.Get();
+    g_ctx->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
+    return true;
+}
+
+// The game VS accepts the same unpacked input as the CPU-skinned meshes.
+// Keep the coordinates in model space because its World matrix is still live.
+std::vector<ParticleSpan> upload_game_particles(const ParticleSystem& fx, const Mat4& model) {
+    std::vector<ParticleSpan> spans;
+    std::vector<GVertex> vertices;
+    const auto right = norm({model.m[0], model.m[4], model.m[8]});
+    const auto up = norm({model.m[1], model.m[5], model.m[9]});
+    const auto normal = cross(up, right);
+    std::map<uint32_t, std::vector<const FxParticle*>> batches;
+    for (const auto& p : fx.particles) {
+        if (p.material < 0 || size_t(p.material) >= g_game_mats.size() ||
+            !g_game_mats[p.material].ok || !fx.emitters[p.emitter].hasPlane) continue;
+        batches[p.material].push_back(&p);
+    }
+    vertices.reserve(fx.particles.size() * 6);
+    for (const auto& [material, batch] : batches) {
+        spans.push_back({material, uint32_t(vertices.size()), uint32_t(6 * batch.size())});
+        for (auto* particle : batch) {
+            const auto q = fx.sprite(*particle);
+            const float c = std::cos(q.rotation), s = std::sin(q.rotation);
+            uint32_t color = 0;
+            for (int i = 0; i < 4; ++i)
+                color |= uint32_t(std::clamp(q.rgba[i], 0.f, 1.f) * 255.f + .5f) << (8 * i);
+            auto vertex = [&](float x, float y, float u, float v) {
+                GVertex a{};
+                const float dx = c*x - s*y, dy = s*x + c*y;
+                a.px = q.center.x + right.x*dx + up.x*dy;
+                a.py = q.center.y + right.y*dx + up.y*dy;
+                a.pz = q.center.z + right.z*dx + up.z*dy;
+                a.nx = normal.x; a.ny = normal.y; a.nz = normal.z;
+                a.rgba = color;
+                a.u = u; a.v = v;
+                a.uv1[0][0] = u + (q.nextU - q.u0);
+                a.uv1[0][1] = v + (q.nextV - q.v0);
+                a.uv1[1][0] = q.blend;
+                return a;
+            };
+            const auto a = vertex(-q.sx, -q.sy, q.u0, q.v1), b = vertex(q.sx, -q.sy, q.u1, q.v1);
+            const auto d = vertex(q.sx, q.sy, q.u1, q.v0), e = vertex(-q.sx, q.sy, q.u0, q.v0);
+            vertices.insert(vertices.end(), {a,b,d,a,d,e});
+        }
+    }
+    if (!uploadVertices(vertices)) return {};
+    return spans;
 }
 
 void render_particles(const Mat4& mvp) {
@@ -397,22 +501,8 @@ void render_particles(const Mat4& mvp) {
         }
         spans.push_back({-1, ls, (UINT)vtx.size() - ls});
     }
-    if (vtx.empty()) return;
-
-    // (re)alloc the dynamic VB
-    if (g_partVbCap < vtx.size()) {
-        g_partVb.Reset();
-        D3D11_BUFFER_DESC vbd{};
-        vbd.Usage = D3D11_USAGE_DYNAMIC; vbd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-        vbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        vbd.ByteWidth = (UINT)(vtx.size() * sizeof(PartVtx) * 3 / 2 + 256);
-        if (FAILED(g_dev->CreateBuffer(&vbd, nullptr, &g_partVb))) return;
-        g_partVbCap = vbd.ByteWidth / sizeof(PartVtx);
-    }
-    D3D11_MAPPED_SUBRESOURCE ms;
-    if (FAILED(g_ctx->Map(g_partVb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) return;
-    std::memcpy(ms.pData, vtx.data(), vtx.size() * sizeof(PartVtx));
-    g_ctx->Unmap(g_partVb.Get(), 0);
+    if (!uploadVertices(vtx)) return;
+    D3D11_MAPPED_SUBRESOURCE ms{};
     // upload mvp
     if (SUCCEEDED(g_ctx->Map(g_partCb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
         std::memcpy(ms.pData, mvp.m, 64); g_ctx->Unmap(g_partCb.Get(), 0);
@@ -422,10 +512,7 @@ void render_particles(const Mat4& mvp) {
     const float bf[4] = {0, 0, 0, 0};
     g_ctx->OMSetDepthStencilState(g_dssNoWrite.Get(), 0);
     g_ctx->RSSetState(g_rsSolid.Get());
-    UINT stride = sizeof(PartVtx), off = 0;
-    ID3D11Buffer* vbs[] = {g_partVb.Get()};
     g_ctx->IASetInputLayout(g_partIl.Get());
-    g_ctx->IASetVertexBuffers(0, 1, vbs, &stride, &off);
     g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     g_ctx->VSSetShader(g_partVs.Get(), nullptr, 0);
     g_ctx->PSSetShader(g_partPs.Get(), nullptr, 0);

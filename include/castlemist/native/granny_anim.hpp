@@ -35,6 +35,8 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <array>
+#include <span>
 
 namespace castlemist::granny {
 
@@ -83,11 +85,28 @@ struct Track {
     Curve sca;  // scaleshear (row-major 3x3)
 };
 
+// ANIM stores the destination and constant value outside the Granny blob.
+// Both indices are local to the clip. UINT32_MAX denotes an unkeyed value.
+struct VectorBinding {
+    enum class Kind { MaterialId, MaterialIndex, UV, Cloud };
+    Kind kind = Kind::MaterialId;
+    uint64_t target = 0;  // material, uvAnimId or cloud bone
+    uint32_t property = 0; // constant token or ModelTrackTypeData.type
+    uint32_t group = UINT32_MAX, track = UINT32_MAX;
+    std::array<float,4> initial{};
+};
+
+struct VectorTrack {
+    VectorBinding binding;
+    Curve curve;
+};
+
 struct Anim {
     bool valid = false;
     std::string name;
     float duration = 0, timeStep = 0, oversampling = 1;
     std::vector<Track> tracks;
+    std::vector<VectorTrack> vectors;
 };
 
 // QuaternionCurveScaleOffsetTable (granny_quaternion_scaleoffset.cpp): 16 entries
@@ -141,6 +160,9 @@ inline void decodeCurve(const uint8_t* b, size_t n, size_t obj, int expectDim, C
     c.fmt    = b[obj];
     c.degree = b[obj + 1];
     c.dim    = expectDim;
+    auto fits = [n](size_t start, size_t count, size_t stride) {
+        return start && start <= n && count <= (n - start) / stride;
+    };
 
     auto readKnotsU = [&](size_t knotPtr, int knotCount, int bytes, float knotScale) {
         c.knots.reserve(knotCount);
@@ -157,6 +179,7 @@ inline void decodeCurve(const uint8_t* b, size_t n, size_t obj, int expectDim, C
     case F_Constant32f: {
         uint32_t cnt = u32(b, n, obj + 4);
         size_t ctrls = u32(b, n, obj + 8);
+        if (cnt > 9 || !fits(ctrls, cnt, 4)) return;
         c.dim = (int)cnt ? (int)cnt : expectDim;
         c.knots.push_back(0.0f);
         for (uint32_t i = 0; i < cnt; ++i) c.controls.push_back(f32(b, n, ctrls + 4*i));
@@ -177,6 +200,7 @@ inline void decodeCurve(const uint8_t* b, size_t n, size_t obj, int expectDim, C
         size_t   kp = u32(b, n, obj + 8);
         uint32_t cc = u32(b, n, obj + 8 + p);
         size_t   cp = u32(b, n, obj + 12 + p);
+        if (!kc || !fits(kp, kc, 4) || !fits(cp, cc, 4) || cc % kc || cc / kc > 9) return;
         int dim = kc ? (int)(cc / kc) : expectDim;
         c.dim = dim ? dim : expectDim;
         for (uint32_t i = 0; i < kc; ++i) c.knots.push_back(f32(b, n, kp + 4*i));
@@ -187,6 +211,7 @@ inline void decodeCurve(const uint8_t* b, size_t n, size_t obj, int expectDim, C
         int dim = (int16_t)u16(b, n, obj + 2);
         uint32_t cc = u32(b, n, obj + 4);
         size_t   cp = u32(b, n, obj + 8);
+        if (dim < 0 || dim > 9 || !fits(cp, cc, 4)) return;
         c.dim = dim ? dim : expectDim;
         c.keyframed = true;
         for (uint32_t i = 0; i < cc; ++i) c.controls.push_back(f32(b, n, cp + 4*i));
@@ -203,6 +228,7 @@ inline void decodeCurve(const uint8_t* b, size_t n, size_t obj, int expectDim, C
         size_t soPtr = u32(b, n, obj + 8);
         int kcc = (int)u32(b, n, obj + 8 + p);
         size_t kcPtr = u32(b, n, obj + 12 + p);
+        if (soc < 2 || soc > 18 || soc % 2 || !fits(soPtr, soc, 4) || !fits(kcPtr, kcc, bytes)) return;
         int dim = soc / 2; if (dim <= 0) dim = expectDim;
         c.dim = dim;
         int knotCount = kcc / (1 + dim);
@@ -229,6 +255,7 @@ inline void decodeCurve(const uint8_t* b, size_t n, size_t obj, int expectDim, C
         float of[3] = { f32(b,n,obj+16), f32(b,n,obj+20), f32(b,n,obj+24) };
         int kcc = (int)u32(b, n, obj + 28);
         size_t kcPtr = u32(b, n, obj + 32);
+        if (!fits(kcPtr, kcc, bytes)) return;
         c.dim = 3;
         int knotCount = kcc / 4; // KC + KC*3
         readKnotsU(kcPtr, knotCount, bytes, knotScale);
@@ -253,6 +280,7 @@ inline void decodeCurve(const uint8_t* b, size_t n, size_t obj, int expectDim, C
         float knotScale = (oneOverKnotScale != 0.0f) ? 1.0f / oneOverKnotScale : 0.0f;
         int kcc = (int)u32(b, n, obj + 8);
         size_t kcPtr = u32(b, n, obj + 12);
+        if (!fits(kcPtr, kcc, bytes)) return;
         c.dim = 4;
         int knotCount = kcc >> 2; // KC + KC*3
         readKnotsU(kcPtr, knotCount, bytes, knotScale);
@@ -314,6 +342,7 @@ inline void decodeCurve(const uint8_t* b, size_t n, size_t obj, int expectDim, C
         float coffset = f32(b, n, obj + 8);
         int kcc = (int)u32(b, n, obj + 12);
         size_t kcPtr = u32(b, n, obj + 16);
+        if (!fits(kcPtr, kcc, bytes)) return;
         c.dim = 9;
         int knotCount = kcc / 2; // KC + KC
         readKnotsU(kcPtr, knotCount, bytes, knotScale);
@@ -338,6 +367,7 @@ inline void decodeCurve(const uint8_t* b, size_t n, size_t obj, int expectDim, C
         float of[3] = { f32(b,n,obj+16), f32(b,n,obj+20), f32(b,n,obj+24) };
         int kcc = (int)u32(b, n, obj + 28);
         size_t kcPtr = u32(b, n, obj + 32);
+        if (!fits(kcPtr, kcc, bytes)) return;
         c.dim = 9;
         int knotCount = kcc / 4; // KC + KC*3
         readKnotsU(kcPtr, knotCount, bytes, knotScale);
@@ -367,6 +397,7 @@ inline void decodeCurve(const uint8_t* b, size_t n, size_t obj, int expectDim, C
         float of[3] = { f32(b,n,obj+16), f32(b,n,obj+20), f32(b,n,obj+24) };
         int kcc = (int)u32(b, n, obj + 28);
         size_t kcPtr = u32(b, n, obj + 32);
+        if (!fits(kcPtr, kcc, 4)) return;
         c.dim = 3;
         int knotCount = kcc / 2;
         for (int i = 0; i < knotCount; ++i) c.knots.push_back(f32(b, n, kcPtr + 4*i));
@@ -385,6 +416,7 @@ inline void decodeCurve(const uint8_t* b, size_t n, size_t obj, int expectDim, C
         float of[3] = { f32(b,n,obj+16), f32(b,n,obj+20), f32(b,n,obj+24) };
         int kcc = (int)u32(b, n, obj + 28);
         size_t kcPtr = u32(b, n, obj + 32);
+        if (!fits(kcPtr, kcc, bytes)) return;
         c.dim = 3;
         int knotCount = kcc / 2; // KC + KC
         readKnotsU(kcPtr, knotCount, bytes, knotScale);
@@ -468,18 +500,24 @@ inline void coefficients(int d, const float* ti, float t, float* ci) {
 // every struct offset past a pointer scales with it. Passing the wrong width
 // makes Duration read the Name pointer's high dword (== 0 -> "0.0s") and the
 // TransformTracks stride wrong (== no tracks bound) -- the exact 64-bit failure.
-inline Anim parse(const uint8_t* b, size_t n, int ptrSize = 4) {
+inline Anim parse(const uint8_t* b, size_t n, int ptrSize = 4,
+                  std::span<const VectorBinding> bindings = {}) {
     using namespace detail;
     Anim a;
     const size_t p = (ptrSize == 8) ? 8 : 4;
-    if (!b || n < 3*p + 4) return a;
+    if (!b || n < 2*p + 16) return a;
     a.name        = cstr(b, n, u32(b, n, 0));   // char* Name @0
     a.duration    = f32(b, n, p);               // real32 Duration @p
     a.timeStep    = f32(b, n, p + 4);           // real32 TimeStep @p+4
     a.oversampling= f32(b, n, p + 8);           // real32 Oversampling @p+8
     uint32_t tgc  = u32(b, n, p + 12);          // int32 TrackGroupCount @p+12
     size_t tgs    = u32(b, n, p + 16);          // track_group** TrackGroups @p+16
-    if (!tgc || !tgs) return a;
+    // Weather and state clips can be named, timed animations with no
+    // track groups (e.g. base 63148 Rain). ANIM can still supply constants.
+    if (!tgc) {
+        if (tgs || a.name.empty() || !std::isfinite(a.duration) || a.duration < 0 ||
+            !std::isfinite(a.timeStep) || a.timeStep <= 0) return a;
+    } else if (!tgs || tgs > n || tgc > (n - tgs) / p) return a;
 
     // Collect transform tracks from every track group (GW2 puts the merged
     // skeletal tracks in group 0 "(merged)"; other groups hold vector tracks).
@@ -507,12 +545,33 @@ inline Anim parse(const uint8_t* b, size_t n, int ptrSize = 4) {
         c.keyframed = false;  // now a normal degree-0 spline; sampled by time.
     };
 
-    for (uint32_t g = 0; g < tgc && g < 64; ++g) {
+    // Read only the vectors referenced by this animation. Visibility and
+    // skeletal tracks can share these groups and must not shift the indices.
+    for (const auto& binding : bindings) {
+        VectorTrack& vector = a.vectors.emplace_back();
+        vector.binding = binding;
+        if (binding.group >= tgc) continue;
+        const size_t group = u32(b, n, tgs + p * binding.group);
+        if (!group || binding.track >= u32(b, n, group + p)) continue;
+        const size_t base = u32(b, n, group + p + 4);
+        // Name*, key, dimension, curve {type*, object*}, packed to four bytes.
+        const size_t stride = 3 * p + 8;
+        if (!base || base > n || binding.track >= (n - base) / stride) continue;
+        const size_t at = base + stride * binding.track;
+        const uint32_t dim = u32(b, n, at + p + 4);
+        const size_t obj = u32(b, n, at + 2 * p + 8);
+        if (dim < 1 || dim > 4 || !obj || obj >= n || b[obj] > F_D3K8uC8u) continue;
+        decodeCurve(b, n, obj, int(dim), vector.curve, int(p));
+        materializeKeyframed(vector.curve);
+        if (vector.curve.dim != int(dim)) vector.curve = {};
+    }
+
+    for (uint32_t g = 0; g < tgc && g < 65536; ++g) {
         size_t tg = u32(b, n, tgs + p*g);       // TrackGroups[g] (p-byte pointer)
         if (!tg) continue;
         uint32_t ttc = u32(b, n, tg + 2*p + 4);
         size_t   tt  = u32(b, n, tg + 2*p + 8);
-        if (!tt || !ttc) continue;
+        if (!tt || !ttc || tt > n || ttc > (n - tt) / STRIDE) continue;
         if (ttc > 65535) ttc = 65535;
         a.tracks.reserve(a.tracks.size() + ttc);
         for (uint32_t i = 0; i < ttc; ++i) {
@@ -536,12 +595,13 @@ inline Anim parse(const uint8_t* b, size_t n, int ptrSize = 4) {
 // (pos 0,0,0 / quat 0,0,0,1 / scaleshear identity); F_Identity leaves them untouched.
 // Faithful Granny 2.9 evaluation: degree-d B-spline over the dequantized knots, with
 // boundary-knot replication (no cross-clip looping) and quaternion continuity+normalize.
-inline void sample(const Curve& c, float t, float* out, int expectDim) {
+inline void sample(const Curve& c, float t, float* out, int expectDim, bool rotation = true) {
     using namespace detail;
     if (c.fmt == F_Identity || (c.knots.empty() && c.controls.empty())) return;
     int dim = c.dim ? c.dim : expectDim;
     int wdim = dim; // stride of stored controls
     int odim = std::min(dim, expectDim);
+    if (dim < 1 || dim > 9 || c.degree > 3 || c.knots.size() > c.controls.size() / dim) return;
 
     // Note: DaKeyframes32f is converted to a degree-0 spline (uniform knots at
     // i*TimeStep) in parse(), so it flows through the paths below like any curve.
@@ -579,7 +639,7 @@ inline void sample(const Curve& c, float t, float* out, int expectDim) {
         ti[j] = c.knots[idx];
         for (int k = 0; k < wdim; ++k) pi[j*wdim + k] = c.controls[(size_t)idx*wdim + k];
     }
-    if (wdim == 4) ensureQuatContinuity(pi, W); // quaternion continuity over window
+    if (rotation && wdim == 4) ensureQuatContinuity(pi, W);
 
     const float* tip = ti + d;
     const float* pip = pi + d*wdim;
@@ -591,11 +651,21 @@ inline void sample(const Curve& c, float t, float* out, int expectDim) {
         for (int e = 0; e <= d; ++e) acc += ci[e] * pip[(e - d)*wdim + k];
         res[k] = acc;
     }
-    if (wdim == 4) { // normalize quaternion
+    if (rotation && wdim == 4) { // normalize quaternion
         float len = std::sqrt(res[0]*res[0]+res[1]*res[1]+res[2]*res[2]+res[3]*res[3]);
         if (len > 1e-12f) { float inv = 1.0f/len; for (int k=0;k<4;++k) res[k]*=inv; }
     }
     for (int i = 0; i < odim; ++i) out[i] = res[i];
+}
+
+inline std::array<float,4> sampleVector(const VectorTrack& track, float time) {
+    auto value = track.binding.initial;
+    // A four-component material value is a linear vector, even for HDR
+    // colours and signed parameters. Quaternion normalization would lose both.
+    sample(track.curve, time, value.data(), 4, false);
+    for (size_t i = 0; i < value.size(); ++i)
+        if (!std::isfinite(value[i])) value[i] = std::isfinite(track.binding.initial[i]) ? track.binding.initial[i] : 0;
+    return value;
 }
 
 } // namespace castlemist::granny

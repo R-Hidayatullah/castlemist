@@ -256,8 +256,7 @@ struct Draw {
     bool visible = true;
     uint64_t visBone = 0;
     bool particles = false;
-    bool particleNoise = false;
-    bool unmaskedBacklight = false;
+    mdl::MaterialTarget target;
     bool samplesScene = false;
     uint32_t sortLayer = 0, sortOrder = 0;
     std::map<uint32_t, std::optional<Vec4>> matConsts;
@@ -318,10 +317,8 @@ struct Part {
     render::ParticleSystem effects;
     mdl::VisibilityBank visibility;
     mdl::MeshOverrides overrides;
-    bool effectsStarted = false;
     std::vector<Draw> draws;
     std::map<std::pair<uint32_t, bool>, bgfx::TextureHandle> texByFileId;
-    std::vector<uint16_t> whiteTextures;
     bgfx::TextureHandle atlas[3] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
     // Rebuild skin tones from original pixels even after repeated changes.
     std::vector<uint8_t> diffuse;
@@ -401,24 +398,8 @@ struct State {
     /// castlemist::render's g_dist, so zoom feels the same in both views.
     float distMul = 3.0f;
 
-    /// Draw every surface two-sided instead of honouring the effect's cull bits.
-    ///
-    /// The client decides this per surface, from the runtime material word's
-    /// 0x4000 bit, and that word cannot be rebuilt from the archive yet (see the
-    /// note at the `surf.materialFlags` assignment in setModel). With it stuck at
-    /// zero NOTHING is two-sided, so every effect's cull applies -- and since
-    /// `shaderPassFlags` bit 0 is set on essentially every GW2 effect, that is
-    /// CULL_CCW everywhere. GW2 armour is full of single-sided sheet geometry
-    /// (capes, tabards, skirts, loincloths, hair cards), and a sheet whose back
-    /// faces are culled simply is not there from the other side: orbit under a
-    /// character and the underside of the skirt or cape vanishes.
-    ///
-    /// Defaulting this on is the lesser error. Drawing a genuinely single-sided
-    /// surface two-sided costs some fill rate and can show interior facets;
-    /// culling a genuinely two-sided one deletes geometry outright, and a
-    /// reference view you cannot orbit under is not much of a reference. Toggle
-    /// it off (middle-click the surface) for true 1:1 culling.
-    bool forceTwoSided = true;
+    // The inspection override is opt-in. Otherwise keep each AMAT cull mode.
+    bool forceTwoSided = false;
 
     /// @name Animation
     /// @{
@@ -588,45 +569,6 @@ bgfx::TextureHandle uploadRgba(int width, int height, bool mipped, uint64_t flag
     return handle;
 }
 
-// Standalone models have no map reflection probe. Approximate a studio
-// using the preview's key and backlight. Metals sample (rgb / a)^2 from
-// this cube, while skin also samples raw RGB in the roughest mips.
-bgfx::TextureHandle studioReflections() {
-    constexpr uint16_t size = 64;
-    auto cube = bgfx::createTextureCube(size, true, 1, bgfx::TextureFormat::RGBA8);
-    if (!bgfx::isValid(cube)) return cube;
-    const auto& key = kEngineUniforms.at("shSun");
-    const auto& rim = kEngineUniforms.at("BacklightDirection");
-    const auto& colour = kEngineUniforms.at("shSunColor");
-    const float peak = std::max({colour.v[0], colour.v[1], colour.v[2]});
-    for (uint8_t face = 0; face < 6; ++face) {
-        uint8_t mip = 0;
-        for (uint16_t n = size; n; n /= 2, ++mip) {
-            const auto* data = bgfx::alloc(4 * n * n);
-            auto* dst = data->data;
-            const float sharpness = float(n) / size;
-            for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
-                const float u = (2*x + 1.0f) / n - 1, v = (2*y + 1.0f) / n - 1;
-                const render::Vec3 faces[] = {{1,-v,-u}, {-1,-v,u}, {u,1,v},
-                                              {u,-1,-v}, {u,-v,1}, {-u,-v,-1}};
-                const auto dir = render::norm(faces[face]);
-                auto reflection = [&](const Vec4& light) {
-                    float d = render::dot(dir, {light.v[0], light.v[1], light.v[2]});
-                    return sharpness * std::pow(std::max(0.0f, d), 48.0f * sharpness);
-                };
-                const float direct = reflection(key), back = reflection(rim);
-                const float fill = 0.25f + sharpness * (0.15f + 0.25f * dir.y);
-                const float scale = std::max(1.0f, fill + direct * peak + back);
-                for (int c = 0; c < 3; ++c)
-                    *dst++ = uint8_t(255 * (fill + direct * colour.v[c] + back) / scale);
-                *dst++ = uint8_t(255 / scale);
-            }
-            bgfx::updateTextureCube(cube, 0, face, mip, 0, 0, n, n, data);
-        }
-    }
-    return cube;
-}
-
 /// Model -> render space. GW2 authors Z-up; the view is Y-up. Doing the change
 /// of basis once, in the world matrix, hands the shader geometry already in the
 /// renderer's space.
@@ -704,7 +646,11 @@ bool initialize(HWND target_window) {
         mem->data[0] = mem->data[1] = mem->data[2] = 255; mem->data[3] = 255;
         g.texWhite = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0, mem);
 
-        g.texCube = studioReflections();
+        // No map probe in an isolated model. Bind a neutral cube without
+        // painting highlights onto the material or clamping its gain.
+        constexpr uint32_t neutral[6] = {0xff404040,0xff404040,0xff404040,0xff404040,0xff404040,0xff404040};
+        g.texCube = bgfx::createTextureCube(1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                            bgfx::copy(neutral, sizeof(neutral)));
     }
 
     bx::mtxIdentity(g.rot);
@@ -857,6 +803,7 @@ int current_animation() { return g.clipIndex; }
 
 void set_animation(int clip_index) {
     if (clip_index < -1 || clip_index >= (int)g.clips.size()) clip_index = -1;
+    if (g.body) g.body->effects.restart();
     g.clipIndex = clip_index;
     g.animTime = 0.0f;
     g.lastTickMs = GetTickCount64();
@@ -878,8 +825,7 @@ void set_playing(bool playing) {
 bool is_playing() { return g.playing; }
 
 bool is_animating() {
-    return g.playing && g.clipIndex >= 0 && g.clipIndex < (int)g.clips.size() &&
-           !g.poseBones.empty();
+    return g.playing && g.clipIndex >= 0 && g.clipIndex < (int)g.clips.size();
 }
 
 const std::string& last_status() { return g.status; }
@@ -963,8 +909,6 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                 const auto& t = source.texture;
                 auto im = castlemist::atex::decode(t, 0);
                 if (im.width > 0 && im.height > 0) {
-                    const bool white = im.width <= 4 && im.height <= 4 && !tint &&
-                        std::all_of(im.rgba.begin(), im.rgba.end(), [](uint8_t v) { return v == 255; });
                     h = uploadRgba(im.width, im.height, true, kAssetSamplerFlags,
                                    [&](size_t level, int width, int height) {
                         if (level == 0) {
@@ -977,7 +921,6 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                         return mip.width == width && mip.height == height
                                    ? std::move(mip.rgba) : std::vector<uint8_t>{};
                     });
-                    if (white && bgfx::isValid(h)) part.whiteTextures.push_back(h.idx);
                     if (diffuse && bgfx::isValid(h)) part.colorable = true;
                 }
                 trace("  texture file %u row %zu ATEX %s %dx%d stored mips %zu linear RGBA8\n",
@@ -997,7 +940,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
 
     // Opaque render mode -- a render-mode token, not a material id, and the one
     // the paper-doll writes when not fading.
-    const uint64_t effectToken = 0x914C6A8A883B1EEull;
+    const uint64_t effectToken = mdl::kAmatOpaqueEffectToken;
     const int maxQuality = 4;
 
     std::map<uint32_t, AmatPackage> amatByMaterial;
@@ -1013,12 +956,13 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
             std::copy_n(rig.bones[i].worldPos, 3, fx.joints[i].pos);
         extract::copy_effects(model.effects, rig, fx);
         part.effects.init(fx);
+        part.effects.gameShaders = true;
         part.effects.addSurface(model.meshes);
         for (const auto& c : fx.clouds) {
             if (std::any_of(clouds.begin(), clouds.end(),
                             [&](const auto& g) { return g.materialIndex == c.materialIndex; })) continue;
             if (std::none_of(c.emitterIndices.begin(), c.emitterIndices.end(), [&](uint32_t i) {
-                return i < fx.emitters.size() && fx.emitters[i].hasPlane && fx.emitters[i].spawnPeriod > 0;
+                return i < fx.emitters.size() && fx.emitters[i].hasPlane;
             })) continue;
             clouds.emplace_back().materialIndex = c.materialIndex;
         }
@@ -1168,6 +1112,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
         d.sortLayer = mat->sortLayer;
         d.sortOrder = mat->sortOrder;
         d.materialIndex = gs.materialIndex;
+        d.target = mat->animationTarget();
         d.program = bgfx::createProgram(vsh, fsh, true);
         if (!bgfx::isValid(d.program)) { skip("program creation failed"); continue; }
 
@@ -1185,6 +1130,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
         const bool screenSpace = hasUniform("ScreenDims") && hasUniform("TexelOffset");
         // Bind the reflected register, including addressing/filter flags per
         // use. One cached texture can be clamped in one draw and tiled in another.
+        bool missingInput = false;
         auto bindStage = [&](const char* stage, const AmatShaderBinary& bin,
                              const std::vector<BgfxBlobUniform>& uniforms) {
             for (const auto& u : uniforms) {
@@ -1197,6 +1143,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                 uint32_t flags = 0;
                 if (it == bin.samplers.end()) {
                     ++part.missingTextures;
+                    missingInput = true;
                     trace("  %s unresolved sampler %s slot %u (white)\n", stage, u.name.c_str(), slot);
                 } else {
                     const auto& s = *it;
@@ -1219,18 +1166,13 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                             ++part.missingTextures;
                             trace("  missing atlas token 0x%llX\n", (unsigned long long)tex.blitId);
                         }
+                        missingInput |= h.idx == g.texWhite.idx;
                         trace("  %s slot %u material index %u file %u%s sampler 0x%X\n", stage, slot,
                               s.textureIndex, fileId, h.idx == g.texWhite.idx ? " (white stand-in)" : "", flags);
                         if (stage[0] == 'P') {
                             if (channel == 0 || (channel < 0 && s.textureIndex == 0)) d.diffuse = h;
                             if (channel == 1) d.normal = h;
                         }
-                        // Skin shaders multiply the backlight by the green
-                        // channel of the last mask (after specular or glow).
-                        if (stage[0] == 'P' && (slot == 3 || slot == 4) &&
-                            s.textureIndex + 1 == mat->textures.size() && hasUniform("BacklightColor"))
-                            d.unmaskedBacklight = h.idx == g.texWhite.idx ||
-                                std::find(part.whiteTextures.begin(), part.whiteTextures.end(), h.idx) != part.whiteTextures.end();
                     } else {
                         if (screenSpace && s.textureIndex == 35 && slot == 12) {
                             if (!bgfx::isValid(g.texFarDepth))
@@ -1249,7 +1191,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                         }
                         trace("  %s slot %u global %u %s sampler 0x%X\n", stage, slot, s.textureIndex,
                               d.samplesScene && slot == 14 ? "opaque scene" :
-                              h.idx == g.texCube.idx ? "studio cube" :
+                              h.idx == g.texCube.idx ? "neutral cube" :
                               h.idx == g.texFarDepth.idx ? "far depth" : "white 2D", flags);
                     }
                 }
@@ -1308,19 +1250,14 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
         if (skinned) d.boneSlots = std::move(boneSlots);
 
         if (particle) {
-            // Only draw textured, blended plane effects. A missing sprite
-            // would otherwise cover the model with solid white squares.
-            const bool sprite = std::any_of(d.textures.begin(), d.textures.end(), [](const auto& b) {
-                return b.slot == 0 && b.texture.idx != g.texWhite.idx;
-            });
-            if (!sprite || !(d.state & BGFX_STATE_BLEND_MASK)) {
+            // Refraction and masked planes need not blend or use slot 0.
+            // Suppress only draws with missing material inputs.
+            if (missingInput) {
                 bgfx::destroy(d.program);
+                skip("unresolved cloud texture");
                 continue;
             }
             d.particles = true;
-            d.particleNoise = hasUniform("scalep") && hasUniform("scaleb") &&
-                              std::any_of(d.vsU.begin(), d.vsU.end(),
-                                         [](const auto& u) { return u.name == "TexTransform3A"; });
             part.draws.push_back(std::move(d));
             continue;
         }
@@ -1550,36 +1487,20 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
     // valid ones matches ModelPreview's filter, which is what keeps clip
     // indices identical between this view and castlemist::render.
     //
-    // Skipped entirely without a rig. Decoding is not cheap -- a boss's ANIM
-    // chunk is 1.78 MB over 10 clips, and set_model runs on the UI thread inside
-    // WM_PAINT -- and with no bones there is nothing any of it could pose.
-    // Plenty of rigged-looking assets land here: an armour piece keeps its bone
-    // bindings but references no skeleton, because the character assembly
-    // supplies one at runtime.
-    //
-    // Before decoding, follow the model's external animation banks. A rigged
-    // MODL typically carries one static zeropose and names the files holding
-    // its actual locomotion in ModelFileAnimationBank.imports; skipping them is
-    // why a character used to load with a rig and nothing to play.
+    // Material, visibility and cloud animations also run on models with
+    // no skeleton. Keep the same bank ordering as build_model_preview.
     auto body = std::make_unique<Part>();
     body->visibility.rest = model.restVisibility();
-    if (!g.skel.bones.empty()) {
-        mdl::resolveAnimImports(model, tpl, [&](uint32_t fileId) {
-            std::vector<uint8_t> bytes;
-            uint32_t base = get_by_base_id(dat, fileId);
-            if (base && base - 1 < dat.mft_data_list.size()) bytes = decomp(dat, base - 1);
-            return bytes;
-        });
-        for (const mdl::AnimClip& c : model.anim.clips) {
-            if (c.rawGranny.empty()) continue;
-            castlemist::granny::Anim a =
-                castlemist::granny::parse(c.rawGranny.data(), c.rawGranny.size(), c.ptrSize);
-            if (a.valid) {
-                g.clips.push_back(std::move(a));
-                body->visibility.clips.push_back(c.visibility);
-                g.clipBank.push_back(c.bankFileId);
-            }
-        }
+    mdl::resolveAnimImports(model, tpl, [&](uint32_t fileId) {
+        const auto base = get_by_base_id(dat, fileId);
+        return base && base <= dat.mft_data_list.size() ? decomp(dat, base - 1) : std::vector<uint8_t>{};
+    });
+    for (const auto& c : model.anim.clips) {
+        auto clip = c.decode();
+        if (!clip.valid) continue;
+        g.clips.push_back(std::move(clip));
+        body->visibility.clips.push_back(c.visibility);
+        g.clipBank.push_back(c.bankFileId);
     }
 
     // Bounding sphere, for framing.
@@ -1766,7 +1687,7 @@ bool equip(Gw2Dat& dat, Slot slot, const Equipment& item, std::string& error) {
             // A weapon may have its own articulated rig and a looping held pose.
             for (const auto& c : model.anim.clips) {
                 if (c.rawGranny.empty()) continue;
-                auto clip = granny::parse(c.rawGranny.data(), c.rawGranny.size(), c.ptrSize);
+                auto clip = c.decode();
                 if (!clip.valid || !clip.name.starts_with(slot == Slot::Back ? "Stowed" : "Drawn")) continue;
                 part->clip = std::move(clip);
                 part->visibility.rest = c.visibility;
@@ -1874,16 +1795,11 @@ void advanceParticles(Part& part, float dt, float phase) {
     if (part.effects.clouds.empty()) return;
     if (!render::show_effects()) {
         part.effects.particles.clear();
-        part.effectsStarted = false;
         return;
     }
     part.effects.setPose(part.socket >= 0 ? part.pose : g.pose);
-    // Pre-roll in bounded steps so slower emitters appear on first paint.
-    if (!part.effectsStarted)
-        for (int i = 0; i < 3; ++i) part.effects.advance(0.4f, g.radius, activeVisibility(part), phase);
-    else
-        part.effects.advance(dt, g.radius, activeVisibility(part), phase);
-    part.effectsStarted = true;
+    const bool idle = &part == g.body.get() ? g.clipIndex < 0 : !part.clip.valid;
+    part.effects.advance(dt, g.radius, activeVisibility(part), phase, idle);
 }
 
 bool bindParticles(const render::ParticleSystem& fx, const Draw& draw, const float* world) {
@@ -1913,22 +1829,12 @@ bool bindParticles(const render::ParticleSystem& fx, const Draw& draw, const flo
     for (const auto& p : fx.particles) {
         if (!matches(p)) continue;
         auto q = fx.sprite(p);
-        // The scrolling noise plane uses the scale as a radius. UV0 still
-        // covers just one cell of its flame mask.
-        if (draw.particleNoise) { q.sx *= 2; q.sy *= 2; }
         auto center = bx::mul(bx::Vec3(q.center.x, q.center.y, q.center.z), world);
         float c = std::cos(q.rotation), s = std::sin(q.rotation);
         auto corner = [&](float x, float y, float u, float v) {
             Vertex vertex{center.x + c*x - s*y, center.y + s*x + c*y, center.z, 0, 0, -1,
                           q.rgba[0], q.rgba[1], q.rgba[2], q.rgba[3], u, v,
                           u + (q.nextU - q.u0), v + (q.nextV - q.v0), q.blend, 0, 0, 0};
-            if (draw.particleNoise) {
-                vertex.u1 = p.frameSeed;
-                vertex.v1 = 1 - p.frameSeed;
-                vertex.u2 = p.frameSeed;
-                vertex.u3 = p.frameSeed;
-                vertex.v3 = p.age;
-            }
             return vertex;
         };
         auto a = corner(-q.sx, -q.sy, q.u0, q.v1), b = corner(q.sx, -q.sy, q.u1, q.v1);
@@ -2065,9 +1971,10 @@ void render() {
     // the bind pose too: `InverseBind * BindWorld` is identity, so a bind-pose
     // slot must upload `world`, NOT identity.
     // ------------------------------------------------------------------
-    const bool posed = (g.clipIndex >= 0 && g.clipIndex < (int)g.clips.size() && !g.poseBones.empty());
+    const bool active = g.clipIndex >= 0 && g.clipIndex < int(g.clips.size());
+    const bool posed = active && !g.poseBones.empty();
     float phase = 0;
-    if (posed) {
+    if (active) {
         const castlemist::granny::Anim& clip = g.clips[g.clipIndex];
         if (g.playing) {
             if (g.lastTickMs != 0 && now > g.lastTickMs)
@@ -2083,7 +1990,10 @@ void render() {
             if (t < 0.0f) t += clip.duration;
             phase = t / clip.duration;
         }
-        castlemist::granny::composePose(g.poseBones, &clip, t, g.pose, &g.trackByName);
+        if (posed) granny::composePose(g.poseBones, &clip, t, g.pose, &g.trackByName);
+        if (g.body) g.body->effects.frame.update(&clip, t);
+    } else if (g.body) {
+        g.body->effects.frame.update(nullptr, 0);
     }
 
     if (!posed && (!g.parts.empty() || g.hasParticles)) granny::composePose(g.poseBones, nullptr, 0, g.pose);
@@ -2094,6 +2004,7 @@ void render() {
         if (p->clip.valid) {
             // The held item's visibility keys and skeleton use its own clip duration.
             const float t = p->clip.duration > 0 ? std::fmod(posed ? g.animTime : time, p->clip.duration) : 0;
+            p->effects.frame.update(&p->clip, t);
             p->phase = p->clip.duration > 0 ? t / p->clip.duration : 0;
             granny::composePose(p->bones, &p->clip, t, p->pose, &p->tracks);
             if (p->grip >= 0) {
@@ -2243,17 +2154,15 @@ void render() {
                         }
                     }
                 }
-                const auto mc = d.matConsts.find(u.constantToken);
-                if (u.type() == 2 && u.num <= 1 && mc != d.matConsts.end() && mc->second) {
-                    // With a solid white mask the offline reflection cube
-                    // fills the whole surface. Limit just this gain to unity
-                    // so values such as 10 don't clip all the skin detail.
-                    if (d.unmaskedBacklight && u.name == "blint" && mc->second->v[0] > 1) {
-                        Vec4 value = *mc->second;
-                        value.v[0] = 1;
-                        setVec4(value.v, "preview backlight");
+                if (u.type() == 2 && u.num <= 1) {
+                    auto value = part->effects.frame.uniform(d.target, u.constantToken, u.name);
+                    if (value) {
+                        setVec4(value->data(), "ANIM");
                         continue;
                     }
+                }
+                const auto mc = d.matConsts.find(u.constantToken);
+                if (u.type() == 2 && u.num <= 1 && mc != d.matConsts.end() && mc->second) {
                     setVec4(mc->second->v, "material");
                     continue;
                 }
@@ -2262,6 +2171,9 @@ void render() {
                     Vec4 value = eg->second;
                     // Shader uses the material programs with a neutral preview
                     // light. Game 1:1 keeps the measured paper-doll rig.
+                    // A standalone prop has no character backlight or its
+                    // shadow buffer. Keep the authored blint gain intact.
+                    if (g.race < 0 && u.name == "BacklightColor") value = {};
                     if (g.mode == CharacterMode::Shader) {
                         if (u.name == "shRed" || u.name == "shGreen" || u.name == "shBlue")
                             value = {{0, .13f, 0, .64f}};

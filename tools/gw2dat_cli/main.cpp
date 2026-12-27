@@ -963,14 +963,8 @@ void cmd_model(const Args& a) {
     emit(j);
 }
 
-// Scan a range of MODL entries and report which carry particle clouds / lights.
-// Survey how AMAT effect selection actually resolves across real models.
-//
-// Effect selection has two paths: the engine's own token rule, and the content
-// heuristic that runs when an AMAT offers no token match. Which one fires, and
-// how often, is not something to assume -- this walks real MODLs, resolves every
-// material to its AMAT the same way the renderer does, and reports the split
-// along with the structure counts that constrain how selection can work at all.
+// Resolve MODL materials with the renderer's AMAT technique and effect rules.
+// Count unresolved tokens separately so that missing passes stay visible.
 //
 //   gw2dat_cli matcensus --dat <Gw2.dat> --template <json> [--count N] [--step N]
 void cmd_matcensus(const Args& a) {
@@ -992,7 +986,7 @@ void cmd_matcensus(const Args& a) {
     // material token and so differs per material.
     std::map<uint32_t, std::vector<uint8_t>> amat_cache;
 
-    size_t models = 0, materials = 0, resolved = 0, byToken = 0, byHeuristic = 0;
+    size_t models = 0, materials = 0, resolved = 0, byToken = 0, unmatched = 0;
     size_t opaque = 0, blended = 0, noShader = 0, noAmat = 0;
     std::map<uint32_t, size_t> passHist, techHist;
     std::map<int, size_t> qualityHist;
@@ -1028,7 +1022,7 @@ void cmd_matcensus(const Args& a) {
             if (it->second.empty()) { ++noAmat; continue; }
 
             castlemist::model::AmatSet set;
-            try { set = castlemist::model::Extractor(it->second, tpl).extractAmat(m.token); }
+            try { set = castlemist::model::Extractor(it->second, tpl).extractAmat(); }
             catch (...) { ++noAmat; continue; }
             if (!set.error.empty()) { ++noAmat; continue; }
 
@@ -1036,7 +1030,7 @@ void cmd_matcensus(const Args& a) {
             techHist[set.techniqueCount]++;
             passHist[set.maxPassCount]++;
             qualityHist[set.selectedQuality]++;
-            if (set.tokenMatched) ++byToken; else ++byHeuristic;
+            if (set.tokenMatched) ++byToken; else ++unmatched;
             if (set.psIndex < 0) ++noShader;
             else if (castlemist::model::isBlendState(set.renderState)) ++blended;
             else ++opaque;
@@ -1050,7 +1044,7 @@ void cmd_matcensus(const Args& a) {
     j["materials"] = materials;
     j["resolved"] = resolved;
     j["unresolvableAmat"] = noAmat;
-    j["selection"] = {{"byEngineToken", byToken}, {"byHeuristic", byHeuristic},
+    j["selection"] = {{"byEngineToken", byToken}, {"byHeuristic", 0}, {"unmatched", unmatched},
                       {"tokenMatchPct", pct(byToken, resolved)}};
     // The calibration target: a real frame's material pass is ~82% blend-disabled.
     j["draw"] = {{"opaque", opaque}, {"blended", blended}, {"noShader", noShader},

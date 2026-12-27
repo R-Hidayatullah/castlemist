@@ -2,6 +2,7 @@
 /// @brief Bind pose, animated pose, the bone palette and the CPU skinning fallback.
 
 #include "detail/state.h"
+#include "detail/particles.h"
 
 #include "castlemist/native/granny_pose.hpp"
 
@@ -194,6 +195,8 @@ bool animation_has_motion(int i) {
     for (const castlemist::granny::Track& tr : g_clips[i].tracks)
         if (curve_has_motion(tr.ori) || curve_has_motion(tr.pos) || curve_has_motion(tr.sca))
             return true;
+    for (const auto& tr : g_clips[i].vectors)
+        if (curve_has_motion(tr.curve)) return true;
     return false;
 }
 int first_motion_animation() {
@@ -211,6 +214,7 @@ int current_animation() { return g_clip_index; }
 void set_animation(int clip_index) {
     if (clip_index < -1 || clip_index >= static_cast<int>(g_clips.size()))
         clip_index = -1;
+    restart_particles();
     g_clip_index = clip_index;
     g_anim_time = 0.0f;
     QueryPerformanceCounter(&g_qpc_last);

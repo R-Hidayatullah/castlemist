@@ -214,15 +214,10 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
                 for (int k = 0; k < 4; ++k) mat.tint[k] = v[k];
             }
         }
-        bool matIsEffect = mat.isEffect; // captured before the move below
-
-        // Real game shaders (bgfx DXBC from the material's AMAT), for the
-        // "Shader" render mode. Map props defer this until the user asks for
-        // the game shaders. Pass the effect
-        // flag so translucent materials pick the AMAT's transparent variant.
+        // Use the selected AMAT effect's own blend and depth flags.
         GameMaterial gm;
         if (want_game) {
-            gm = extract_game_material(dat, tpl, m, textures, matIsEffect);
+            gm = extract_game_material(dat, tpl, m, textures);
         }
         if (gm.ok) {
             for (const auto& uniform : gm.psUniforms) {
@@ -416,7 +411,7 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
     for (const auto& c : model.anim.clips) {
         out->animationTokens.push_back(c.token);
         if (!c.rawGranny.empty()) {
-            castlemist::granny::Anim clip = castlemist::granny::parse(c.rawGranny.data(), c.rawGranny.size(), c.ptrSize);
+            castlemist::granny::Anim clip = c.decode();
             if (clip.valid) {
                 out->animClips.push_back(std::move(clip));
                 out->visibility.clips.push_back(c.visibility);

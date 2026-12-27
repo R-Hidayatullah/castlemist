@@ -17,7 +17,6 @@ struct FxParticle {
     float dx = 0, dy = 0;         // half-size change per second
     float rot = 0, rotVel = 0;    // in-plane billboard rotation
     float c0[4] = {1,1,1,1}, c1[4] = {1,1,1,1}; // begin/end rgba
-    float frameSeed = 0;          // per-particle flipbook phase
     int   emitter = 0;            // index into emitters
     int   material = -1;          // cloud material index (-1 = procedural glow)
 };
@@ -35,6 +34,8 @@ struct Sprite {
 // A preview and each attached model have their own local emitter space,
 // clock and random sequence. Only the user effect settings are shared.
 struct ParticleSystem {
+    model::MaterialFrame frame;
+    bool gameShaders = false;
     std::vector<ParticleCloudCPU> clouds;
     std::vector<ParticleEmitterCPU> emitters;
     std::vector<int> emitterCloud;
@@ -48,7 +49,8 @@ struct ParticleSystem {
 
     void init(const ModelPreview& model);
     void setPose(std::span<const granny::PoseXform> pose);
-    void advance(float dt, float radius, const model::Visibility& visibility, float phase);
+    void restart();
+    void advance(float dt, float radius, const model::Visibility& visibility, float phase, bool idle = false);
     Sprite sprite(const FxParticle& p, float defaultIntensity = 1.0f) const;
 
     template<class Mesh>
@@ -91,5 +93,13 @@ private:
     float fxRandSym() { return fxRand01() * 2.0f - 1.0f; }
     float fxSample(const float r[2]) { return r[0] + fxRand01() * r[1]; }  // {base,span}
 };
+
+struct ParticleSpan {
+    uint32_t material, start, count;
+};
+
+const ParticleSystem& preview_particles();
+void restart_particles();
+std::vector<ParticleSpan> upload_game_particles(const ParticleSystem& fx, const Mat4& model);
 
 } // namespace castlemist::render

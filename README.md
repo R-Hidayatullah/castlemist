@@ -27,6 +27,31 @@ meshes get their own checkboxes. Manual choices carry across preview modes.
 **Reset parts** restores the current clip's visibility. Choosing another
 variant, animation or model also clears manual changes.
 
+### Checking model playback
+
+Choose **Game 1:1** to use the archive's AMAT shaders. Select a clip to
+play its skeletal, material, UV and particle tracks together. The
+[rendering notes](docs/research/bgfx-character.md) describe the offline
+lighting, unsupported effects and optional Direct3D frame tests.
+
+With the bgfx tools built, audit the archive against its current index
+and template from PowerShell. Adjust the game path for your installation.
+
+```powershell
+.\build\release\bin\gw2bgfx_audit.exe "C:\Games\Guild Wars 2\Gw2.dat" dumps/index/gw2_index.db dumps/packfile/gw2_packfile.json | Out-File -Encoding ascii build/model-audit.csv
+```
+
+See the [checked-in audit and follow-up list](docs/research/audit/).
+Each row includes the one-based base ID and up to two file IDs in archive
+browser order. An empty file ID field means no alias exists for that slot.
+Version `-1` means the
+chunk is absent. The audit checks decoded clips and vector curves, direct
+material and bank references, and three forward shader variants per AMAT.
+Exit code 1 indicates a failed check and 2 indicates a setup error.
+The `unmatched_*` columns flag tracks without a local target in the
+default material permutation or emitter list. Those columns and
+`mesh_emitters` are review items. A clean scan cannot establish visual parity.
+
 ## What it previews
 
 | | |

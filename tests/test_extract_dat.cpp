@@ -614,7 +614,21 @@ CM_TEST(dat, shader_variants_and_older_animation_bank) {
         const auto tree = reader.extractAmatTree();
         CHECK(!tree.shaders.empty());
         CHECK(!tree.techniques.empty());
-        CHECK_EQ(reader.extractAmat().shaders.size(), tree.shaders.size());
+        auto selected = reader.extractAmat();
+        CHECK_EQ(selected.shaders.size(), tree.shaders.size());
+        CHECK(selected.tokenMatched);
+        const auto& effects = tree.techniques.front().passes.at(0).effects;
+        auto find = [&](uint64_t token) {
+            return std::find_if(effects.begin(), effects.end(), [=](const auto& e) { return e.token == token; });
+        };
+        auto effect = find(castlemist::model::kAmatOpaqueEffectToken);
+        if (effect == effects.end()) effect = find(castlemist::model::kAmatDefaultEffectToken);
+        CHECK(effect != effects.end());
+        CHECK_EQ(selected.psIndex, int(effect->pixelShaderIndex));
+        CHECK_EQ(selected.passFlags, effect->shaderPassFlags);
+        CHECK_EQ(selected.renderState, effect->renderState);
+        CHECK(std::any_of(effect->vertexShaderVariants.begin(), effect->vertexShaderVariants.end(),
+                          [&](const auto& v) { return v.variant == 0 && int(v.vertexShaderIndex) == selected.vsIndex; }));
         CHECK(std::any_of(tree.shaders.begin(), tree.shaders.end(), [](const auto& s) {
             return !s.dx11Shader.data.empty();
         }));
@@ -625,6 +639,53 @@ CM_TEST(dat, shader_variants_and_older_animation_bank) {
     CHECK_EQ(model.anim.chunkVersion, 24);
     CHECK(!model.anim.clips.empty());
     CHECK(!model.anim.clips.front().rawGranny.empty());
+}
+
+CM_TEST(dat, weapon_glow_uses_the_selected_clips_material_id_and_curve) {
+    if (!ensure_template()) SKIP("no gw2_packfile.json struct template");
+    auto& dat = shared_dat();
+    if (dat.mft_data_list.size() < 317708) SKIP("weapon fixture absent");
+    auto data = castlemist::extract::decompress_by_index(dat, 317708-1);
+    if (!castlemist::core::is_packfile(data, "MODL")) SKIP("weapon fixture changed");
+    auto m = castlemist::model::Extractor(data, *castlemist::tpl::get()).extract();
+    CHECK(m.materials.size() > 8);
+    const auto target = m.materials[8].animationTarget();
+    CHECK_EQ(target.id, 51u);
+    using namespace castlemist;
+    model::MaterialFrame frame;
+    int checked = 0;
+    for (const auto& c : m.anim.clips) {
+        auto a = c.decode();
+        if (a.name != "StowedA" && a.name != "DrawnA" && a.name != "DrawingA") continue;
+        CHECK(a.valid);
+        CHECK_EQ(a.vectors.size(), 1u);
+        const auto token = a.vectors.front().binding.property;
+        CHECK(model::decodeToken23(token) == "glofade");
+        frame.update(&a, 0);
+        auto value = frame.uniform(target, token, "glofade");
+        CHECK(value.has_value());
+        if (a.name == "DrawingA") {
+            CHECK(!a.vectors.front().curve.controls.empty());
+            frame.update(&a, a.duration * .99f);
+            auto end = frame.uniform(target, token, "glofade");
+            CHECK(end && (*end)[0] > (*value)[0] + .1f);
+        } else CHECK_EQ((*value)[0], a.name == "DrawnA" ? .5f : 0.f);
+        ++checked;
+    }
+    CHECK_EQ(checked, 3);
+}
+
+CM_TEST(dat, named_weather_clips_can_have_zero_track_groups) {
+    if (!ensure_template()) SKIP("no gw2_packfile.json struct template");
+    auto& dat = shared_dat();
+    if (dat.mft_data_list.size() < 63148) SKIP("weather fixture absent");
+    auto data = castlemist::extract::decompress_by_index(dat, 63148-1);
+    if (!castlemist::core::is_packfile(data, "MODL")) SKIP("weather fixture changed");
+    auto m = castlemist::model::Extractor(data, *castlemist::tpl::get()).extract();
+    CHECK(std::any_of(m.anim.clips.begin(), m.anim.clips.end(), [](const auto& c) {
+        auto a = c.decode();
+        return a.valid && a.name == "rain" && a.tracks.empty();
+    }));
 }
 
 CM_TEST(dat, emote_table_and_imported_bank_match) {

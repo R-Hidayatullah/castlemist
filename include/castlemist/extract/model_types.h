@@ -10,7 +10,7 @@
 #include <memory>
 #include <vector>
 
-#include "castlemist/native/granny_anim.hpp"
+#include "castlemist/native/material_animation.h"
 #include "castlemist/native/model_visibility.h"
 
 /// @defgroup extract extract -- MFT entry to previewable payload
@@ -131,6 +131,7 @@ struct GameShaderUniform {
     int stage = 0;     ///< 0 vertex, 1/2 fragment/sampler.
     int byteOff = 0;   ///< Byte offset into the cbuffer (bgfx `reg` is a byte offset).
     int vec4s = 0;     ///< Register count; each register is one float4.
+    uint32_t token = 0;
 };
 
 /// @brief A texture binding resolved to a t#/s# register.
@@ -152,6 +153,7 @@ struct GameConstOverride {
 
 /// @brief Everything needed to render one submesh with the game's own shaders.
 struct GameMaterial {
+    castlemist::model::MaterialTarget target;
     uint32_t index = 0;                 ///< Matches ModelMaterialCPU::index.
     bool ok = false;                    ///< False = fall back to the reconstruction shader.
     std::vector<uint8_t> vsDXBC;        ///< Vertex shader bytecode.

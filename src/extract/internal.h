@@ -139,11 +139,10 @@ void parse_bgfx(const std::vector<uint8_t>& blob, std::vector<uint8_t>& dxbc,
 /// @param tpl        Struct template (`gw2_packfile.json`).
 /// @param m          The material to resolve.
 /// @param textures   Preview texture index for each material texture slot, or -1.
-/// @param effectHint True when the material was classified as an effect.
 /// @return A GameMaterial whose `ok` is false when no usable shaders were found.
 GameMaterial extract_game_material(Gw2Dat& dat, const nlohmann::json& tpl,
                                    const castlemist::model::Material& m,
-                                   std::span<const int> textures, bool effectHint);
+                                   std::span<const int> textures);
 
 // ------------------------------------------------------------ model preview --
 // model_preview.cpp

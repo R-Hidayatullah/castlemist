@@ -37,7 +37,7 @@ Seen while using the app. Add the `baseId` of a failing entry to each item.
 **Models and rendering**
 - [ ] Cloth does not work (data loads, but the result is not working) (baseId: )
 - [ ] Some models render too dark in Shader mode. Check the props on map baseId 182587.
-- [ ] Most effects do not work (baseId: )
+- [ ] Investigate missing effects using the [model audit](docs/research/audit/).
 - [ ] Some models have no name (baseId: )
 - [ ] Trigger model sound handlers in sync with animation events (manual cue playback works)
 - [ ] In-engine (3D) cinematics cannot be played (baseId: )
@@ -47,6 +47,26 @@ Seen while using the app. Add the `baseId` of a failing entry to each item.
 
 **Character creation**
 - [ ] UI looks wrong, for example the background image is not aligned
+
+## Model playback research
+
+Start with the [193 flagged files](docs/research/audit/model-followup.csv).
+Use [the full audit](docs/research/audit/model-audit.csv) to find both file IDs
+and compare other models using the same chunk versions.
+
+- [ ] Trace the blank MODL 67 impact cone at base 746778 (file 3374113).
+      Check visibility during `ImpactS` and resolve texture file 2478052.
+      This was a frame test finding outside the 193 flagged files.
+- [ ] Trace 2,709 cloud tracks across 20 files to emitter bones or shared
+      banks. Start with bases 556049 and 600314.
+- [ ] Check other material permutations and imported banks for 845 UV tracks
+      in 56 files and 25 material tracks in four files. Start with bases
+      85305 and 209893.
+- [ ] Implement and test mesh particles for 1,096 emitters across 113 files.
+      Start with base 318023. Check streaks and lightning separately.
+- [ ] Compare matched client and preview frames across MODL 65–70, ANIM
+      24–25 and AMAT BGFX 1–3. Check UV rotation, emission timing, glow,
+      reflections, depth and shadows with the same camera and clip time.
 
 ## UI/UX still to decode
 

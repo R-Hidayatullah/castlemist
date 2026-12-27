@@ -87,6 +87,7 @@ struct SubMesh {
 // reflection, DYNAMIC cbuffers refilled from a shared uniform map each frame,
 // and one SRV per PS sampler slot. Mirrors gw2gsviewer.cpp::MatGPU.
 struct GameMatGPU {
+    model::MaterialTarget target;
     ComPtr<ID3D11VertexShader> vs;
     ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11InputLayout> layout;
@@ -467,7 +468,7 @@ inline ComPtr<ID3D11PixelShader>       g_partPs;
 inline ComPtr<ID3D11InputLayout>       g_partIl;
 inline ComPtr<ID3D11Buffer>            g_partVb;          // dynamic, rebuilt each frame
 inline ComPtr<ID3D11Buffer>            g_partCb;          // mvp
-inline UINT                            g_partVbCap = 0;   // capacity in vertices
+inline UINT                            g_partVbCap = 0;   // bytes shared by both particle vertex formats
 inline ComPtr<ID3D11BlendState>        g_blendAdd;        // additive (glow)
 inline ComPtr<ID3D11ShaderResourceView> g_softDisc;       // procedural soft radial sprite
 

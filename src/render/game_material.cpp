@@ -296,6 +296,8 @@ void setup_game_uniforms() {
     if (const char* e = std::getenv("GW2_LIGHT")) { double v = std::atof(e); if (v > 0.01) lit = static_cast<float>(v); }
     put("TexTransform0A", {1, 0, 0, 0}); put("TexTransform0B", {0, 1, 0, 0});
     put("TexTransform1A", {1, 0, 0, 0}); put("TexTransform1B", {0, 1, 0, 0});
+    put("TexTransform2A", {1, 0, 0, 0}); put("TexTransform2B", {0, 1, 0, 0});
+    put("TexTransform3A", {1, 0, 0, 0}); put("TexTransform3B", {0, 1, 0, 0});
     // `LightBuffer` is NOT a scalar -- it is the engine's shared range-compression
     // constant VECTOR, and each lane means something different. Measured identical in
     // every material cbuffer of the capture (sample1 eid 1650 cb0[0], and the light
@@ -408,6 +410,7 @@ static bool build_one_game_mat(const GameMaterial& c, const ModelPreview& model,
                                         &g.layout)))
         return false;
 
+    g.target = c.target;
     g.vsU = c.vsUniforms; g.psU = c.psUniforms; g.vsCB = c.vsConstBuf; g.psCB = c.psConstBuf;
     g.vsConsts = c.vsConsts; g.psConsts = c.psConsts;
     g.vcb = game_build_cb(g.vsU, g.vsCB, g_game_vals, g.vsConsts);

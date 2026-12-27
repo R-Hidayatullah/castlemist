@@ -102,6 +102,10 @@ if (CASTLEMIST_HAVE_BGFX)
         SOURCES viewer/gw2bgfx/probe.cpp
         DEPS    gw2bgfx_core castlemist::format castlemist::native castlemist::extract ext::json)
 
+    castlemist_add_tool(gw2bgfx_audit
+        SOURCES viewer/gw2bgfx/audit.cpp
+        DEPS    gw2bgfx_core castlemist::core castlemist::native ext::json ext::sqlite)
+
     # gw2bgfx_viewer -- the renderer itself.
     castlemist_add_tool(gw2bgfx_viewer
         SOURCES viewer/gw2bgfx/viewer.cpp

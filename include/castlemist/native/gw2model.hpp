@@ -16,6 +16,7 @@
 #define GW2MODEL_HPP
 
 #include "model_visibility.h"
+#include "material_animation.h"
 #include "packfile_schema.hpp"
 
 #include <cstdint>
@@ -140,6 +141,7 @@ struct MatTexture {
     uint32_t flags = 0;     // textureFlags
     uint8_t  uvIndex = 0;   // uvPSInputIndex (which UV channel)
     uint64_t blitId = 0;    // runtime texture atlas token when filename is null
+    uint32_t uvAnimId = 0;
 };
 struct MatConstant {
     uint32_t name = 0;      // token32 hash of the constant name
@@ -147,18 +149,21 @@ struct MatConstant {
 };
 struct Material {
     uint32_t index = 0;
-    // The material's own token64 -- the key the engine matches against
-    // AmatEffectV1::token to choose which shader in the AMAT draws this material
-    // (sub_140BFAD20, passed as `materialToken64` from the draw object at +64).
-    // Without it, effect selection has to guess from shader content.
+    // File token. The renderer selects AMAT effects by runtime render mode.
     uint64_t token = 0;
-    uint32_t materialId = 0;    // selects the built-in shader (0..57) or 58=custom
+    uint32_t materialId = 0;    // ModelMatConstAnim.materialId within this model
     uint32_t materialFile = 0;  // fileId of the material's .amat/GRMT file (0 if none)
     uint32_t materialFlags = 0;
     uint32_t sortOrder = 0;     // draw/render order
     uint32_t sortLayer = 0;     // transparent/sort hint
     std::vector<MatTexture> textures;
     std::vector<MatConstant> constants;
+    MaterialTarget animationTarget() const {
+        MaterialTarget result{index, materialId, {}};
+        for (const auto& t : textures)
+            if (t.uvAnimId && t.uvAnimId != UINT32_MAX) result.uv.push_back({t.uvAnimId, t.uvIndex});
+        return result;
+    }
     // convenience: just the fileIds, file order
     std::vector<uint32_t> textureFileIds() const {
         std::vector<uint32_t> v; for (auto& t : textures) v.push_back(t.fileId); return v;
@@ -201,6 +206,11 @@ struct AnimClip {
     size_t grannyFileOffset = 0;      // absolute offset of rawGranny[0] within the packfile
     int ptrSize = 4;                  // blob pointer width (4=32-bit packfile, 8=64-bit)
     uint32_t bankFileId = 0;          // 0 = this file's own bank; else the imported file it came from
+    std::vector<granny::VectorBinding> vectors;
+
+    granny::Anim decode() const {
+        return granny::parse(rawGranny.data(), rawGranny.size(), ptrSize, vectors);
+    }
 };
 
 // One entry of ModelFileAnimationBank.imports -- the geometry<->animation link.
@@ -379,11 +389,8 @@ struct AmatShader {
     bool isPixel = false;
     std::vector<uint8_t> dxbc;  // bgfx VSH/FSH blob (contains DXBC)
     std::vector<AmatSamplerBind> samplers;
-    // Ordered list of material-constant name tokens (AmatShaderConstant.token,
-    // token32). Same order as the shader's material-constant uniforms in the bgfx
-    // uniform table, so index i pairs constantTokens[i] <-> the i-th non-global
-    // uniform. A MODL MatConstant whose token matches one of these binds its value
-    // to that uniform (no name-hash needed: token-to-token match).
+    // AMAT stores one token per non-sampler uniform in the bgfx table,
+    // including engine globals. MODL and ANIM values bind by token.
     std::vector<uint32_t> constantTokens;
 
     // ---- role classification (filled by classifyShader) --------------------
@@ -407,11 +414,9 @@ struct AmatShader {
     bool alphaIsConstant = false;
 };
 struct AmatSet {
-    int vsIndex = -1, psIndex = -1;      // best OPAQUE colour effect
-    uint64_t renderState = 0;            // bgfx 64-bit state word of the picked opaque effect
-    uint32_t passFlags = 0;              // shaderPassFlags of the picked opaque effect
-    // best BLENDED colour effect, if the AMAT defines one whose renderState carries
-    // real blend bits (see isBlendState).
+    int vsIndex = -1, psIndex = -1; // pass-zero colour pair
+    uint64_t renderState = 0;
+    uint32_t passFlags = 0;
     bool hasTrans = false;
     int transVsIndex = -1, transPsIndex = -1;
     uint64_t transRenderState = 0;
@@ -424,11 +429,7 @@ struct AmatSet {
     // GLOSS map in alpha, and punching those full of holes corrupts the light buffer.
     bool prepassCutout = false;
     bool hasPrepass = false;             // a normal-prepass shader was found at all
-    /// @brief The effect was chosen by the engine's token rule, not by heuristic.
-    ///
-    /// False means this AMAT offered no effect matching the material's token, the
-    /// remap chain, or the default -- so the content heuristic picked instead.
-    /// Tracking it is what makes "how often are we still guessing?" measurable.
+    /// True if pass zero had an effect for the requested mode or its fallback.
     bool tokenMatched = false;
     /// @name Structure counts (for surveying the archive, not for rendering)
     /// @{
@@ -442,15 +443,8 @@ struct AmatSet {
 
 // --- AMAT, whole tree ------------------------------------------------------
 //
-// `AmatSet` above is a *decision*: it walks the tree and hands back one
-// vs/ps pair chosen by content heuristics. That is the right shape for the
-// reconstruction renderer, which has no material token to work with.
-//
-// `AmatTree` is the tree itself, unflattened, so a renderer that DOES have the
-// MODL material's token can run the engine's own selection over it -- technique
-// by quality, effect by token64 with the remap chain, vertex shader by the
-// mesh-derived variant id. See docs/research/gw2-amat-draw-state.md and
-// tools/viewer/gw2bgfx.
+// AmatSet is the CPU-skinned preview's pass-zero selection. AmatTree also
+// retains the other passes and vertex variants used by the bgfx renderer.
 //
 // Field names and nesting are the packfile schema's; the layouts were
 // cross-checked against the runtime structs the client indexes (AmatEffectV1 is
@@ -589,14 +583,9 @@ inline bool blendReadsSrcAlpha(uint64_t st) {
 // `sub_140BFAD20` (BgfxShader.cpp ~1069-1200) picks the effect inside
 // `techniques[quality].passes[passIdx]` by looking its **token** up
 // (`sub_140BF4630(pass, token, &idx)`) -- never by sampler count or shader
-// content. The token comes from the draw object at +64, which is
-// `ModelMaterialDataV*::token`.
-//
-// A token that is not present in the pass falls through a hardcoded remap chain
-// and finally to the default below. That default is not a rare edge case: in
-// every AMAT sampled it is `effects[0]`, and on AMAT 19896 it resolves to
-// pixelShaderIndex 3 -- independently confirmed as that material's real colour
-// shader. So honouring the default alone already beats guessing.
+// content. Runtime selection uses the current render mode. The paper-doll
+// uses opaque at full opacity, with the default as a pass-zero fallback.
+inline constexpr uint64_t kAmatOpaqueEffectToken = 0x914C6A8A883B1EEull;
 inline constexpr uint64_t kAmatDefaultEffectToken = 183330ull;
 
 /// @brief Decode a base-23 packed GW2 token32 to its lowercase name.
@@ -1304,294 +1293,62 @@ public:
         return out;
     }
 
-    // Walk the BGFX chunk (AmatMaterialV*) of an AMAT packfile: extract every
-    // shader's DXBC + sampler bindings, then resolve the effect that draws this
-    // material to its vertex+pixel shader pair -- by the engine's token rule
-    // where the AMAT allows it, else by shader content.
-    /// @brief Resolve an AMAT to the shader pair that draws one material.
-    /// @param materialToken `ModelMaterialDataV*::token` -- the key the engine
-    ///        matches against `AmatEffectV1::token`. 0 = unknown, which still
-    ///        tries the engine's default token before any heuristic.
-    AmatSet extractAmat(uint64_t materialToken = 0) {
+    // The D3D preview CPU-skins into unpacked vertices, so its vertex
+    // variant is always 0. Like Game 1:1, request the paper-doll render
+    // mode in pass zero of the first technique (maximum quality cap).
+    AmatSet extractAmat(uint64_t mode = kAmatOpaqueEffectToken) {
         AmatSet out;
-        std::string root; uint16_t ver = 0;
-        size_t bgfx = findChunk("BGFX", &root, &ver);
-        if (!bgfx || root.empty()) { out.error = "no BGFX chunk / schema"; return out; }
-        size_t off; json fj;
-
-        // shaders[] (inline AmatShaderV*)
-        if (fieldOffset(root, "shaders", off, fj)) {
-            uint32_t n = 0; size_t base = arrayAt(bgfx + off, n);
-            std::string shType = fj["element"].value("struct", std::string());
-            int shSize = typeSize(shType);
-            for (uint32_t i = 0; base && i < n; ++i) {
-                size_t se = base + (size_t)i * shSize;
-                AmatShader sh;
-                size_t o; json f;
-                if (fieldOffset(shType, "isPixelShader", o, f)) sh.isPixel = rd32(se + o) != 0;
-                if (fieldOffset(shType, "dx11Shader", o, f)) {
-                    std::string bin = f.value("type", std::string());
-                    size_t bs = se + o, o2; json f2;
-                    if (fieldOffset(bin, "data", o2, f2)) {
-                        uint32_t dn = 0; size_t db = arrayAt(bs + o2, dn);
-                        if (db && dn && db + dn <= n_) sh.dxbc.assign(d_ + db, d_ + db + dn);
-                    }
-                    if (fieldOffset(bin, "samplers", o2, f2)) {
-                        std::string smT = f2["element"].value("struct", std::string());
-                        int smSize = typeSize(smT);
-                        uint32_t sn = 0; size_t sb = arrayAt(bs + o2, sn);
-                        for (uint32_t j = 0; sb && j < sn; ++j) {
-                            size_t se2 = sb + (size_t)j * smSize; size_t o3; json f3;
-                            AmatSamplerBind b;
-                            // token64 is a fixed 8 bytes, independent of the packfile's
-                            // pointer width -- rd64, not rdPtr. (AMATs happen to be
-                            // 64-bit PF v5 so rdPtr read it correctly, but relying on
-                            // that couples an 8-byte field to an unrelated property.)
-                            if (fieldOffset(smT, "token", o3, f3)) b.token = rd64(se2 + o3);
-                            if (fieldOffset(smT, "stateIndex", o3, f3)) b.stateIndex = rd32(se2 + o3);
-                            if (fieldOffset(smT, "textureIndex", o3, f3)) b.textureIndex = rd32(se2 + o3);
-                            if (fieldOffset(smT, "textureSlot", o3, f3)) b.textureSlot = rd32(se2 + o3);
-                            sh.samplers.push_back(b);
-                        }
-                    }
-                    // constants[] (AmatShaderConstantV*) -- ordered token32 list that
-                    // pairs with the shader's material-constant uniforms.
-                    if (fieldOffset(bin, "constants", o2, f2)) {
-                        std::string cT = f2["element"].value("struct", std::string());
-                        int cSize = typeSize(cT);
-                        uint32_t cn = 0; size_t cb2 = arrayAt(bs + o2, cn);
-                        for (uint32_t j = 0; cb2 && cSize > 0 && j < cn; ++j) {
-                            size_t ce = cb2 + (size_t)j * cSize; size_t o3; json f3;
-                            if (fieldOffset(cT, "token", o3, f3)) sh.constantTokens.push_back(rd32(ce + o3));
-                        }
-                    }
-                }
-                classifyShader(sh);
-                out.shaders.push_back(std::move(sh));
+        auto tree = extractAmatTree();
+        out.error = tree.error;
+        if (!tree.ok()) return out;
+        out.shaders.reserve(tree.shaders.size());
+        for (auto& raw : tree.shaders) {
+            auto& sh = out.shaders.emplace_back();
+            sh.isPixel = raw.isPixelShader;
+            sh.dxbc = std::move(raw.dx11Shader.data);
+            sh.samplers = std::move(raw.dx11Shader.samplers);
+            sh.constantTokens = std::move(raw.dx11Shader.constants);
+            classifyShader(sh);
+            if (sh.writesNormalEncode && !sh.hasShLighting) {
+                out.hasPrepass = true;
+                out.prepassCutout |= sh.hasDiscard;
             }
         }
-
-        // Enumerate ALL techniques[].passes[].effects[] and pick the effect
-        // whose pixel shader has the MOST sampler bindings -- that's the color
-        // pass (depth/shadow/pick pre-passes have few or no textures).
-        auto iter = [&](const std::string& type, size_t start, const char* field,
-                        std::string& elemType, int& elemSize, uint32_t& count) -> size_t {
-            size_t o; json f; count = 0;
-            if (!fieldOffset(type, field, o, f)) return 0;
-            size_t base = arrayAt(start + o, count);
-            elemType = f["element"].value("struct", std::string());
-            elemSize = typeSize(elemType);
-            return base;
-        };
-        // One plausible colour effect (see the tier selection after the walk).
-        struct Cand {
-            int ps, vs;
-            uint64_t rstate;
-            uint32_t pflags; // effect's shaderPassFlags (write mask / depth bits)
-            int nsamp;   // texture bindings -> permutation richness
-            bool lit;    // pixel shader declares the SH sun/ambient rig
-            bool blend;  // renderState carries real bgfx blend bits
-            uint64_t tok;    // AmatEffectV1::token -- the engine's selection key
-            int qrank;       // quality of the technique this came from (higher = better)
-        };
-        std::vector<Cand> cands;
-        std::string tT, pT, eT, vT; int tS = 0, pS = 0, eS = 0, vS = 0; uint32_t tN = 0, pN = 0, eN = 0, vN = 0;
-        size_t tb = iter(root, bgfx, "techniques", tT, tS, tN);
-        for (uint32_t ti = 0; tb && ti < tN; ++ti) {
-            // techniques[] are quality levels; remember which one each candidate
-            // came from so the tier filter below can keep only the best.
-            int qrank = 0;
-            { size_t qo; json qf;
-              if (fieldOffset(tT, "quality", qo, qf)) qrank = amatQualityRank(rd32(tb + (size_t)ti * tS + qo)); }
-            size_t pb = iter(tT, tb + (size_t)ti * tS, "passes", pT, pS, pN);
-            out.techniqueCount = tN;
-            if (pN > out.maxPassCount) out.maxPassCount = pN;
-            for (uint32_t pi = 0; pb && pi < pN; ++pi) {
-                size_t eb = iter(pT, pb + (size_t)pi * pS, "effects", eT, eS, eN);
-                out.effectCount += eN;
-                for (uint32_t ei = 0; eb && ei < eN; ++ei) {
-                    size_t ee = eb + (size_t)ei * eS; size_t o; json f;
-                    int ps = -1, vs = -1;
-                    if (fieldOffset(eT, "pixelShaderIndex", o, f)) ps = (int)rd32(ee + o);
-                    uint32_t spf = 0;
-                    if (fieldOffset(eT, "shaderPassFlags", o, f)) spf = rd32(ee + o);
-                    uint64_t etok = 0;
-                    if (fieldOffset(eT, "token", o, f)) etok = rd64(ee + o);
-                    if (getenv("AMATDBG")) { uint64_t rsv=0; size_t ro; json rf;
-                        if (fieldOffset(eT,"renderState",ro,rf)) rsv=rd64(ee+ro);
-                        std::fprintf(stderr,"[amat] tech%u pass%u eff%u ps=%d renderState=0x%llx passFlags=0x%x\n",
-                            ti,pi,ei,ps,(unsigned long long)rsv,spf); }
-                    // An effect lists several vertex-shader VARIANTS -- the same
-                    // material compiled for different vertex feeds (static, GPU-skinned
-                    // via the `grbones` palette, instanced, ...). Taking variant 0
-                    // blindly can land on the skinned one, whose bone palette we cannot
-                    // fill: the renderer CPU-skins into a plain position/normal/uv
-                    // buffer before drawing, so the STATIC variant is the correct pair.
-                    // Prefer a variant that does not read `grbones`, and only fall back
-                    // to the first one if every variant does.
-                    size_t vb = iter(eT, ee, "vertexShaderVariants", vT, vS, vN);
-                    size_t vsel = vb;
-                    if (vb && vN && fieldOffset(vT, "vertexShaderIndex", o, f)) {
-                        vs = (int)rd32(vb + o);
-                        for (uint32_t vi = 0; vi < vN; ++vi) {
-                            int cand = (int)rd32(vb + (size_t)vi * vS + o);
-                            if (cand < 0 || cand >= (int)out.shaders.size()) continue;
-                            if (!out.shaders[cand].usesBones) { vs = cand; vsel = vb + (size_t)vi * vS; break; }
-                        }
-                    }
-                    if (ps >= 0 && ps < (int)out.shaders.size() && vs >= 0) {
-                        int ns = (int)out.shaders[ps].samplers.size();
-                        uint64_t eff=0, var=0; size_t eo=0, vo=0; bool ef=false, vf=false;
-                        if ((ef=fieldOffset(eT, "renderState", o, f))) { eo=o; eff=rd64(ee + o); }
-                        if (vsel && (vf=fieldOffset(vT, "renderState", o, f))) { vo=o; var=rd64(vsel + o); }
-                        uint64_t rstate = eff ? eff : var; // prefer whichever carries a nonzero bgfx state
-                        // An AMAT carries every shader the engine binds for this
-                        // material across the WHOLE frame, not just the one that paints
-                        // it. Collect the plausible colour candidates here and choose
-                        // between them after the walk (see the tier logic below); a
-                        // shader is out of the running entirely if it
-                        //   * writes an encoded world normal -> deferred G-buffer
-                        //     prepass. Drawing with it paints normals as RGB: the flat
-                        //     green/yellow look. AMAT 135429's prepass (ps 22) samples
-                        //     slot 0 and binds three textures, so every "most samplers"
-                        //     heuristic picked it over the real lit shader.
-                        //   * has no slot-0 sampler -> depth-only / depth-peel pass.
-                        //     Choosing one renders the model INVISIBLE.
-                        // hasShLighting overrides writesNormalEncode. The byte scan is a
-                        // pattern match, so a long colour shader can trip it by chance
-                        // (AMAT 626493 ps 16 is a real backlit material whose 128
-                        // instructions happen to contain the literal pair mid-body). A
-                        // shader carrying the SH rig is a colour shader by construction --
-                        // 291 of 291 such shaders across 40 AMATs are -- so trusting the
-                        // rig over the pattern removes that false positive without losing
-                        // a single true prepass (all 91 in the same sample are unlit).
-                        const AmatShader& psh = out.shaders[ps];
-                        // shaderPassFlags & 0x4 = "colour write mask 0". The engine
-                        // submits those effects with no render-target write at all
-                        // (Gw2-64 sub_140AAFDB0), i.e. they are depth-only /
-                        // shadow / pick passes. Drawing with one paints nothing --
-                        // or, once its output is no longer masked off, garbage.
-                        // AMAT 511755 ships two of them (eff05/eff08, flags 0x5)
-                        // that pass every content-based test below, so this has to
-                        // be filtered on the flag.
-                        // An effect can declare a SRC_ALPHA blend over a pixel shader
-                        // whose alpha is a constant StencilId rather than an opacity.
-                        // Blending that multiplies the whole surface by an id -- which
-                        // is what turned solid geometry uniformly see-through. The
-                        // engine draws exactly this combination with blending OFF
-                        // (sample1.rdc material pass, PS 17726 `mov o0.w, cb0[1].x`,
-                        // blend disabled, mask 15), so drop the blend nibbles and let
-                        // the effect be what it really is: opaque.
-                        if (psh.alphaIsConstant && blendReadsSrcAlpha(rstate)) rstate &= ~kBgfxBlendMask;
-                        if (spf & kAmatPassNoColor) { /* depth-only pass */ }
-                        else if (psh.samplesSlot0 && (psh.hasShLighting || !psh.writesNormalEncode))
-                            cands.push_back({ps, vs, rstate, spf, ns, psh.hasShLighting, isBlendState(rstate), etok, qrank});
-                        if (getenv("AMATDBG")) std::fprintf(stderr,
-                            "[amat] effT=%s ef=%d@%zu=0x%llx  varT=%s vf=%d@%zu=0x%llx blend=%d "
-                            "cand=%d normalPrepass=%d sh=%d slot0=%d nsamp=%d passFlags=0x%x\n",
-                            eT.c_str(),ef,eo,(unsigned long long)eff, vT.c_str(),vf,vo,(unsigned long long)var,
-                            (int)isBlendState(rstate), (int)(psh.samplesSlot0 && !psh.writesNormalEncode),
-                            (int)psh.writesNormalEncode,(int)psh.hasShLighting,(int)psh.samplesSlot0,ns,spf);
-                    }
+        out.techniqueCount = uint32_t(tree.techniques.size());
+        for (const auto& t : tree.techniques) {
+            out.maxPassCount = std::max(out.maxPassCount, uint32_t(t.passes.size()));
+            for (const auto& p : t.passes) out.effectCount += uint32_t(p.effects.size());
+        }
+        if (tree.techniques.empty() || tree.techniques.front().passes.empty()) return out;
+        const auto& tech = tree.techniques.front();
+        out.selectedQuality = amatQualityRank(tech.quality);
+        for (uint64_t token : {mode, amatRemapEffectToken(mode), kAmatDefaultEffectToken}) {
+            for (const auto& e : tech.passes.front().effects) {
+                if (e.token != token) continue;
+                out.tokenMatched = true;
+                const auto& variants = e.vertexShaderVariants;
+                const auto vs = std::find_if(variants.begin(), variants.end(),
+                                             [](const auto& v) { return v.variant == 0; });
+                if (vs == variants.end() || vs->vertexShaderIndex >= out.shaders.size() ||
+                    e.pixelShaderIndex >= out.shaders.size()) return out;
+                out.vsIndex = int(vs->vertexShaderIndex);
+                out.psIndex = int(e.pixelShaderIndex);
+                out.renderState = e.renderState;
+                out.passFlags = e.shaderPassFlags;
+                if (isBlendState(e.renderState)) {
+                    out.hasTrans = true;
+                    out.transVsIndex = out.vsIndex;
+                    out.transPsIndex = out.psIndex;
+                    out.transRenderState = out.renderState;
+                    out.transPassFlags = out.passFlags;
                 }
+                return out;
             }
-        }
-
-        // Choose between the candidates in two TIERS.
-        //
-        // Tier 1 -- any candidate whose pixel shader declares the SH sun/ambient rig.
-        // That rig is what GW2's real forward material pass runs, and measured over
-        // 40 AMATs / 999 pixel shaders not one shader carrying it is a prepass, so it
-        // is a safe positive identification of "the shader that paints this material".
-        //
-        // Tier 2 -- only when the AMAT has no lit shader at all (unlit/effect
-        // materials: additive particles, holograms, UI). Then fall back to sampler
-        // count, as before. Restricting the fallback this way matters because the
-        // leftovers are not harmless: AMAT 135429's ps 3 samples slot 0, is not a
-        // normal prepass, and yet writes (depth, depth*depth, 0, 1) -- a shadow /
-        // linear-depth moment pass that would draw the model as a flat depth ramp.
-        // Ask the material's own normal-prepass shader whether it cuts. If several
-        // prepass variants exist, any one that discards means the material is a
-        // cutout material (the variants differ by quality, not by coverage).
-        for (const auto& sh : out.shaders) {
-            if (!sh.writesNormalEncode || sh.hasShLighting) continue;
-            out.hasPrepass = true;
-            if (sh.hasDiscard) { out.prepassCutout = true; break; }
-        }
-
-        // Engine-order effect selection. `sub_140BFAD20` matches the material's own
-        // token against the pass's effects; a miss walks the hardcoded remap chain
-        // and then lands on the default token. Do the same here and hand the tier
-        // logic below only the effects the engine would actually have considered.
-        // A materialToken of 0 (caller has none) still tries the default, which is
-        // strictly better than going straight to content heuristics.
-        // The engine resolves the technique FIRST (by quality) and only then looks
-        // the effect up by token inside that technique's pass. Order matters: an
-        // AMAT repeats the same effect tokens at every quality level with different
-        // shaders -- AMAT 19896 carries the default token 183330 in all three
-        // (ps 3 / 46 / 94) -- so matching across a pooled candidate list would let a
-        // `low` shader win the tie on sampler count.
-        int bestQ = -1;
-        for (const auto& c : cands) if (c.qrank > bestQ) bestQ = c.qrank;
-        out.selectedQuality = bestQ;
-        std::vector<Cand> tier;
-        for (const auto& c : cands) if (c.qrank == bestQ) tier.push_back(c);
-
-        std::vector<Cand> picked;
-        for (uint64_t want = materialToken, hop = 0; hop < 3 && picked.empty(); ++hop) {
-            if (want) for (const auto& c : tier) if (c.tok == want) picked.push_back(c);
-            if (!picked.empty()) break;
-            uint64_t next = amatRemapEffectToken(want);
-            if (next == want) break;
-            want = next;
-        }
-        out.tokenMatched = !picked.empty();
-        // No token match at all -> the AMAT genuinely has nothing the engine's rule
-        // would select, so fall back to the content heuristic within the same tier.
-        const std::vector<Cand>& sel = picked.empty() ? tier : picked;
-
-        bool anyLit = false;
-        for (const auto& c : sel) if (c.lit) { anyLit = true; break; }
-        auto better = [&](const Cand& a, const Cand& b) {
-            if (a.lit != b.lit) return a.lit;          // lit always wins
-            return a.nsamp > b.nsamp;                  // then the richest permutation
-        };
-        const Cand* bestOpaque = nullptr;
-        const Cand* bestBlend = nullptr;
-        for (const auto& c : sel) {
-            if (anyLit && !c.lit) continue;
-            const Cand*& slot = c.blend ? bestBlend : bestOpaque;
-            if (!slot || better(c, *slot)) slot = &c;
-        }
-        // The opaque/blended split comes from the effect's own bgfx renderState blend
-        // bits, NOT from shaderPassFlags -- see the isBlendState note above.
-        if (bestOpaque) {
-            out.psIndex = bestOpaque->ps; out.vsIndex = bestOpaque->vs;
-            out.renderState = bestOpaque->rstate; out.passFlags = bestOpaque->pflags;
-        }
-        if (bestBlend) {
-            out.hasTrans = true;
-            out.transPsIndex = bestBlend->ps; out.transVsIndex = bestBlend->vs;
-            out.transRenderState = bestBlend->rstate; out.transPassFlags = bestBlend->pflags;
-        }
-        // Many AMATs define only one colour family. If it happens to be the blended
-        // one, it is still this material's shader -- use it for the opaque path too
-        // rather than leaving the material unrenderable.
-        if (out.psIndex < 0 && out.hasTrans) {
-            out.psIndex = out.transPsIndex; out.vsIndex = out.transVsIndex;
-            out.renderState = out.transRenderState; out.passFlags = out.transPassFlags;
         }
         return out;
     }
 
-    // -----------------------------------------------------------------------
-    /// @brief Parse the AMAT's BGFX chunk into the whole technique/pass/effect
-    ///        tree, deciding nothing.
-    ///
-    /// The counterpart to ::extractAmat, which flattens the same data down to
-    /// one heuristically chosen vs/ps pair. Use this when you have the MODL
-    /// material's token64 and can run the engine's own selection instead.
-    // -----------------------------------------------------------------------
+    /// Parse the complete versioned BGFX chunk without choosing a draw.
     AmatTree extractAmatTree() {
         AmatTree out;
         std::string root; uint16_t ver = 0;
@@ -2320,6 +2077,7 @@ private:
                     if (fieldOffset(texType, "blitId", so, sfj)) mt.blitId = rd64(texElem + so);
                     if (fieldOffset(texType, "textureFlags", so, sfj)) mt.flags = rd32(texElem + so);
                     if (fieldOffset(texType, "uvPSInputIndex", so, sfj)) mt.uvIndex = (uint8_t)rd8(texElem + so);
+                    if (fieldOffset(texType, "uvAnimId", so, sfj)) mt.uvAnimId = rd32(texElem + so);
                     mat.textures.push_back(mt);
                 }
             }
@@ -2380,7 +2138,8 @@ private:
         size_t ka; json kf;
         if (ct.empty() || !fOff(ct, "keys", curve, ka, kf)) return;
         uint32_t n = 0; size_t kb = arrayAt(ka, n);
-        for (uint32_t i = 0; kb && i < n && i < 64; ++i)
+        if (!kb || n > (n_ - kb) / 8) return;
+        for (uint32_t i = 0; i < n; ++i)
             keys.emplace_back(rdf(kb + 8u*i), rdf(kb + 8u*i + 4));
     }
 
@@ -2408,8 +2167,13 @@ private:
             std::string emType = ef["element"].value("struct", std::string());
             int es = typeSize(emType);
             uint32_t n = 0; size_t base = arrayAt(ea, n);
-            for (uint32_t i = 0; base && es > 0 && i < n && i < 256; ++i)
-                out.effects.emitters.push_back(parseEmitter(emType, base + (size_t)i * es));
+            // Emitter indices are dwords. Large legacy banks (e.g. 96642)
+            // address hundreds of distinct emitters from a single cloud.
+            if (base && es > 0 && n <= (n_ - base) / es) {
+                out.effects.emitters.reserve(n);
+                for (uint32_t i = 0; i < n; ++i)
+                    out.effects.emitters.push_back(parseEmitter(emType, base + (size_t)i * es));
+            }
         }
         // clouds[]
         size_t ca; json cf;
@@ -2417,7 +2181,8 @@ private:
             std::string clType = cf["element"].value("struct", std::string());
             int cs = typeSize(clType);
             uint32_t n = 0; size_t base = arrayAt(ca, n);
-            for (uint32_t i = 0; base && cs > 0 && i < n && i < 128; ++i) {
+            if (!base || cs <= 0 || n > (n_ - base) / cs) return;
+            for (uint32_t i = 0; i < n; ++i) {
                 size_t e = base + (size_t)i * cs;
                 ParticleCloud pc;
                 pc.materialIndex = rdDword(clType, "materialIndex", e);
@@ -2430,7 +2195,8 @@ private:
                 if (fOff(clType, "velocity", e, o, f2))     { pc.velocity[0]=rdf(o); pc.velocity[1]=rdf(o+4); pc.velocity[2]=rdf(o+8); }
                 if (fOff(clType, "emitterIndices", e, o, f2)) {
                     uint32_t en = 0; size_t eb = arrayAt(o, en);
-                    for (uint32_t k = 0; eb && k < en && k < 256; ++k) pc.emitterIndices.push_back(rd32(eb + 4u*k));
+                    if (eb && en <= (n_ - eb) / 4)
+                        for (uint32_t k = 0; k < en; ++k) pc.emitterIndices.push_back(rd32(eb + 4u*k));
                 }
                 out.effects.clouds.push_back(std::move(pc));
             }
@@ -2734,6 +2500,59 @@ private:
         }
     }
 
+    // The chunk version and the record versions differ. Follow the schema
+    // through the bank, animation, and each nested track array.
+    void parseVectorBindings(const std::string& type, size_t clip, AnimClip& out) const {
+        using Binding = granny::VectorBinding;
+        auto each = [&](const std::string& parent, size_t base, const char* name, auto visit) {
+            size_t at; json field;
+            if (!fOff(parent, name, base, at, field) || !field.contains("element") ||
+                !field["element"].is_object()) return;
+            const auto elem = field["element"].value("struct", "");
+            const int stride = typeSize(elem);
+            uint32_t count = 0;
+            const auto start = arrayAt(at, count);
+            if (!start || stride <= 0 || count > (n_ - start) / stride) return;
+            for (uint32_t i = 0; i < count && out.vectors.size() < 65536; ++i)
+                visit(elem, start + size_t(i) * stride);
+        };
+        auto add = [&](const std::string& record, size_t pos, Binding b) {
+            size_t at; json field;
+            b.group = rdDword(record, "trackGroupIndex", pos, UINT32_MAX);
+            b.track = rdDword(record, "vectorTrackIndex", pos, UINT32_MAX);
+            if (!fOff(record, "initialValue", pos, at, field) || field.value("kind", "") != "float4") return;
+            for (size_t k = 0; k < 4; ++k) b.initial[k] = rdf(at + k * 4);
+            out.vectors.push_back(b);
+        };
+        each(type, clip, "matConstAnim", [&](const std::string& record, size_t pos) {
+            Binding b;
+            size_t at; json field;
+            if (fOff(record, "materialId", pos, at, field)) b.target = rd32(at);
+            else if (fOff(record, "matIndex", pos, at, field)) {
+                b.kind = Binding::Kind::MaterialIndex;
+                b.target = rd32(at);
+            } else return;
+            b.property = rdDword(record, "constToken", pos);
+            if (b.property) add(record, pos, b);
+        });
+        auto nested = [&](const char* name, const char* key, const char* tracks, Binding::Kind kind) {
+            each(type, clip, name, [&](const std::string& record, size_t pos) {
+                Binding b;
+                b.kind = kind;
+                size_t at; json field;
+                if (!fOff(record, key, pos, at, field)) return;
+                b.target = kind == Binding::Kind::Cloud ? rd64(at) : rd32(at);
+                each(record, pos, tracks, [&](const std::string& track, size_t row) {
+                    if (!fOff(track, "type", row, at, field)) return;
+                    b.property = rd8(at);
+                    add(track, row, b);
+                });
+            });
+        };
+        nested("uvAnimData", "uvAnimId", "uvTransformData", Binding::Kind::UV);
+        nested("cloudAnim", "bone", "cloudTrackData", Binding::Kind::Cloud);
+    }
+
     void parseAnim(Model& out) {
         std::string root; uint16_t ver = 0;
         size_t anim = findChunk("ANIM", &root, &ver);
@@ -2778,6 +2597,8 @@ private:
                 if (fieldOffset(clipType, "token", o, f)) c.token = rd64(clip + o);
                 if (fieldOffset(clipType, "moveSpeed", o, f)) c.moveSpeed = rdf(clip + o);
                 if (fieldOffset(clipType, "visTrackData", o, f)) parseVisibility(clip + o, f, c.visibility);
+                try { parseVectorBindings(clipType, clip, c); }
+                catch (const std::exception&) { c.vectors.clear(); }
                 // Older banks use a byte array or an inline animation struct.
                 auto readData = [&](size_t at, const json& f) {
                     if (f.value("kind", "") == "array_ptr" && f.value("element", json{}) == "byte") {

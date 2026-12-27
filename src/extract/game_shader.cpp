@@ -109,36 +109,19 @@ static std::string decode_token(uint32_t token) {
 }
 
 GameMaterial extract_game_material(Gw2Dat& dat, const nlohmann::json& tpl, const castlemist::model::Material& m,
-                                   std::span<const int> textures, bool effectHint) {
+                                   std::span<const int> textures) {
     GameMaterial out;
     out.index = m.index;
+    out.target = m.animationTarget();
     uint32_t fnBase = get_by_base_id(dat, m.materialFile);
     if (!fnBase) return out;
     std::vector<uint8_t> amat;
     try { amat = decompress_by_index(dat, fnBase - 1); } catch (const std::exception&) { return out; }
     if (amat.empty()) return out;
     castlemist::model::AmatSet set;
-    // m.token is the engine's `materialToken64` -- pass it so effect selection runs
-    // the engine's own token lookup instead of guessing from shader content.
-    try { set = castlemist::model::Extractor(amat, tpl).extractAmat(m.token); }
+    try { set = castlemist::model::Extractor(amat, tpl).extractAmat(); }
     catch (const std::exception&) { return out; }
 
-    // Prefer the AMAT's OPAQUE colour effect; the blended one is used only when the
-    // AMAT defines no opaque colour effect at all (extractAmat's fallback at the end
-    // of the tier selection). That mirrors the engine closely enough: it resolves the
-    // effect by the surface's 64-bit token with a default of token 183330 = the pass's
-    // FIRST effect (Gw2-64 sub_140BFAD20), and in every AMAT measured the first effect
-    // is the plain opaque one -- while a material like AMAT 57224 (glass), whose every
-    // colour effect carries blend bits, has no opaque variant to fall back to and is
-    // therefore correctly drawn blended.
-    //
-    // What this must NOT do is consult the MODL: `sortLayer` does not exist on
-    // ModelMaterialDataV65 (the field is `sortOrder`), so the old
-    // `set.hasTrans && m.sortLayer > 0` gate was always false and stripped the blend
-    // bits off EVERY material. And the engine never looks at it either -- the draw
-    // path ORs `effectData->renderState` in unconditionally
-    // (sub_140BFAD20: `out+464 |= *(_QWORD *)(effect + 8)`), sortOrder only orders
-    // the draws.
     int vsIdx = set.vsIndex;
     int psIdx = set.psIndex;
     if (std::getenv("GW2_MATDBG")) {
@@ -161,36 +144,28 @@ GameMaterial extract_game_material(Gw2Dat& dat, const nlohmann::json& tpl, const
     parse_bgfx(set.shaders[psIdx].dxbc, out.psDXBC, out.psUniforms, out.psConstBuf);
     if (out.vsDXBC.empty() || out.psDXBC.empty()) return out;
 
-    // Bind MODL MatConstants -> shader cbuffer offsets BY NAME. Each MatConstant's
-    // name (token32) is a base-23 GW2 Token that decodes to the bgfx uniform name;
-    // match it to the shader's live uniform of that name and write the float4 at
-    // that uniform's byte offset. This is exact -- no positional pairing and no
-    // dependency on the AMAT constants[] tokens -- and it survives the DXBC
-    // compiler stripping unused uniforms (a MatConstant with no live uniform is
-    // simply skipped). Verified against the client Token::Decode (sub_140E3B360)
-    // and the dat: MODL 143917 gloover/gloptrb/glofade/envcp/blint (and the sci-fi
-    // material's slscale/holoclr/opacity/...) all resolve to real shader uniforms.
-    auto lc = [](std::string s) { for (char& ch : s) ch = (char)std::tolower((unsigned char)ch); return s; };
-    auto bind_consts = [&](const std::vector<GameShaderUniform>& unis,
-                           std::vector<GameConstOverride>& outc) {
-        for (const auto& c : m.constants) {
-            std::string nm = decode_token(c.name);
-            if (nm.empty()) continue;
-            for (const auto& u : unis) {
-                if (u.type == 0 || kEngineGlobalUniforms.count(u.name)) continue; // engine-filled
-                if (lc(u.name) != nm) continue;
-                GameConstOverride ov; ov.byteOff = u.byteOff;
-                for (int k = 0; k < 4; ++k) ov.value[k] = c.value[k];
-                outc.push_back(ov);
-                if (std::getenv("GW2_CONSTDBG"))
-                    std::fprintf(stderr, "[mat %u] const '%s'@%d = [%.3f %.3f %.3f %.3f]\n",
-                                 m.index, u.name.c_str(), u.byteOff, c.value[0], c.value[1], c.value[2], c.value[3]);
+    // The AMAT array pairs with every non-sampler, including globals.
+    // Preserve the tokens even when a constant only exists in an ANIM clip.
+    auto bind = [&](int index, auto& uniforms, auto& output) {
+        const auto& tokens = set.shaders[index].constantTokens;
+        const auto count = std::count_if(uniforms.begin(), uniforms.end(), [](const auto& u) { return u.type != 0; });
+        size_t cursor = 0;
+        for (auto& u : uniforms) {
+            if (u.type == 0) continue;
+            if (tokens.size() == size_t(count)) u.token = tokens[cursor++];
+            if (u.type != 2 || u.vec4s != 1 || kEngineGlobalUniforms.count(u.name)) continue;
+            for (const auto& c : m.constants) {
+                if (!c.name || (u.token ? u.token != c.name : decode_token(c.name) != u.name)) continue;
+                u.token = c.name;
+                auto& ov = output.emplace_back();
+                ov.byteOff = u.byteOff;
+                std::copy_n(c.value, 4, ov.value);
                 break;
             }
         }
     };
-    bind_consts(out.vsUniforms, out.vsConsts);
-    bind_consts(out.psUniforms, out.psConsts);
+    bind(vsIdx, out.vsUniforms, out.vsConsts);
+    bind(psIdx, out.psUniforms, out.psConsts);
 
     for (const auto& b : set.shaders[psIdx].samplers) {
         // -1 is a placeholder with no corresponding sampler uniform.
