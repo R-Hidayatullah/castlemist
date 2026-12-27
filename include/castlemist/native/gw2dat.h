@@ -2,6 +2,7 @@
 #define GW2DAT_H
 
 #include <cstdint>
+#include <cstddef>
 #include <fstream>
 #include <stdexcept>
 #include <string>
@@ -9,8 +10,10 @@
 
 constexpr size_t DAT_MAGIC_NUMBER = 3;
 constexpr size_t MFT_MAGIC_NUMBER = 4;
-constexpr size_t MFT_ENTRY_INDEX_NUM = 1;
-constexpr size_t CHUNK_SIZE = 0x10000;
+constexpr uint32_t ARCHIVE_DIRECTORY_INDEX = 2;
+constexpr uint32_t ARCHIVE_MFT_INDEX = 3;
+constexpr size_t MFT_ENTRY_INDEX_NUM = ARCHIVE_DIRECTORY_INDEX - 1; // vector index
+constexpr size_t CHUNK_SIZE = 0x10000; // retail payload CRC framing, not header block size
 // Archive3 indices include the MFT header row; Castlemist's vector does not.
 constexpr uint32_t ARCHIVE_FIRST_FILE_INDEX = 16;
 constexpr uint8_t ARCHIVE_FLAG_ENTRY_USED = 0x01;
@@ -22,22 +25,42 @@ struct DatHeader {
     char identifier[DAT_MAGIC_NUMBER];
     uint32_t header_size;
     uint32_t unknown_field;
-    uint32_t chunk_size;
+    uint32_t chunk_size; // Archive3 allocation block size (legacy member name)
     uint32_t crc;
     uint32_t unknown_field_2;
     uint64_t mft_offset;
     uint32_t mft_size;
-    uint32_t flag;
+    uint32_t flag; // header status bits; bit 1 means modification in progress
+    uint32_t block_size() const noexcept { return chunk_size; }
 };
 
 struct MftHeader {
     char identifier[MFT_MAGIC_NUMBER];
-    uint64_t unknown_field;
-    uint32_t mft_entry_size;
-    uint32_t unknown_field_2;
-    uint32_t unknown_field_3;
+    uint32_t sequence;
+    uint32_t reserved08;
+    uint32_t mft_entry_size; // native entry count, not an entry size (legacy name)
+    uint32_t reserved10;
+    uint32_t reserved14;
+};
+// Exact disk layout. MftData below is a compatibility/derived host object.
+struct ArchiveAllocEntryWire {
+    uint64_t offset;
+    uint32_t size;
+    uint16_t extra_bytes;
+    uint8_t flags;
+    uint8_t stream;
+    uint32_t next_stream;
+    uint32_t crc;
 };
 #pragma pack(pop)
+static_assert(sizeof(DatHeader) == 40 && offsetof(DatHeader, mft_offset) == 24);
+static_assert(sizeof(MftHeader) == 24 && offsetof(MftHeader, mft_entry_size) == 12);
+static_assert(sizeof(ArchiveAllocEntryWire) == 24);
+static_assert(offsetof(ArchiveAllocEntryWire, extra_bytes) == 12);
+static_assert(offsetof(ArchiveAllocEntryWire, flags) == 14);
+static_assert(offsetof(ArchiveAllocEntryWire, stream) == 15);
+static_assert(offsetof(ArchiveAllocEntryWire, next_stream) == 16);
+static_assert(offsetof(ArchiveAllocEntryWire, crc) == 20);
 
 struct MftData {
     uint64_t original_index = 0;
@@ -66,6 +89,8 @@ struct MftFileIdData {
     uint32_t base_id;
 };
 
+static_assert(sizeof(MftFileIdData) == 8 && offsetof(MftFileIdData, base_id) == 4);
+
 struct MftBaseIdData {
     std::vector<uint32_t> file_id;
     uint32_t base_id;
@@ -76,11 +101,31 @@ struct FileInfo {
     uint64_t file_size = 0;
 };
 
+// Diagnostic only: useful for retail archives and recovery, not a replacement
+// for the client's repair path. Do not reject old/minimal synthetic fixtures.
+struct ArchiveMetadataChecks {
+    uint32_t header_crc_computed = 0;
+    uint32_t mft_crc_computed = 0;
+    uint32_t mft_crc_stored = 0;
+    bool header_crc_matches = false;
+    bool mft_crc_available = false;
+    bool mft_crc_matches = false;
+    bool header_block_size_valid = false;
+    bool modification_in_progress = false;
+    bool mft_size_matches_count = false;
+    bool mft_reserved_count_valid = false;
+    bool mft_reserved08_zero = false;
+    bool mft_self_row_matches = false;
+    bool directory_size_multiple_of_8 = false;
+    size_t directory_targets_out_of_range = 0;
+};
+
 struct Gw2Dat {
     std::ifstream dat_file;
     FileInfo file_info;
     DatHeader dat_header{};
     MftHeader mft_header{};
+    ArchiveMetadataChecks metadata_checks{};
     std::vector<MftData> mft_data_list;
     std::vector<MftFileIdData> mft_file_id_data_list;
     std::vector<MftBaseIdData> mft_base_id_data_list;

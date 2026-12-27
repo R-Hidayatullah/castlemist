@@ -16,6 +16,10 @@ from the asserts in `Arena\Services\Archive3\Archive.cpp` (43 functions) and
 
 The interesting part is where the two disagree.
 
+The addresses in this historical note refer to the August annotation build.
+See [the fixed-container audit](gw2-fixed-container-audit.md) for the December
+executable recheck, corrected wire definitions, and current parser behavior.
+
 ## The 24-byte MFT row is not what we call it
 
 `ArchiveAllocEntry` is 24 bytes, the same row `MftData` in
@@ -26,7 +30,7 @@ wrong about what the field *is*:
 | --- | --- | --- |
 | `offset` | `offset` | same |
 | `size` | `size` | same |
-| `compression_flag` (u16) | `extraBytes` (u16) | tail bytes past the payload — **not** a compression flag |
+| `compression_flag` (u16) | `extraBytes` (u16) | client calls it `extraBytes`; exact relationship to compression remains unresolved |
 | `entry_flag` (u16) | `flags` (u8) + `stream` (u8) | **two** fields, not one |
 | `counter` | `nextStream` | next mftIndex in a singly-linked stream chain, 0 = end |
 | `crc` | `crc` | same |
@@ -45,7 +49,8 @@ Reserved indices, all read off literals in the asserts:
 
 ```
 INDEX_DESCRIPTOR  = 0
-                    1   IsFixedLocation() -- asserted to keep offset 0 and no CRC
+INDEX_FIXED       = 1   IsFixedLocation() -- asserted to keep offset 0
+INDEX_DIRECTORY   = 2
 INDEX_MFT         = 3
 INDEX_FIRST_FILE  = 16
 ```
@@ -54,11 +59,11 @@ INDEX_FIRST_FILE  = 16
 
 `Archive_WriteMftAndDescriptor` (`0x14156C3A0`) does this, in order:
 
-1. assert `descriptor.signature == SIGNATURE`, which is `0x1A75694D`
-2. `Crc32C` over the **72-byte** descriptor (entry slots 0..2)
+1. assert `descriptor.signature == SIGNATURE`, which is `0x1A74664D`
+2. `Crc32C` over the **72-byte region** (24-byte descriptor in slot 0 plus allocation slots 1 and 2)
 3. continue that CRC over entries `[4 .. count)` — **skipping index 3**, because
    index 3 is `INDEX_MFT`, the slot the finished CRC gets written into
-4. bump `descriptor.sequence`, stepping over `(unsigned)-1`
+4. bump `descriptor.sequence`, skipping zero on wraparound (rechecked in the December build)
 
 If you ever verify the MFT CRC yourself, step 3 is the one that will not be
 obvious from the file alone.

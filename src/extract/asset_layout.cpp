@@ -100,8 +100,8 @@ const Field* Layout::find(Name name) const {
 
 Chunk::Chunk(const std::vector<uint8_t>& data, int width, const core::PackfileChunk& c,
              const nlohmann::json* doc)
-    : PackfileReader(data, width), root(c.offset + u16(c.offset + 10)), end(c.offset + 8 + c.size), doc_(doc) {
-    if (c.offset < 12 || root < c.offset + 16 || end < root || end > data.size()) throw InvalidChunk{};
+    : PackfileReader(data, width), root(c.root), end(c.end), doc_(doc) {
+    if (c.offset < 12 || root < c.offset + 12 || end < root || end > data.size()) throw InvalidChunk{};
 }
 
 void Chunk::require(size_t pos, size_t length) const {

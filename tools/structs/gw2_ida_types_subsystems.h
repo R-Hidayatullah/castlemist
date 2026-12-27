@@ -6,7 +6,9 @@
 
 /* ===================================================== Archive3 (Gw2.dat) ===
  * Arena\Services\Archive3\Archive.cpp. The runtime side of the MFT.
- * Entry point: Archive_Open @ 0x14156B590.
+ * Historical symbol addresses below refer to the August annotation build.
+ * Rechecked fixed layouts: docs/research/gw2-fixed-container-audit.md.
+ * Historical entry point: Archive_Open @ 0x14156B590.
  */
 
 /* Reserved MFT indices. From the asserts in Archive_AllocStreamEntry
@@ -17,6 +19,7 @@ enum ARCHIVE_INDEX
 {
     ARCHIVE_INDEX_DESCRIPTOR  = 0,
     ARCHIVE_INDEX_FIXED       = 1,    /* IsFixedLocation(); must stay at offset 0 */
+    ARCHIVE_INDEX_DIRECTORY   = 2,    /* file ID directory allocation */
     ARCHIVE_INDEX_MFT         = 3,    /* the entry that stores the MFT's own CRC  */
     ARCHIVE_INDEX_FIRST_FILE  = 16,
 };
@@ -47,24 +50,44 @@ struct ArchiveAllocEntry
 {
     unsigned __int64 offset;      /* +0x00 byte offset in the archive        */
     unsigned int     size;        /* +0x08                                   */
-    unsigned short   extraBytes;  /* +0x0C tail bytes beyond the payload     */
+    unsigned short   extraBytes;  /* +0x0C extraBytes; codec policy unresolved */
     unsigned char    flags;       /* +0x0E ARCHIVE_ENTRY_FLAGS               */
     unsigned char    stream;      /* +0x0F stream id this entry belongs to   */
     unsigned int     nextStream;  /* +0x10 next mftIndex in the chain, 0=end */
     unsigned int     crc;         /* +0x14 Crc32C over the payload           */
 };
 
-/* 72 bytes, occupying entry slots 0..2. Read by
- * Archive_WriteMftAndDescriptor @ 0x14156C3A0, which CRC32Cs these 72 bytes
- * and then continues the CRC over entries [4 .. count), deliberately skipping
- * ARCHIVE_INDEX_MFT because that is where the resulting CRC is stored. */
+/* The modern 40-byte DAT header, verified on Gw2-64(4).exe. */
+struct ArchiveDatHeader
+{
+    unsigned char version;
+    char signature[3];          /* AN\x1A */
+    unsigned int headerSize;
+    unsigned int unknown08;
+    unsigned int blockSize;     /* allocation alignment, not payload CRC stride */
+    unsigned int crc;           /* CRC32C of bytes [0,16) */
+    unsigned int unknown14;
+    unsigned __int64 mftOffset;
+    unsigned int mftSize;
+    unsigned int statusFlags;   /* bit 1: modification in progress */
+};
+
+/* Native slot 0 is a 24-byte descriptor, not an ordinary allocation row.
+ * CRC32C covers slots [0,3) and [4,count), skipping native slot 3. */
 struct ArchiveDescriptor
 {
-    unsigned int signature;   /* +0x00 == 0x1A75694D                          */
-    unsigned int sequence;    /* +0x04 bumped per write; skips (unsigned)-1    */
-    unsigned int _unk08;
-    unsigned int entryCount;  /* +0x0C == m_entryArray.Count()                 */
-    unsigned int _unk10[14];  /* through +0x47                                 */
+    unsigned int signature;   /* +0x00 == 0x1A74664D (Mft\x1A) */
+    unsigned int sequence;    /* +0x04 increment; skip zero on wrap */
+    unsigned int reserved08;  /* must be zero in modern reader */
+    unsigned int entryCount;  /* +0x0C includes reserved slots */
+    unsigned int unknown10;
+    unsigned int unknown14;
+};
+
+struct ArchiveDirectoryEntry
+{
+    unsigned int fileId;
+    unsigned int nativeMftIndex;
 };
 
 /* ========================================================= Packfile ("PF") ==
@@ -78,7 +101,7 @@ enum PACKFILE_CONST
 
 enum PACKFILE_HDR_FLAGS
 {
-    PACKFILE_HDR_BIG_ENDIAN   = 0x0001,  /* sets 0x80000000 in the runtime flags */
+    PACKFILE_HDR_FLAG_0       = 0x0001,  /* sets runtime bit 31; full meaning unknown */
     PACKFILE_HDR_PTR64        = 0x0004,  /* pointer fields are 8 bytes, not 4    */
 };
 
@@ -107,7 +130,12 @@ struct PackfileChunkHeader
     unsigned int   nextChunkOffset;  /* +0x04 relative to +0x08           */
     unsigned short version;          /* +0x08                             */
     unsigned short headerSize;       /* +0x0A                             */
-    unsigned int   descriptorOffset; /* +0x0C only if headerSize > 12     */
+};
+
+/* Only present when headerSize >= 16; further header bytes may follow. */
+struct PackfileChunkHeaderExtension
+{
+    unsigned int descriptorOffset;  /* chunk +0x0C */
 };
 
 enum PACKFILE_FLAGS

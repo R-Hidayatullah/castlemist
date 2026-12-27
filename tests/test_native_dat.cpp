@@ -193,3 +193,32 @@ CM_TEST(native_dat, stream_scan_counts_and_bounds_examples) {
     CHECK_EQ(scan.unclaimed_linked_rows,size_t(1)); CHECK_EQ(scan.examples.size(),size_t(1));
     CHECK_EQ(scan.errors.size(),size_t(1)); CHECK_EQ(scan.errors[0].head_index,21u);
 }
+
+CM_TEST(native_dat, metadata_checks_use_native_crc_ranges) {
+    auto b = StreamFixture{}.dat_bytes();
+    le(b, 8, 0xcaba0001); le(b, 12, 512);
+    le(b, 44, 7); // sequence
+    put_row(b, 3, stream_mft_offset, 24 * stream_mft_count, 0, 1, 0, 0);
+    // Construct an independent contiguous CRC input excluding native slot 3.
+    std::vector<uint8_t> checksum(b.begin()+40, b.begin()+40+72);
+    checksum.insert(checksum.end(), b.begin()+40+96, b.begin()+40+24*stream_mft_count);
+    le(b, row_at(3)+20, castlemist::cmp::crc32c(checksum.data(),checksum.size()));
+    le(b, 16, castlemist::cmp::crc32c(b.data(),16));
+    TempDat f; f.write(b); Gw2Dat dat; load_dat_file(dat,f.path.string());
+    const auto& c=dat.metadata_checks;
+    CHECK(c.header_crc_matches); CHECK(c.header_block_size_valid);
+    CHECK(c.mft_crc_available); CHECK(c.mft_crc_matches);
+    CHECK(c.mft_self_row_matches); CHECK(c.mft_size_matches_count);
+    CHECK(c.mft_reserved_count_valid); CHECK(c.mft_reserved08_zero);
+    CHECK(c.directory_size_multiple_of_8);
+    CHECK_EQ(c.directory_targets_out_of_range,size_t{0});
+    CHECK_EQ(dat.mft_header.sequence,7u);
+    CHECK_EQ(dat.dat_header.block_size(),512u);
+    b[row_at(17)+20] ^= 1; // included in MFT checksum
+    f.write(b); load_dat_file(dat,f.path.string());
+    CHECK(!dat.metadata_checks.mft_crc_matches);
+    CHECK(dat.metadata_checks.header_crc_matches);
+    b[8] ^= 1; // included in header checksum
+    f.write(b); load_dat_file(dat,f.path.string());
+    CHECK(!dat.metadata_checks.header_crc_matches);
+}

@@ -1,5 +1,6 @@
 #include "castlemist/native/BinaryParser.h"
 #include "castlemist/native/packfile_schema.hpp"
+#include "castlemist/native/packfile_wire.hpp"
 #include <cstring>
 #include <cstdio>
 #include <algorithm>
@@ -437,11 +438,12 @@ ParsedNodePtr BinaryParser::parseGw2Packfile(const nlohmann::json& tpl, std::str
     auto root = std::make_shared<ParsedNode>();
     root->name = "PackFile"; root->typeName = "gw2packfile"; root->offset = 0; root->size = size;
 
-    if (size < 12 || (*m_buffer)[0] != 'P' || (*m_buffer)[1] != 'F') {
-        error = "Not a PF packfile (missing 'PF' signature)."; return nullptr;
+    castlemist::pfwire::Header header;
+    if (!castlemist::pfwire::read_header(*m_buffer, header)) {
+        error = "Invalid PF signature or header size."; return nullptr;
     }
-    uint16_t pfVersion = readAt<uint16_t>(2);
-    // Pointer width is encoded in PF version bit 2 (value & 4):
+    uint16_t pfVersion = header.flags;
+    // Pointer width is encoded in PF header flags bit 2 (value & 4):
     //   set   -> 64-bit (8-byte) pointers,  clear -> 32-bit (4-byte).
     // Matches Gw2 Packfile.cpp:  v48 = (pfVersion & 4) ? 8 : 4.
     // A template may still force a width via "forcePointerSize": 32|64.
@@ -460,8 +462,8 @@ ParsedNodePtr BinaryParser::parseGw2Packfile(const nlohmann::json& tpl, std::str
     }
     const nlohmann::json& group = fileTypes.contains(container) ? fileTypes[container] : emptyObj;
 
-    uint16_t headerSize = readAt<uint16_t>(6);
-    root->valueString = "container=" + container + ", PF v" + std::to_string(pfVersion) +
+    uint16_t headerSize = header.header_size;
+    root->valueString = "container=" + container + ", PF flags=" + std::to_string(pfVersion) +
                         ", " + std::to_string(m_ptrBytes * 8) + "-bit ptr" +
                         (forced ? " (forced)" : " (auto)") +
                         (group.empty() ? "  [using chunk schemas]" : "");
@@ -474,21 +476,23 @@ ParsedNodePtr BinaryParser::parseGw2Packfile(const nlohmann::json& tpl, std::str
             auto x = std::make_shared<ParsedNode>(); x->name=n; x->typeName=t; x->offset=off; x->size=sz; x->valueString=v; h->children.push_back(x);
         };
         add("signature","char[2]",0,2,"PF");
-        add("pfVersion","uint16",2,2,std::to_string(pfVersion)+((pfVersion&4)?" (64-bit)":" (32-bit)"));
+        add("flags","uint16",2,2,std::to_string(pfVersion)+((pfVersion&4)?" (64-bit)":" (32-bit)"));
+        add("unknown04","uint16",4,2,std::to_string(header.unknown04));
         add("headerSize","uint16",6,2,std::to_string(headerSize));
         add("containerType","char[4]",8,4,container);
         root->children.push_back(h);
     }
 
-    size_t pos = headerSize >= 12 ? (size_t)headerSize : 12;
-
-    while (pos + 16 <= size) {
+    size_t pos = headerSize;
+    for (size_t visited = 0; visited < 4096; ++visited) {
+        castlemist::pfwire::Chunk c;
+        if (!castlemist::pfwire::read_chunk(*m_buffer, pos, c)) break;
+        if (!c.payload_size()) { pos = c.end; continue; }
         char fourcc[5] = {0};
-        for (int i = 0; i < 4; ++i) fourcc[i] = (char)(*m_buffer)[pos + i];
-        uint32_t chunkSize = (uint32_t)readUIntAt(pos + 4, 4);
-        uint16_t version   = (uint16_t)readUIntAt(pos + 8, 2);
-        uint16_t chunkHdr  = (uint16_t)readUIntAt(pos + 10, 2);
-        size_t   dataStart = pos + chunkHdr;
+        std::memcpy(fourcc, m_buffer->data() + pos, 4);
+        uint32_t chunkSize = c.next_chunk_offset;
+        uint16_t version = c.version;
+        size_t dataStart = c.root;
 
         auto cnode = std::make_shared<ParsedNode>();
         cnode->name = std::string(fourcc) + "  (v" + std::to_string(version) + ")";
@@ -507,10 +511,8 @@ ParsedNodePtr BinaryParser::parseGw2Packfile(const nlohmann::json& tpl, std::str
         }
         root->children.push_back(cnode);
 
-        size_t next = pos + 8 + (size_t)chunkSize;
-        if (next <= pos) break;
-        pos = next;
+        pos = c.end;
     }
-    if (root->children.empty()) error = "No chunks found after PF header.";
+    if (root->children.size() == 1) error = "No non-empty chunks found after PF header.";
     return root;
 }

@@ -142,10 +142,7 @@ void bind_terrain_materials(MapTerrainSurface& g,const std::vector<uint8_t>& byt
     const size_t ptr=r.pointer_size(), arr=r.array_ptr_size();
     for (const auto& chunk:core::chunks(bytes)) {
         if (std::memcmp(chunk.name,"trn\0",4) || (chunk.version!=14 && chunk.version!=15)) continue;
-        if (chunk.size>bytes.size()-chunk.offset-8) return;
-        const size_t end=chunk.offset+8+chunk.size, head=r.u16(chunk.offset+10);
-        if (head<16 || head>end-chunk.offset) return;
-        const size_t root=chunk.offset+head;
+        const size_t end=chunk.end, root=chunk.root;
         auto fits=[&](size_t p,size_t n){return p>=root && p<=end && n<=end-p;};
         auto file=[&](size_t p){return fits(r.deref(p),6) ? r.fileref(p) : 0u;};
         auto array=[&](size_t p,size_t stride,size_t& base) {

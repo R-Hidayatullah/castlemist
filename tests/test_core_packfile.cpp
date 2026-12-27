@@ -154,7 +154,7 @@ CM_TEST(packfile, stops_on_a_corrupt_chunk_size) {
     auto f = make_packfile("cscn", false, {{"CSCN", std::vector<uint8_t>(16, 0)}});
     f[12 + 4] = 0; f[12 + 5] = 0; f[12 + 6] = 0; f[12 + 7] = 0; // size := 0
     auto cs = chunks(f);
-    CHECK_EQ(cs.size(), size_t{1});   // the bad chunk itself, then stop
+    CHECK(cs.empty());                // never expose the malformed chunk
 }
 
 CM_TEST(packfile, open_chunk_reports_a_missing_chunk) {
@@ -257,4 +257,69 @@ CM_TEST(packfile, language_names_cover_the_game_languages) {
     CHECK_EQ(std::wstring(language_name(0)), std::wstring(L"English"));
     CHECK_EQ(std::wstring(language_name(5)), std::wstring(L"Chinese"));
     CHECK_EQ(std::wstring(language_name(99)), std::wstring(L"?"));
+}
+
+CM_TEST(packfile, variable_header_sizes_and_empty_chunks) {
+    auto f = make_packfile("test", false, {});
+    // Extended outer header: first chunk starts at +16, not +12.
+    f[6] = 16;
+    put32(f, 0x12345678);
+    auto add = [&](const char* tag, uint16_t header, uint32_t payload) {
+        put4cc(f, tag); put32(f, header - 8 + payload);
+        put16(f, 7); put16(f, header);
+        if (header >= 16) put32(f, 0x11223344);
+        if (header > 16) f.insert(f.end(), header - 16, 0);
+        f.insert(f.end(), payload, 0xAB);
+    };
+    add("ZERO", 12, 0);
+    add("SHRT", 12, 4);
+    add("LONG", 20, 8);
+    auto cs = chunks(f);
+    CHECK_EQ(cs.size(), size_t{2});
+    CHECK_EQ(cs[0].offset, size_t{28});
+    CHECK_EQ(cs[0].root, size_t{40});
+    CHECK_EQ(cs[0].header_size, 12u);
+    CHECK_EQ(cs[0].payload_size(), size_t{4});
+    CHECK_FALSE(cs[0].has_descriptor_field);
+    CHECK_EQ(cs[1].root, size_t{64});
+    CHECK_EQ(cs[1].end, f.size());
+    CHECK_EQ(cs[1].descriptor_offset, 0x11223344u);
+    CHECK(cs[1].has_descriptor_field);
+    CHECK_FALSE(has_chunk(f, "ZERO"));
+    CHECK(chunks(f, 1).empty());
+}
+
+CM_TEST(packfile, rejects_truncated_chunks_and_invalid_header_offsets) {
+    auto f = make_packfile("test", false, {{"Main", {1,2,3,4}}});
+    auto bad = f; bad[6] = 11;
+    PackfileHeader h;
+    CHECK_FALSE(read_header(bad, h));
+    bad = f; bad[6] = 255;
+    CHECK_FALSE(read_header(bad, h));
+    bad = f; bad[22] = 13; // incomplete descriptor word
+    CHECK(chunks(bad).empty());
+    bad = f; bad[22] = 24; // header beyond declared chunk end
+    CHECK(chunks(bad).empty());
+    bad = f; bad.pop_back();
+    CHECK(chunks(bad).empty());
+    bad = f; bad.resize(23);
+    CHECK(chunks(bad).empty());
+    PackfileReader r; size_t root = 0;
+    CHECK_FALSE(open_chunk(bad, "Main", r, root));
+}
+
+CM_TEST(packfile, rejects_null_truncated_and_overflowing_array_pointers) {
+    std::vector<uint8_t> payload;
+    put32(payload, 2); put64(payload, 0);
+    put32(payload, 2); put64(payload, UINT64_C(0x8000000000000000));
+    put32(payload, 2); put64(payload, UINT64_C(0x7fffffffffffffff));
+    put32(payload, 2); // incomplete pointer
+    auto f = make_packfile("test", true, {{"Main", payload}});
+    PackfileReader r; size_t root = 0;
+    CHECK(open_chunk(f, "Main", r, root));
+    for (size_t offset = 0; offset < payload.size(); offset += 12) {
+        size_t first = 999;
+        CHECK_EQ(r.array(root + offset, first), 0u);
+        CHECK_EQ(first, size_t{0});
+    }
 }

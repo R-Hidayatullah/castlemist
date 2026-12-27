@@ -8,6 +8,7 @@
 
 #include "castlemist/db/index_builder.h"
 #include "castlemist/core/asset_type.h"
+#include "castlemist/core/packfile.h"
 
 #include "sqlite3.h"
 
@@ -93,21 +94,9 @@ std::string resolve_variant(const json& tpl, const std::string& container,
 
 // Walk a packfile's chunk table: fourcc + version (rd16 at chunk-data start) + variant.
 void parse_chunks(const std::vector<uint8_t>& d, const json& tpl, EntryResult& r) {
-    if (d.size() < 12) return;
-    auto rd16 = [&](size_t p) -> uint32_t { return (p + 2 <= d.size()) ? (d[p] | (d[p + 1] << 8)) : 0; };
-    auto rd32 = [&](size_t p) -> uint32_t {
-        return (p + 4 <= d.size()) ? (d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | ((uint32_t)d[p + 3] << 24)) : 0;
-    };
-    size_t pos = rd16(6); // headerSize
-    int guard = 0;
-    while (pos + 8 <= d.size() && guard++ < 4096) {
-        std::string fourcc = fourcc_str(d.data() + pos);
-        uint32_t chunk_size = rd32(pos + 4);
-        int version = (int)rd16(pos + 8);           // chunk data starts here; first field = version
-        r.chunks.push_back({fourcc, version, resolve_variant(tpl, r.container, fourcc, version), chunk_size});
-        size_t next = pos + 8 + chunk_size;
-        if (next <= pos) break;
-        pos = next;
+    for (const auto& c : core::chunks(d)) {
+        std::string fourcc = fourcc_str(d.data() + c.offset);
+        r.chunks.push_back({fourcc, c.version, resolve_variant(tpl, r.container, fourcc, c.version), c.size});
     }
 }
 

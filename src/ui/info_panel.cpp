@@ -296,7 +296,7 @@ void show_dat_info(HWND panel, const Gw2Dat& data_gw2) {
              L"Size: %llu bytes\r\n"
              L"Version: %u\r\n"
              L"Header size: %u bytes\r\n"
-             L"Chunk size: %u bytes\r\n"
+             L"Allocation block size: %u bytes\r\n"
              L"MFT offset: 0x%llX\r\n"
              L"MFT size: %u bytes\r\n"
              L"MFT entries: %zu\r\n"

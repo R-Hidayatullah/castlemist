@@ -19,37 +19,44 @@ namespace castlemist::core {
 ///
 /// @verbatim
 ///   +0  'P' 'F'
-///   +2  u16 pfVersion      bit 2 (value 4) set => 64-bit self-relative pointers
-///   +4  u16 reserved
+///   +2  u16 flags          bit 2 (value 4) set => 64-bit self-relative pointers
+///   +4  u16 unknown04
 ///   +6  u16 headerSize     offset of the first chunk
 ///   +8  fourcc container   'ASND', 'cntc', 'eula', 'MODL', ...
 ///
 ///   chunk:
 ///   +0  fourcc name        'Main', 'GEOM', 'BKCK', ...
-///   +4  u32   size         bytes after the (name,size) pair
+///   +4  u32   nextChunkOffset  relative to +8
 ///   +8  u16   version
 ///   +10 u16   headerSize
-///   +12 u32   descriptorOffset
-///   +16 struct root
+///   +12 u32   descriptorOffset (only if headerSize > 12)
+///   +headerSize struct root
 /// @endverbatim
 ///
 /// Structures inside a chunk are tightly packed (no alignment padding) and
 /// reference each other with *self-relative* pointers: the stored value is
 /// added to the address of the field that holds it, not to the chunk base.
 struct PackfileHeader {
-    uint16_t version = 0;      ///< pfVersion word.
+    uint16_t version = 0;      ///< Legacy name for the flags word.
     uint16_t header_size = 0;  ///< Offset of the first chunk.
     char     container[5] = {};///< NUL-terminated container fourcc.
     int      pointer_size = 4; ///< 4 or 8, derived from `version & 4`.
+    uint16_t unknown04 = 0;
+    uint16_t flags() const noexcept { return version; }
 };
 
 /// @brief One chunk as found while walking a packfile.
 struct PackfileChunk {
     char     name[5] = {};  ///< NUL-terminated chunk fourcc.
-    uint32_t size = 0;      ///< Chunk payload size in bytes.
+    uint32_t size = 0;      ///< Wire nextChunkOffset, not payload length.
     uint16_t version = 0;   ///< Chunk struct version (the `V<n>` suffix in the template).
     size_t   offset = 0;    ///< Offset of the chunk header within the blob.
-    size_t   root = 0;      ///< Offset of the chunk's struct root (`offset + 16`).
+    size_t   root = 0;      ///< Offset of the chunk's struct root (`offset + header_size`).
+    uint16_t header_size = 0;
+    uint32_t descriptor_offset = 0;
+    bool has_descriptor_field = false;
+    size_t end = 0;
+    size_t payload_size() const noexcept { return end - root; }
 };
 
 /// @brief Reader for the packed structures inside a packfile chunk.
@@ -87,8 +94,13 @@ public:
     /// @brief Follow the self-relative pointer at @p offset.
     /// @return Absolute offset of the pointee, or 0 for a null pointer.
     size_t deref(size_t offset) const noexcept {
-        int64_t rel = sptr(offset);
-        return rel ? static_cast<size_t>(offset + rel) : 0;
+        if (!bytes_.has(offset, static_cast<size_t>(pointer_size_))) return 0;
+        const int64_t rel = sptr(offset);
+        if (rel < 0) {
+            const uint64_t magnitude = uint64_t(-(rel + 1)) + 1;
+            return magnitude < offset ? offset - static_cast<size_t>(magnitude) : 0;
+        }
+        return rel && uint64_t(rel) < size() - offset ? offset + static_cast<size_t>(rel) : 0;
     }
 
     /// @brief `sizeof(array_ptr)` for this file: a u32 count plus one pointer.
@@ -102,9 +114,12 @@ public:
     /// @note The pointer half is relative to `offset + 4`, i.e. to itself, not
     ///       to the start of the array_ptr.
     uint32_t array(size_t offset, size_t& first_out) const noexcept {
-        uint32_t count = bytes_.u32(offset);
-        first_out = static_cast<size_t>((offset + 4) + sptr(offset + 4));
-        return count;
+        first_out = 0;
+        if (!bytes_.has(offset, array_ptr_size())) return 0;
+        const uint32_t count = bytes_.u32(offset);
+        if (!count) return 0;
+        first_out = deref(offset + 4);
+        return first_out ? count : 0;
     }
 
     /// @brief Read the NUL-terminated UTF-16 string pointed at by the field at @p offset.

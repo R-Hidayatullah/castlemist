@@ -74,7 +74,7 @@ struct DecodeOptions {
 // CRC-32C (Castagnoli, reflected poly 0x82F63B78, init/xorout 0xFFFFFFFF). This
 // is the exact checksum GW2 embeds in the .dat chunk framing -- verified against
 // live Gw2.dat entries: crc32c(content_chunk) reproduces every stored word.
-inline uint32_t crc32c(const uint8_t* data, size_t n) {
+inline uint32_t crc32c(const uint8_t* data, size_t n, uint32_t previous = 0) {
     static const std::array<uint32_t, 256> TAB = [] {
         std::array<uint32_t, 256> t{};
         for (uint32_t i = 0; i < 256; ++i) {
@@ -84,7 +84,7 @@ inline uint32_t crc32c(const uint8_t* data, size_t n) {
         }
         return t;
     }();
-    uint32_t crc = 0xFFFFFFFFu;
+    uint32_t crc = previous ^ 0xFFFFFFFFu;
     for (size_t i = 0; i < n; ++i) crc = (crc >> 8) ^ TAB[(crc ^ data[i]) & 0xFF];
     return crc ^ 0xFFFFFFFFu;
 }

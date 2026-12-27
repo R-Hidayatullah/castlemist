@@ -23,18 +23,14 @@ namespace castlemist::extract {
 // asset, so we parse the header into a readable summary + a sample of the codenames.
 std::wstring parse_cntc_summary(const std::vector<uint8_t>& d) {
     if (d.size() < 12 || d[0] != 'P' || d[1] != 'F' || std::memcmp(d.data() + 8, "cntc", 4) != 0) return {};
-    auto rd16 = [&](size_t p) -> uint32_t { return (p + 2 <= d.size()) ? (uint32_t)(d[p] | (d[p + 1] << 8)) : 0; };
-    auto rd32 = [&](size_t p) -> uint32_t {
-        return (p + 4 <= d.size()) ? (d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | ((uint32_t)d[p + 3] << 24)) : 0;
-    };
-    auto rd64 = [&](size_t p) -> int64_t { if (p + 8 > d.size()) return 0; int64_t v = 0; std::memcpy(&v, d.data() + p, 8); return v; };
-    // Locate the Main chunk.
-    size_t pos = rd16(6);
-    while (pos + 16 <= d.size() && std::memcmp(d.data() + pos, "Main", 4) != 0) {
-        uint32_t csz = rd32(pos + 4); size_t next = pos + 8 + csz; if (next <= pos) return {}; pos = next;
-    }
-    if (pos + 16 + 136 > d.size() || std::memcmp(d.data() + pos, "Main", 4) != 0) return {};
-    size_t base = pos + 16;                       // PackContent fields (flags @base, arrays follow)
+    core::PackfileReader reader;
+    size_t base = 0;
+    if (!core::open_chunk(d, "Main", reader, base) || reader.pointer_size() != 8) return {};
+    size_t end = 0;
+    for (const auto& c : core::chunks(d)) if (c.root == base) { end = c.end; break; }
+    if (base > end || end - base < 136) return {};
+    auto rd32 = [&](size_t p) -> uint32_t { return reader.u32(p); };
+    auto rd64 = [&](size_t p) -> int64_t { return reader.bytes().i64(p); };
     // Each array_ptr = {u32 count, i64 self-relative ptr} (12 bytes); ptr from its own position.
     auto arr = [&](int idx, size_t& dataOff) -> uint32_t {
         size_t p = base + 4 + (size_t)idx * 12;   // skip flags(4)

@@ -257,7 +257,30 @@ void cmd_info(const Args& a) {
     j["filePath"] = dat.file_info.file_path;
     j["fileSize"] = dat.file_info.file_size;
     j["version"] = dat.dat_header.version;
-    j["chunkSize"] = dat.dat_header.chunk_size;
+    j["chunkSize"] = dat.dat_header.chunk_size; // legacy field
+    j["allocationBlockSize"] = dat.dat_header.block_size();
+    j["payloadCrcBlockSize"] = castlemist::cmp::DAT_BLOCK_SIZE;
+    j["headerSize"] = dat.dat_header.header_size;
+    j["headerStatusFlags"] = dat.dat_header.flag;
+    j["mftSequence"] = dat.mft_header.sequence;
+    j["nativeMftEntryCount"] = dat.mft_header.mft_entry_size;
+    const auto& c = dat.metadata_checks;
+    j["metadataChecks"] = {
+        {"headerCrcStored", dat.dat_header.crc},
+        {"headerCrcComputed", c.header_crc_computed},
+        {"headerCrcMatches", c.header_crc_matches},
+        {"allocationBlockSizeValid", c.header_block_size_valid},
+        {"modificationInProgress", c.modification_in_progress},
+        {"mftCrcAvailable", c.mft_crc_available},
+        {"mftCrcStored", c.mft_crc_stored},
+        {"mftCrcComputed", c.mft_crc_computed},
+        {"mftCrcMatches", c.mft_crc_matches},
+        {"mftSizeMatchesCount", c.mft_size_matches_count},
+        {"mftReservedCountValid", c.mft_reserved_count_valid},
+        {"mftReserved08Zero", c.mft_reserved08_zero},
+        {"mftSelfRowMatches", c.mft_self_row_matches},
+        {"directorySizeMultipleOf8", c.directory_size_multiple_of_8},
+        {"directoryTargetsOutOfRange", c.directory_targets_out_of_range}};
     j["mftOffset"] = dat.dat_header.mft_offset;
     j["mftSize"] = dat.dat_header.mft_size;
     j["mftEntryCount"] = dat.mft_data_list.size();

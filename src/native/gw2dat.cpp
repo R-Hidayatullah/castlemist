@@ -10,7 +10,7 @@
 
 namespace {
 
-constexpr uint64_t MFT_ROW_SIZE = 24;
+constexpr uint64_t MFT_ROW_SIZE = sizeof(ArchiveAllocEntryWire);
 
 bool in_file(uint64_t offset, uint64_t size, uint64_t file_size) {
     return offset <= file_size && size <= file_size - offset;
@@ -18,13 +18,21 @@ bool in_file(uint64_t offset, uint64_t size, uint64_t file_size) {
 
 void parse_dat_header(Gw2Dat& data_gw2) {
     // Read the packed object as bytes, not references to packed members.
-    // The uint64_t at MFT header +4 is not naturally aligned.
+    // The packed disk structs are separate from the derived host objects.
     static_assert(sizeof(DatHeader) == 40);
     read_from_file(data_gw2.dat_file, data_gw2.dat_header);
 
     const auto& h = data_gw2.dat_header;
     if (std::memcmp(h.identifier, "AN\x1a", 3) != 0)
         throw std::runtime_error("Invalid DAT signature.");
+    if (h.header_size < sizeof(DatHeader) || h.header_size > data_gw2.file_info.file_size)
+        throw std::runtime_error("Invalid DAT header size.");
+    auto& check = data_gw2.metadata_checks;
+    check.header_crc_computed = castlemist::cmp::crc32c(reinterpret_cast<const uint8_t*>(&h), 16);
+    check.header_crc_matches = check.header_crc_computed == h.crc;
+    check.header_block_size_valid = h.chunk_size && h.chunk_size <= 65536 &&
+                                    !(h.chunk_size & (h.chunk_size - 1));
+    check.modification_in_progress = (h.flag & 2u) != 0;
     if (!in_file(h.mft_offset, h.mft_size, data_gw2.file_info.file_size) ||
         h.mft_size < sizeof(MftHeader))
         throw std::runtime_error("MFT region lies outside DAT.");
@@ -50,16 +58,36 @@ void parse_mft_data(Gw2Dat& data_gw2) {
         throw std::runtime_error("MFT entry count exceeds its region.");
     data_gw2.mft_data_list.resize(static_cast<size_t>(entry_count));
 
+    auto& check = data_gw2.metadata_checks;
+    check.mft_size_matches_count = (entry_count + 1) * MFT_ROW_SIZE == data_gw2.dat_header.mft_size;
+    check.mft_reserved_count_valid = entry_count + 1 >= ARCHIVE_FIRST_FILE_INDEX;
+    check.mft_reserved08_zero = data_gw2.mft_header.reserved08 == 0;
+    // CRC32C over native slots [0,3) and [4,count); native slot 3 contains
+    // the MFT allocation's own checksum and is deliberately excluded.
+    check.mft_crc_computed = castlemist::cmp::crc32c(
+        reinterpret_cast<const uint8_t*>(&data_gw2.mft_header), sizeof(MftHeader));
     for (uint64_t i = 0; i < entry_count; i++) {
+        ArchiveAllocEntryWire wire{};
+        read_from_file(data_gw2.dat_file, wire);
         MftData& entry = data_gw2.mft_data_list[i];
         entry.original_index = i;
-        read_from_file(data_gw2.dat_file, entry.offset);
-        read_from_file(data_gw2.dat_file, entry.size);
-        read_from_file(data_gw2.dat_file, entry.compression_flag);
-        read_from_file(data_gw2.dat_file, entry.entry_flag);
-        read_from_file(data_gw2.dat_file, entry.counter);
-        read_from_file(data_gw2.dat_file, entry.crc);
+        entry.offset = wire.offset;
+        entry.size = wire.size;
+        entry.compression_flag = wire.extra_bytes; // legacy decoder policy, not proven wire semantics
+        entry.entry_flag = uint16_t(wire.flags) | (uint16_t(wire.stream) << 8);
+        entry.counter = wire.next_stream;
+        entry.crc = wire.crc;
+        if (i + 1 == ARCHIVE_MFT_INDEX) {
+            check.mft_crc_available = true;
+            check.mft_crc_stored = wire.crc;
+            check.mft_self_row_matches = wire.offset == data_gw2.dat_header.mft_offset &&
+                                         wire.size == data_gw2.dat_header.mft_size;
+        } else {
+            check.mft_crc_computed = castlemist::cmp::crc32c(
+                reinterpret_cast<const uint8_t*>(&wire), sizeof(wire), check.mft_crc_computed);
+        }
     }
+    check.mft_crc_matches = check.mft_crc_available && check.mft_crc_computed == check.mft_crc_stored;
 
     // For entries stored uncompressed (flag == 0), the CRC-stripped size *is*
     // the final size, so it can be computed up front without decompressing.
@@ -81,6 +109,8 @@ void parse_mft_file_id_data(Gw2Dat& data_gw2) {
     const MftData& index_entry = data_gw2.mft_data_list[MFT_ENTRY_INDEX_NUM];
     if (!in_file(index_entry.offset, index_entry.size, data_gw2.file_info.file_size))
         throw std::runtime_error("MFT file ID table lies outside DAT.");
+    data_gw2.metadata_checks.directory_size_multiple_of_8 =
+        index_entry.size % sizeof(MftFileIdData) == 0;
     const size_t num_entries = index_entry.size / sizeof(MftFileIdData);
     data_gw2.mft_file_id_data_list.resize(num_entries);
 
@@ -91,6 +121,9 @@ void parse_mft_file_id_data(Gw2Dat& data_gw2) {
     for (size_t i = 0; i < num_entries; i++) {
         read_from_file(data_gw2.dat_file, data_gw2.mft_file_id_data_list[i].file_id);
         read_from_file(data_gw2.dat_file, data_gw2.mft_file_id_data_list[i].base_id);
+        const auto target = data_gw2.mft_file_id_data_list[i].base_id;
+        if (target == 0 || target > data_gw2.mft_data_list.size())
+            ++data_gw2.metadata_checks.directory_targets_out_of_range;
     }
 
     std::sort(data_gw2.mft_file_id_data_list.begin(), data_gw2.mft_file_id_data_list.end(),

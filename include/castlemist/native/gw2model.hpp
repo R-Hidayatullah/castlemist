@@ -18,6 +18,7 @@
 #include "model_visibility.h"
 #include "material_animation.h"
 #include "packfile_schema.hpp"
+#include "packfile_wire.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -1706,23 +1707,21 @@ private:
 
     // walk chunks; return the data-start offset of the first matching fourcc (0 if none)
     size_t findChunk(const std::string& want, std::string* typeKeyOut = nullptr, uint16_t* verOut = nullptr) const {
-        size_t pos = rd16(6); // headerSize
-        while (pos + 16 <= n_) {
-            char fourcc[5] = {0};
-            std::memcpy(fourcc, d_ + pos, 4);
-            uint32_t chunkSize = rd32(pos + 4);
-            uint16_t version = rd16(pos + 8);
-            uint16_t chunkHdr = rd16(pos + 10);
-            if (chunkSize < 8 || chunkSize > n_ - pos - 8 || chunkHdr < 16 || chunkHdr > chunkSize + 8ull)
-                break;
+        const std::span<const uint8_t> bytes(d_, n_);
+        pfwire::Header header;
+        if (!pfwire::read_header(bytes, header)) return 0;
+        size_t pos = header.header_size;
+        for (size_t visited = 0; visited < 4096; ++visited) {
+            pfwire::Chunk c;
+            if (!pfwire::read_chunk(bytes, pos, c)) break;
+            pos = c.end;
+            if (!c.payload_size()) continue;
+            std::string fourcc(reinterpret_cast<const char*>(d_ + c.offset), 4);
             if (want == fourcc) {
-                if (typeKeyOut) *typeKeyOut = chunkType(fourcc, version);
-                if (verOut) *verOut = version;
-                return pos + chunkHdr;
+                if (typeKeyOut) *typeKeyOut = chunkType(fourcc, c.version);
+                if (verOut) *verOut = c.version;
+                return c.root;
             }
-            size_t next = pos + 8 + chunkSize;
-            if (next <= pos) break;
-            pos = next;
         }
         return 0;
     }
