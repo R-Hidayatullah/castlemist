@@ -1,6 +1,6 @@
 # Model archive audit
 
-[Full audit](model-audit.csv) · [Files to investigate](model-followup.csv) · [Research tasks](../../../TODO.md#model-playback-research)
+[Full audit](model-audit.csv) · [Earlier FX audit](fxaudit.csv) · [Files to investigate](model-followup.csv) · [Research tasks](../../../TODO.md#model-playback-research)
 
 This snapshot covers the indexed MODL and AMAT containers in a 90,016,236,040-byte
 archive with 823,658 MFT entries. Each row represents one container.
@@ -16,6 +16,9 @@ The scan checks decoding and references. It cannot establish pixel accuracy.
 the same entry in ascending file ID order, as in the archive browser.
 Empty ID fields indicate missing aliases. Use file IDs to locate an entry
 after an update because base IDs can change.
+
+The earlier FX audit preserves its original measurements. Its file IDs
+come from matching each `base_id` to the full audit for this snapshot.
 
 | Columns | Meaning |
 | --- | --- |
