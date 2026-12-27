@@ -15,12 +15,12 @@
 //   1. Read the MFT entry's raw [offset, offset+size) bytes from Gw2.dat.
 //   2. Strip the 4-byte CRC32 inserted every 0x10000 bytes (+ trailing CRC).
 //      See castlemist::cmp::strip_crc32().
-//   3. Parse an 8-byte header from the stripped buffer:
-//        offset 0..3 : flag dword (low 16 bits observed = compression method
-//                      id 8 == "ANet compress"; meaning only partially understood)
-//        offset 4..7 : uncompressedSize (u32 LE)
+//   3. The MFT extraBytes is the length of the auxiliary header area.
+//      A typical compressed entry starts with {u16 size=8, u16 type=0x8001,
+//      u32 uncompressedSize}. Use decode_archive_payload for MFT-backed reads.
+//      The fixed-eight-byte decompress_entry API is retained for loose dumps.
 //   4. The remaining bytes are the CmpDecompress bitstream:
-//        - first 4 bits : Method (0 = plain, 1 = delta -- not implemented here)
+//        - first 4 bits : Method (0 = Huffman/LZ77, 1 = delta -- not implemented here)
 //        - next 4 bits  : minMatchAdd-1 (Method 0 only)
 //        - then repeat: two freshly-rebuilt canonical Huffman tables
 //          (literal/length, then distance) followed by up to (nibble+1)<<12
@@ -612,6 +612,7 @@ void decompress_entry_stream(Read &&read, Sink &&sink, size_t max_output = SIZE_
         n += got;
     }
     size_t size = uint32_t(h[4]) | uint32_t(h[5]) << 8 | uint32_t(h[6]) << 16 | uint32_t(h[7]) << 24;
+    if (size == 0) return;
     decompress_method0_stream<Table>(payload, std::min(size, max_output), sink);
 }
 
@@ -704,9 +705,12 @@ private:
 // Raw MFT entry of a compressed file -> its first min(size, max_output) bytes.
 inline std::vector<uint8_t> decompress_entry(std::span<const uint8_t> raw, size_t max_output = SIZE_MAX,
                                              CrcPolicy crc_policy = CrcPolicy::Verify) {
-    if (raw.size() < 16) throw decode_error("input too small to contain the Method 0 header");
+    if (raw.size() < 12) throw decode_error("input too small to contain the Method 0 header");
     validate_crc_framing(raw, crc_policy);
     if (crc_stripped_size(raw.size()) % 4) throw decode_error("unaligned Method 0 payload");
+    if (raw.size() == 12 && raw[4] == 0 && raw[5] == 0 && raw[6] == 0 && raw[7] == 0)
+        return {}; // zero-size auxiliary record, no bitstream
+    if (raw.size() < 16) throw decode_error("missing Method 0 bitstream");
     const size_t size = std::min<size_t>(
         uint32_t(raw[4]) | uint32_t(raw[5]) << 8 | uint32_t(raw[6]) << 16 | uint32_t(raw[7]) << 24, max_output);
 
@@ -765,9 +769,12 @@ inline std::vector<uint8_t> decode_entry(std::span<const uint8_t> raw, bool comp
 template <class Table>
 inline std::vector<uint8_t> decode_streamed_entry(std::span<const uint8_t> raw,
                                                   size_t max_output, CrcPolicy crc_policy) {
-    if (raw.size() < 16) throw decode_error("input too small to contain the Method 0 header");
+    if (raw.size() < 12) throw decode_error("input too small to contain the Method 0 header");
     validate_crc_framing(raw, crc_policy);
     if (crc_stripped_size(raw.size()) % 4) throw decode_error("unaligned Method 0 payload");
+    if (raw.size() == 12 && raw[4] == 0 && raw[5] == 0 && raw[6] == 0 && raw[7] == 0)
+        return {}; // zero-size auxiliary record, no bitstream
+    if (raw.size() < 16) throw decode_error("missing Method 0 bitstream");
     size_t pos = 0;
     std::vector<uint8_t> out;
     decompress_entry_stream<Table>([&](uint8_t* dst, size_t cap) {
@@ -810,13 +817,157 @@ inline std::vector<uint8_t> decode_entry(std::span<const uint8_t> raw, bool comp
     throw decode_error("unknown Method 0 decoder");
 }
 
+// FileArchive.cpp's auxiliary-record area, not a codec enum. The fixed
+// eight-byte API above remains available for old loose dumps/forced recovery.
+inline constexpr uint16_t ARCHIVE_EXTRA_DECODED_SIZE = 0x8001;
+inline constexpr uint16_t ARCHIVE_EXTRA_IGNORED = 0x8002;
+struct ArchivePayloadInfo {
+    size_t extra_bytes = 0;
+    size_t stripped_size = 0;   // includes auxiliary bytes
+    size_t payload_size = 0;    // excludes auxiliary bytes and CRCs
+    size_t decoded_size = 0;
+    bool compressed = false;
+    int method = -1;           // -1 = stored, 0 = Method 0
+};
+
+inline uint16_t archive_le16(const uint8_t* p) noexcept {
+    return uint16_t(p[0]) | uint16_t(p[1]) << 8;
+}
+inline uint32_t archive_le32(const uint8_t* p) noexcept {
+    return uint32_t(p[0]) | uint32_t(p[1]) << 8 |
+           uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+}
+
+// Structural inspection; does not verify checksums or decompress. `raw` must
+// contain the complete allocation. The client parses extras in its first
+// CRC-stripped block (FileArchive.cpp at 0x140DCBB55 in the audited EXE).
+inline ArchivePayloadInfo inspect_archive_payload(std::span<const uint8_t> raw,
+                                                   uint16_t extra_bytes) {
+    ArchivePayloadInfo info;
+    info.extra_bytes = extra_bytes;
+    info.stripped_size = crc_stripped_size(raw.size());
+    const size_t first_block_size = std::min(raw.size(), DAT_BLOCK_SIZE);
+    const size_t first_content_size = first_block_size >= 4 ? first_block_size - 4 : 0;
+    if ((!raw.empty() && first_block_size < 4) ||
+        (raw.size() % DAT_BLOCK_SIZE && raw.size() % DAT_BLOCK_SIZE < 4))
+        throw decode_error("invalid DAT CRC32C block size");
+    if (extra_bytes > first_content_size)
+        throw decode_error("Archive3 extraBytes exceeds first CRC-stripped block");
+    uint32_t decoded_size = 0;
+    for (size_t at = 0; at < extra_bytes;) {
+        const size_t left = extra_bytes - at;
+        if (left < 4) throw decode_error("truncated Archive3 extra record");
+        const uint16_t size = archive_le16(raw.data() + at);
+        const uint16_t type = archive_le16(raw.data() + at + 2);
+        if (size < 4 || size > left)
+            throw decode_error("invalid Archive3 extra record size");
+        if (type == ARCHIVE_EXTRA_DECODED_SIZE || type == ARCHIVE_EXTRA_IGNORED) {
+            if (size != 8) throw decode_error("invalid Archive3 known extra record size");
+            if (type == ARCHIVE_EXTRA_DECODED_SIZE)
+                decoded_size = archive_le32(raw.data() + at + 4);
+            at += size;
+        } else if (type < 0x8000) {
+            // Audited client advances twice for this branch (0x140DCBBAD and
+            // 0x140DCBBD6). Do not assume standard single-stride TLV semantics.
+            // Bounds and positive progress are defensive checks; retail samples
+            // of these optional records have not yet been observed here.
+            if (size_t(size) * 2 > left)
+                throw decode_error("invalid Archive3 optional extra record stride");
+            at += size_t(size) * 2;
+        } else {
+            throw decode_error("unsupported Archive3 critical extra record type " +
+                               std::to_string(type));
+        }
+    }
+    info.payload_size = info.stripped_size - extra_bytes;
+    // Zero size (including absent 0x8001) selects the stored path.
+    info.compressed = decoded_size != 0;
+    info.decoded_size = info.compressed ? decoded_size : info.payload_size;
+    if (info.compressed) {
+        if (info.payload_size < 4 || info.payload_size % 4)
+            throw decode_error("invalid Archive3 compressed bitstream length");
+        // The codec header is a LE word consumed MSB-first. Map logical
+        // offsets through the CRC framing, even if the word spans a boundary.
+        uint32_t word = 0;
+        for (size_t i = 0; i < 4; ++i) {
+            const size_t logical = size_t(extra_bytes) + i;
+            const size_t physical = logical / DAT_PAYLOAD_SIZE * DAT_BLOCK_SIZE +
+                                    logical % DAT_PAYLOAD_SIZE;
+            word |= uint32_t(raw[physical]) << (8 * i);
+        }
+        info.method = int(word >> 28);
+    }
+    return info;
+}
+
+// Native DAT selection: validate the MFT-declared extra area, then dispatch.
+// CmpDecompress's general delta method is not an ordinary archive asset codec.
+// Reject nonzero methods rather than handing delta data to the Method 0 reader.
+inline std::vector<uint8_t> decode_archive_payload(std::span<const uint8_t> raw,
+                                                   uint16_t extra_bytes,
+                                                   size_t max_output = SIZE_MAX,
+                                                   DecodeOptions options = {}) {
+    validate_crc_framing(raw, options.crc);
+    // All checksums have been checked, including those after a prefix decode.
+    options.crc = CrcPolicy::Ignore;
+    const auto info = inspect_archive_payload(raw, extra_bytes);
+    if (!info.compressed) {
+        auto data = strip_crc32(raw, options.crc);
+        data.erase(data.begin(), data.begin() + info.extra_bytes);
+        if (data.size() > max_output) data.resize(max_output);
+        return data;
+    }
+    if (info.method != 0)
+        throw decode_error("unsupported Archive3 compression method " +
+                           std::to_string(info.method));
+    // Most retail rows have the single 8-byte record. Retain the optimized,
+    // CRC-aware no-copy bit reader and all selectable decoder backends.
+    if (extra_bytes == 8) return decode_entry(raw, true, max_output, options);
+    auto data = strip_crc32(raw, options.crc);
+    const auto bits = std::span<const uint8_t>(data).subspan(info.extra_bytes);
+    const size_t output_size = std::min(info.decoded_size, max_output);
+    auto run = [&]<class Table>() {
+        size_t at = 0;
+        std::vector<uint8_t> out;
+        auto source = [&](uint8_t* dst, size_t cap) {
+            const size_t n = std::min(cap, bits.size() - at);
+            if (n) std::memcpy(dst, bits.data() + at, n);
+            at += n;
+            return n;
+        };
+        decompress_method0_stream<Table>(source, output_size, [&](const uint8_t* p, size_t n) {
+            out.insert(out.end(), p, p + n);
+            return true;
+        });
+        return out;
+    };
+    switch (options.decoder) {
+    case Method0Decoder::Fast: // variable-header path uses streaming FastTable
+    case Method0Decoder::Streaming: return run.template operator()<detail::FastTable>();
+    case Method0Decoder::Reference: return run.template operator()<detail::ReferenceTable>();
+    case Method0Decoder::Compare: {
+        auto fast = run.template operator()<detail::FastTable>();
+        auto reference = run.template operator()<detail::ReferenceTable>();
+        if (fast != reference) throw decode_error("Method 0 decoder mismatch in Archive3 payload");
+        return fast;
+    }
+    }
+    throw decode_error("unknown Method 0 decoder");
+}
+
 // Application-facing policy, implemented in gw2dat.cpp (one shared state even
 // when native/extract/render are built as separate DLLs). Each call snapshots
 // the policy atomically. Header-only callers can keep using decode_entry().
 DecodeOptions archive_decode_options() noexcept;
 void set_archive_decode_options(DecodeOptions options) noexcept;
+// Explicit legacy/recovery interface; never derive `compressed` from MFT extraBytes.
 std::vector<uint8_t> decode_archive_bytes(std::span<const uint8_t> raw, bool compressed,
                                           size_t max_output = SIZE_MAX);
+inline std::vector<uint8_t> decode_archive_payload_with_policy(std::span<const uint8_t> raw,
+                                                               uint16_t extra_bytes,
+                                                               size_t max_output = SIZE_MAX) {
+    return decode_archive_payload(raw, extra_bytes, max_output, archive_decode_options());
+}
 
 } // namespace castlemist::cmp
 

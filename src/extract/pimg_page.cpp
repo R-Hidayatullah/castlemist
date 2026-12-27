@@ -60,7 +60,7 @@ PimgPixels decode_pimg_page(const std::string& path,const MftData& entry,uint32_
     target=std::clamp(target,1u,8192u);
     // Archive policy (fast/reference/compare and CRC) still applies to page reads.
     if(entry.size>64u*1024*1024) throw std::runtime_error("PIMG page stored size limit");
-    auto bytes=cmp::decode_archive_bytes(read_entry_bytes(path,entry),entry.compression_flag!=0,64u*1024*1024);
+    auto bytes=cmp::decode_archive_payload_with_policy(read_entry_bytes(path,entry),entry.extra_bytes(),64u*1024*1024);
     PimgPixels out;
     if (dds::has_signature(bytes)) {
         auto d=dds::parse_texture_2d(bytes);

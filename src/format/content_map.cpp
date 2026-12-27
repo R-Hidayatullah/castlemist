@@ -22,8 +22,8 @@ inline uint64_t key(uint32_t type, uint32_t id) { return (static_cast<uint64_t>(
 // entry_extractor.cpp). Own file handle inside read_entry_bytes -> thread-safe.
 std::vector<uint8_t> decompress(const std::string& dat_path, const MftData& e) {
     std::vector<uint8_t> raw = read_entry_bytes(dat_path, e);
-    if (e.compression_flag != 0 && raw.size() < 12) return {};
-    return castlemist::cmp::decode_entry(raw, e.compression_flag != 0);
+
+    return castlemist::cmp::decode_archive_payload(raw, e.extra_bytes());
 }
 
 // The main cntc pack owns the shared fileRefs vector. All packs store zero-based

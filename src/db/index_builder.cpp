@@ -133,7 +133,7 @@ void inspect_texture(const std::vector<uint8_t>& data, TextureInfo& info) {
 
 std::string fingerprint_of(const MftData& e) {
     char fp[96];
-    std::snprintf(fp, sizeof fp, "decode-v2|%llu|%u|%u|%u",
+    std::snprintf(fp, sizeof fp, "decode-v3|%llu|%u|%u|%u",
                   (unsigned long long)e.offset, e.size, e.crc, e.compression_flag);
     return fp;
 }
@@ -155,8 +155,9 @@ void process_entry(const std::string& dat_path, const MftData& e, uint32_t base_
 
     std::vector<uint8_t> final_bytes;
     try {
-        final_bytes = castlemist::cmp::decode_entry(raw, e.compression_flag != 0);
-        r.actually_compressed = e.compression_flag != 0;
+        const auto info = castlemist::cmp::inspect_archive_payload(raw, e.extra_bytes());
+        final_bytes = castlemist::cmp::decode_archive_payload(raw, e.extra_bytes());
+        r.actually_compressed = info.compressed;
     } catch (const std::exception& ex) {
         r.type = "binary";
         r.error = std::string("decode: ") + ex.what();

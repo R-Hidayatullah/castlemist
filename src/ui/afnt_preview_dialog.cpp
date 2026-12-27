@@ -56,7 +56,7 @@ struct State {
         }
         try {
             auto raw = read_entry_bytes(dat.file_info.file_path, entry);
-            auto bytes = castlemist::cmp::decode_archive_bytes(raw, entry.compression_flag != 0,
+            auto bytes = castlemist::cmp::decode_archive_payload_with_policy(raw, entry.extra_bytes(),
                 std::min(range_limit, cache_limit - cached));
             if (bytes.size() > cache_limit - cached) {
                 range.error = L"Glyph cache limit reached; switch font variants to clear it.";

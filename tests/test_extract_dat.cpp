@@ -153,8 +153,8 @@ CM_TEST(dat, afnt_basic_latin_preview) {
         const auto base = get_by_base_id(dat, font.file_ids[0]);
         if (!base || base > dat.mft_data_list.size()) continue;
         auto raw = read_entry_bytes(dat.file_info.file_path, dat.mft_data_list[base - 1]);
-        auto bytes = castlemist::cmp::decode_archive_bytes(raw,
-            dat.mft_data_list[base - 1].compression_flag != 0, 64u * 1024 * 1024);
+        auto bytes = castlemist::cmp::decode_archive_payload_with_policy(raw,
+            dat.mft_data_list[base - 1].extra_bytes(), 64u * 1024 * 1024);
         GlyphRangeIndex idx;
         CHECK(index_font_range(bytes, 0, idx));
         GlyphBitmap a;
@@ -176,7 +176,7 @@ CM_TEST(dat, terrain_pimg_material_bindings) {
     for (uint32_t id : {355223u,135797u}) {
         if (id > dat.mft_data_list.size()) SKIP("terrain fixture absent");
         const auto& e = dat.mft_data_list[id-1];
-        auto bytes = cmp::decode_archive_bytes(read_entry_bytes(dat.file_info.file_path,e),e.compression_flag!=0);
+        auto bytes = cmp::decode_archive_payload_with_policy(read_entry_bytes(dat.file_info.file_path,e),e.extra_bytes());
         if (bytes.size()<12 || std::memcmp(bytes.data()+8,"mapc",4)) SKIP("terrain fixture has changed");
         auto parsed = model::Extractor(bytes,*tpl::get()).parseTerrain();
         auto grid = extract::build_terrain_grid(parsed);

@@ -450,8 +450,8 @@ std::vector<uint8_t> load_modl_bytes_by_fileid(Gw2Dat& dat, uint32_t fileId) {
     const MftData& e = dat.mft_data_list[base - 1];
     try {
         std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
-        if (e.compression_flag != 0 && raw.size() < 12) return {};
-        return castlemist::cmp::decode_archive_bytes(raw, e.compression_flag != 0);
+
+        return castlemist::cmp::decode_archive_payload_with_policy(raw, e.extra_bytes());
     } catch (const std::exception&) {
         return {};
     }

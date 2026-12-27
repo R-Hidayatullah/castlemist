@@ -230,7 +230,7 @@ void read_archive(sqlite3* db) {
         const auto& e = dat.mft_data_list[col(0) - 1];
         if (e.offset != col(1) || e.size != col(2) || e.crc != col(3) || e.compression_flag != col(4))
             throw std::runtime_error("Gw2.dat has changed. Update the archive index before importing.");
-        auto bytes = cmp::decode_entry(read_entry_bytes(dat.file_info.file_path, e), e.compression_flag != 0);
+        auto bytes = cmp::decode_archive_payload(read_entry_bytes(dat.file_info.file_path, e), e.extra_bytes());
         auto pack = core::read_content_pack(bytes);
         if (!pack.valid) throw std::runtime_error("Invalid cntc pack at base ID " + std::to_string(col(0)));
         if (!pack.files.empty()) files = std::move(pack.files);

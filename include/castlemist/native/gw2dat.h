@@ -74,8 +74,8 @@ struct MftData {
 
     // Original ArchiveAllocEntry names for the same on-disk fields.
     // Keep the legacy members for existing callers and database compatibility.
-    // In particular, +0x0C is still interpreted as a compression indicator
-    // by the retail DAT reader; its relationship to extraBytes is unresolved.
+    // +0x0C is the auxiliary-header byte count, NOT a compression flag.
+    // Inspect the payload's 0x8001 record to determine compression.
     uint16_t extra_bytes() const noexcept { return compression_flag; }
     uint8_t flags() const noexcept { return static_cast<uint8_t>(entry_flag); }
     uint8_t stream_id() const noexcept { return static_cast<uint8_t>(entry_flag >> 8); }
@@ -182,18 +182,17 @@ std::vector<uint8_t> extract_compressed_data(Gw2Dat& data_gw2, uint32_t mft_inde
 std::vector<uint32_t> collect_archive_stream_chain(const Gw2Dat& dat, uint32_t head_index);
 uint32_t select_archive_stream(const Gw2Dat& dat, uint32_t head_index, uint8_t stream_id);
 
-// Explicit per-row read modes for testing retail chains. Raw preserves every
-// stored byte; the other modes use the existing CRC-framed DAT reader. Never
-// subtract extra_bytes() from size speculatively.
-enum class ArchiveStreamMode { Raw, Legacy, Stored, Method0 };
+// Native is the default; Raw preserves every byte. Legacy, Stored and
+// Method0 are explicit recovery overrides for old dumps / investigations.
+enum class ArchiveStreamMode { Raw, Legacy, Stored, Method0, Native };
 std::vector<uint8_t> read_archive_entry(const std::string& file_path, const MftData& entry,
-                                        ArchiveStreamMode mode = ArchiveStreamMode::Legacy);
+                                        ArchiveStreamMode mode = ArchiveStreamMode::Native);
 struct ArchiveStreamData {
     uint32_t mft_index = 0;
     std::vector<uint8_t> bytes;
 };
 ArchiveStreamData read_archive_stream(const Gw2Dat& dat, uint32_t head_index, uint8_t stream_id,
-                                      ArchiveStreamMode mode = ArchiveStreamMode::Legacy);
+                                      ArchiveStreamMode mode = ArchiveStreamMode::Native);
 
 struct ArchiveStreamExample {
     uint32_t head_index = 0;

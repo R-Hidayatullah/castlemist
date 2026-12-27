@@ -56,7 +56,7 @@ static std::string arg(int argc, char** argv, const char* key, const char* def =
 static std::vector<uint8_t> decomp(Gw2Dat& dat, uint32_t idx) {
     const MftData& e = dat.mft_data_list[idx];
     std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
-    return castlemist::cmp::decode_entry(raw, e.compression_flag != 0);
+    return castlemist::cmp::decode_archive_payload(raw, e.extra_bytes());
 }
 
 int main(int argc, char** argv) {

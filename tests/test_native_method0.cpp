@@ -302,3 +302,78 @@ CM_TEST(method0, application_policy_does_not_override_low_level_defaults) {
     try { (void)decode_archive_bytes(raw, true); } catch (const decode_error&) { threw = true; }
     CHECK(threw);
 }
+
+CM_TEST(method0, native_archive_selection_and_writer_header) {
+    using namespace castlemist::cmp;
+    const auto input = noise(0x22000, 0x1234);
+    auto raw = compress_entry(input);
+    CHECK_EQ(archive_le32(raw.data()), 0x80010008u);
+    auto info = inspect_archive_payload(raw, 8);
+    CHECK(info.compressed);
+    CHECK_EQ(info.method, 0);
+    CHECK_EQ(info.decoded_size, input.size());
+    CHECK_EQ(info.payload_size, crc_stripped_size(raw.size()) - 8);
+    for (auto mode : {Method0Decoder::Fast, Method0Decoder::Streaming,
+                      Method0Decoder::Reference, Method0Decoder::Compare}) {
+        CHECK_EQ(decode_archive_payload(raw, 8, SIZE_MAX, {mode, CrcPolicy::Verify}), input);
+        CHECK_EQ(decode_archive_payload(raw, 8, 101, {mode, CrcPolicy::Verify}),
+                 std::vector<uint8_t>(input.begin(), input.begin()+101));
+    }
+    CHECK_EQ(decode_archive_payload(compress_entry({}), 8), std::vector<uint8_t>{});
+    // Even bytes that look like a compression header are stored when extraBytes=0.
+    auto stored = strip_crc32(raw);
+    CHECK_EQ(decode_archive_payload(raw, 0), stored);
+    // A metadata-only 0x8002 record is not a compression signal.
+    std::vector<uint8_t> payload{8,0,2,0x80,1,2,3,4};
+    payload.insert(payload.end(), input.begin(), input.end());
+    raw = add_crc32_framing(payload);
+    info = inspect_archive_payload(raw, 8);
+    CHECK(!info.compressed); CHECK_EQ(info.method, -1);
+    CHECK_EQ(info.decoded_size, input.size());
+    CHECK_EQ(decode_archive_payload(raw, 8), input);
+}
+
+CM_TEST(method0, native_archive_variable_headers_and_crc) {
+    using namespace castlemist::cmp;
+    auto input = noise(0x22000, 0x9876);
+    auto content = strip_crc32(compress_entry(input));
+    // Ignored known record before and after the decoded-size record.
+    content.insert(content.begin(), {8,0,2,0x80,9,8,7,6});
+    content.insert(content.begin()+16, {8,0,2,0x80,5,4,3,2});
+    auto raw = add_crc32_framing(content);
+    CHECK_EQ(inspect_archive_payload(raw,24).decoded_size,input.size());
+    for(auto mode : {Method0Decoder::Fast, Method0Decoder::Streaming,
+                     Method0Decoder::Reference, Method0Decoder::Compare}) {
+        CHECK_EQ(decode_archive_payload(raw,24,SIZE_MAX,{mode,CrcPolicy::Verify}),input);
+        CHECK_EQ(decode_archive_payload(raw,24,137,{mode,CrcPolicy::Verify}),
+                 std::vector<uint8_t>(input.begin(),input.begin()+137));
+    }
+    raw.back() ^= 1;
+    bool threw=false;
+    try { (void)decode_archive_payload(raw,24,10); } catch(const decode_error&) { threw=true; }
+    CHECK(threw);
+    CHECK_EQ(decode_archive_payload(raw,24,SIZE_MAX,{Method0Decoder::Compare,CrcPolicy::Ignore}),input);
+    // Low type uses double stride in this client, not ordinary TLV skipping.
+    std::vector<uint8_t> optional{4,0,0,0,0,0,0,0,'P','F'};
+    CHECK_EQ(decode_archive_payload(add_crc32_framing(optional),8),(std::vector<uint8_t>{'P','F'}));
+}
+
+CM_TEST(method0, native_archive_rejects_invalid_auxiliary_records_and_methods) {
+    using namespace castlemist::cmp;
+    auto rejects=[](const std::vector<uint8_t>& content,uint16_t extra){
+        try { (void)decode_archive_payload(add_crc32_framing(content),extra); }
+        catch(const decode_error&) { return true; }
+        return false;
+    };
+    CHECK(rejects({0,0,0,0},4));
+    CHECK(rejects({8,0,1,0x80},4));
+    CHECK(rejects({4,0,1,0x80},4));
+    CHECK(rejects({8,0,3,0x80,0,0,0,0},8));
+    CHECK(rejects({4,0,0,0},4)); // optional stride overruns area
+    CHECK(rejects({8,0,2,0x80,0,0,0,0},9));
+    // 0x8001 declares nonzero output, first word's high nibble is Method 1.
+    CHECK(rejects({8,0,1,0x80,10,0,0,0,0,0,0,0x10},8));
+    CHECK(rejects({8,0,1,0x80,10,0,0,0},8));
+    // Old Castlemist's mislabeled fixed-eight header is not a native record.
+    CHECK(rejects({8,0,0,0,10,0,0,0,0,0,0,0},8));
+}

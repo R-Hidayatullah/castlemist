@@ -22,7 +22,7 @@
 //      canonical Huffman tables (literal/length + distance) via length-limited
 //      Huffman (package-merge), emit the tables, then the tokens.
 //   3. Prepend the 4-bit Method(0) + 4-bit (minMatchAdd-1) stream header.
-//   4. (compress_entry) prepend the 8-byte {flag,uncompressedSize} header and
+//   4. (compress_entry) prepend the 8-byte {size,type,uncompressedSize} header and
 //      re-insert the periodic CRC32C framing (inverse of strip_crc32). The CRC
 //      words are real CRC-32C (Castagnoli) checksums -- the exact variant GW2
 //      embeds, verified against live Gw2.dat entries -- so the output is a
@@ -359,7 +359,7 @@ inline std::vector<uint32_t> write_table(BitWriter& bw, const std::vector<uint8_
 
 } // namespace detail
 
-// Compresses `data` into a bare Method-0 bitstream (no {flag,size} header, no CRC
+// Compresses `data` into a bare Method-0 bitstream (no auxiliary header, no CRC
 // framing). Feed the result to castlemist::cmp::decompress_method0(bits, data.size()).
 inline std::vector<uint8_t> compress_method0(std::span<const uint8_t> data) {
     using namespace detail;
@@ -435,15 +435,18 @@ inline std::vector<uint8_t> add_crc32_framing(std::span<const uint8_t> content) 
 }
 
 // Compresses `data` into a full on-disk MFT entry payload: CRC-framed
-// {flag,uncompressedSize} header + Method-0 bitstream. castlemist::cmp::decompress_entry
+// {size,type,uncompressedSize} header + Method-0 bitstream. castlemist::cmp::decompress_entry
 // (== the CLI's decompress path) reproduces `data` exactly.
 inline std::vector<uint8_t> compress_entry(std::span<const uint8_t> data) {
-    std::vector<uint8_t> bits = compress_method0(data);
+    if (data.size() > UINT32_MAX) throw decode_error("entry exceeds 32-bit decoded size");
+    // A zero decoded-size record selects stored, so it must not carry a
+    // compressed bitstream. The fixed-eight-byte recovery APIs also accept it.
+    std::vector<uint8_t> bits = data.empty() ? std::vector<uint8_t>{} : compress_method0(data);
 
     std::vector<uint8_t> content;
     content.reserve(8 + bits.size());
-    // flag dword: low 16 bits = 8 ("ANet compress"), rest 0.
-    content.insert(content.end(), { 8, 0, 0, 0 });
+    // FileArchive.cpp writes 0x80010008: 8-byte decoded-size record.
+    content.insert(content.end(), { 8, 0, 1, 0x80 });
     uint32_t usize = static_cast<uint32_t>(data.size());
     content.push_back(static_cast<uint8_t>(usize & 0xFF));
     content.push_back(static_cast<uint8_t>((usize >> 8) & 0xFF));

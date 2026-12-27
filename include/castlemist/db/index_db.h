@@ -58,7 +58,7 @@ void load_meta_map(const std::function<void(uint32_t base_id, const char* type, 
 
 /// Streams every (base_id, size_final) row -- the REAL decompressed size, which the
 /// MFT header does not carry for compressed entries (its uncompressed_size field is
-/// 0 whenever comp_flag != 0). Lets the browser show/sort a true "Uncompressed"
+/// unknown when extraBytes != 0). Lets the browser show/sort a true "Uncompressed"
 /// column without decompressing anything.
 void load_size_map(const std::function<void(uint32_t base_id, long long size_final)>& cb);
 
@@ -100,7 +100,7 @@ struct EntryInfo {
     bool found = false;
     std::string type, container, error, magic;
     long long size = 0, size_stripped = 0, size_final = 0;
-    int comp_flag = 0, actually_compressed = 0;
+    int comp_flag = 0, actually_compressed = 0; // raw extraBytes; decoded codec state
     std::vector<std::string> chunks;  // "fourcc v# (variant)"
 };
 EntryInfo lookup(uint32_t base_id);

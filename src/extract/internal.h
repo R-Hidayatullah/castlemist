@@ -268,7 +268,7 @@ bool peek_is_bink_fileid(Gw2Dat& dat, uint32_t file_id);
 /// safe to run on a background thread.
 ///
 /// @param raw_bytes        On-disk bytes including the CRC32C.
-/// @param compression_flag The MFT entry's flag (0 = stored).
+/// @param extra_bytes      MFT auxiliary-header byte count (0 = no header).
 /// @param dat_path         Used to resolve model textures and external references.
 /// @param already_plain    True when `raw_bytes` is a finished file rather than an
 ///                         MFT entry, so the CRC32C strip and Method0 inflate are
@@ -282,7 +282,7 @@ bool peek_is_bink_fileid(Gw2Dat& dat, uint32_t file_id);
 ///                         magic/chunk sniffers below. The sniffers still run
 ///                         as the fallback whenever the id is 0, the DB isn't
 ///                         open, or it has no row for this id.
-ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t compression_flag,
+ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t extra_bytes,
                                     const std::string& dat_path, bool already_plain = false,
                                     uint32_t base_id = 0, bool tiled_pimg = false);
 

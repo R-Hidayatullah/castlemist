@@ -82,7 +82,7 @@ static BgfxSh parse_bgfx(const std::vector<uint8_t>& d){
 static std::vector<uint8_t> decomp(Gw2Dat& dat,uint32_t idx){
     const MftData& e=dat.mft_data_list[idx];
     std::vector<uint8_t> raw=read_entry_bytes(dat.file_info.file_path,e);
-    return castlemist::cmp::decode_entry(raw, e.compression_flag != 0);
+    return castlemist::cmp::decode_archive_payload(raw, e.extra_bytes());
 }
 
 static ID3D11Device* g_dev; static ID3D11DeviceContext* g_ctx;

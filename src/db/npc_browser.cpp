@@ -26,7 +26,7 @@ std::vector<uint8_t> read(Gw2Dat& dat,uint32_t base) {
     require(base && base<=dat.mft_data_list.size(),"Missing File ID");
     const auto& e=dat.mft_data_list[base-1];
     require(e.used() && e.size && e.size<max_pack,"Invalid or oversized DAT entry");
-    return cmp::decode_entry(read_entry_bytes(dat.file_info.file_path,e),e.compression_flag!=0,max_pack);
+    return cmp::decode_archive_payload(read_entry_bytes(dat.file_info.file_path,e),e.extra_bytes(),max_pack);
 }
 AssetRef asset(Gw2Dat& dat,uint32_t fid,const std::vector<std::string>* kinds=nullptr) {
     auto base=get_by_base_id(dat,fid);

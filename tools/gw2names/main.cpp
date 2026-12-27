@@ -65,24 +65,21 @@ struct Archive {
     Gw2Dat dat;
     std::vector<Id> models, packs;
     Id manifest = 0;
-    std::vector<bool> compressed;
 
     explicit Archive(sqlite3* db) {
         Query path(db, "SELECT value FROM src.meta WHERE key='dat_path'");
         if (!path.next()) throw std::runtime_error("Missing archive path");
         load_dat_file(dat, path.text(0));
-        compressed.resize(dat.mft_data_list.size() + 1);
         Query rows(db, "SELECT base_id,container,offset,size,crc,comp_flag,actually_compressed FROM src.entries");
         size_t count = 0;
         while (rows.next()) {
             Id base = rows.number(0);
-            if (!base || base >= compressed.size()) throw std::runtime_error("Invalid index base ID");
+            if (!base || base > dat.mft_data_list.size()) throw std::runtime_error("Invalid index base ID");
             const auto& e = dat.mft_data_list[base - 1];
             if (e.offset != rows.number(2) || e.size != rows.number(3) ||
                 e.crc != rows.number(4) || e.compression_flag != rows.number(5))
                 throw std::runtime_error("Gw2.dat changed at base " + std::to_string(base) + ". Update the index.");
             ++count;
-            compressed[base] = rows.number(6) != 0;
             auto tag = rows.text(1);
             if (tag == "MODL") models.push_back(base);
             if (tag == "cntc") packs.push_back(base);
@@ -100,7 +97,7 @@ struct Archive {
         std::vector<uint8_t> raw(e.size);
         if (!in.seekg(e.offset).read(reinterpret_cast<char*>(raw.data()), e.size))
             throw std::runtime_error("Could not read base " + std::to_string(base));
-        return cmp::decode_entry(raw, compressed[base]);
+        return cmp::decode_archive_payload(raw, e.extra_bytes());
     }
 };
 

@@ -73,7 +73,7 @@ void parse_mft_data(Gw2Dat& data_gw2) {
         entry.original_index = i;
         entry.offset = wire.offset;
         entry.size = wire.size;
-        entry.compression_flag = wire.extra_bytes; // legacy decoder policy, not proven wire semantics
+        entry.compression_flag = wire.extra_bytes; // raw auxiliary-header byte count (legacy member name)
         entry.entry_flag = uint16_t(wire.flags) | (uint16_t(wire.stream) << 8);
         entry.counter = wire.next_stream;
         entry.crc = wire.crc;
@@ -89,10 +89,11 @@ void parse_mft_data(Gw2Dat& data_gw2) {
     }
     check.mft_crc_matches = check.mft_crc_available && check.mft_crc_computed == check.mft_crc_stored;
 
-    // For entries stored uncompressed (flag == 0), the CRC-stripped size *is*
-    // the final size, so it can be computed up front without decompressing.
+    // Without an auxiliary header, ordinary CRC-framed entries are stored.
+    // For nonzero extraBytes the decoded size requires a payload-header read;
+    // leave it unknown here rather than turning DAT open into random I/O.
     for (auto& entry : data_gw2.mft_data_list) {
-        if (entry.compression_flag != 0) {
+        if (entry.extra_bytes() != 0) {
             continue;
         }
 
@@ -316,6 +317,7 @@ std::vector<uint8_t> read_archive_entry(const std::string& file_path, const MftD
     auto raw = read_entry_bytes(file_path, entry);
     switch (mode) {
     case ArchiveStreamMode::Raw: return raw;
+    case ArchiveStreamMode::Native: return castlemist::cmp::decode_archive_payload_with_policy(raw, entry.extra_bytes());
     case ArchiveStreamMode::Legacy: return castlemist::cmp::decode_archive_bytes(raw, entry.compression_flag != 0);
     case ArchiveStreamMode::Stored: return castlemist::cmp::decode_archive_bytes(raw, false);
     case ArchiveStreamMode::Method0: return castlemist::cmp::decode_archive_bytes(raw, true);

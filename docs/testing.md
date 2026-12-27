@@ -211,3 +211,13 @@ resizing, tile geometry, viewport culling and generation cancellation. A real
 Windows/D3D11 smoke test is still needed to check shader drawing and timings.
 
 NPC browser regression groups: `build/debug/bin/cm_test_core.exe npc` and `build/debug/bin/cm_test_db.exe npc`. See [NPC browser research and smoke-test workflow](research/gw2-npc-browser.md).
+
+### Archive3 auxiliary-header verification
+
+`python tools/inspect_archive_codecs.py --dat "%DAT%"` reports the MFT extraBytes
+histogram and actual record/method samples. `--all` reads all nonzero-extra
+headers, and `--base-id N` selects a specific ordinary entry. This is read-only
+and does not decompress or CRC-check assets. The native tests cover the
+0x8001/0x8002 records, variable headers, method selection, CRC framing, and
+malformed headers. The index fingerprint is `decode-v3`, so refresh derived
+index data after updating.

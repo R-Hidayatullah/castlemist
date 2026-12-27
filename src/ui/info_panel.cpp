@@ -339,7 +339,7 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
                             L"Detected type: %ls\r\n"
                             L"Offset: 0x%llX\r\n"
                             L"Stored size: %u bytes\r\n"
-                            L"Compression flag: %u\r\n"
+                            L"Extra header bytes: %u\r\n"
                             L"Entry flag: %u\r\n"
                             L"Counter: %u\r\n"
                             L"CRC32C: 0x%08X\r\n"
@@ -400,11 +400,11 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
                      L"On-disk size: %lld bytes\r\n"
                      L"Stripped (no CRC): %lld bytes\r\n"
                      L"Uncompressed size: %lld bytes\r\n"
-                     L"Compression: flag %d, actually compressed: %ls\r\n",
+                     L"Extra header bytes: %d, actually compressed: %ls\r\n",
                      ty.empty() ? L"?" : ty.c_str(),
                      co.empty() ? L"" : L" / ", co.c_str(),
                      ie.size, ie.size_stripped, ie.size_final,
-                     ie.comp_flag, ie.actually_compressed ? L"yes" : L"NO (mis-flagged)");
+                     ie.comp_flag, ie.actually_compressed ? L"yes" : L"no");
             text += ib;
             if (!ie.chunks.empty()) {
                 text += L"Chunks: ";

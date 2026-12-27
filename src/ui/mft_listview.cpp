@@ -211,7 +211,7 @@ HWND create(HWND parent, HINSTANCE instance, int control_id) {
     add_column(listview, 3, L"Offset", 110);
     add_column(listview, 4, L"Size", 90);
     add_column(listview, 5, L"Uncompressed", 100);
-    add_column(listview, 6, L"Comp", 50);
+    add_column(listview, 6, L"Extra bytes", 85);
     add_column(listview, 7, L"Type", 70);
     add_column(listview, 8, L"Container", 80);
     add_column(listview, 9, L"API name", 0);

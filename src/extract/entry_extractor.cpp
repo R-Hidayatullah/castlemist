@@ -34,7 +34,7 @@ namespace castlemist::extract {
 // All the CPU-bound decompression/format-detection work, independent of how
 // `raw_bytes` was read off disk -- this is what makes it safe to run on a
 // background thread. `dat_path` is used to resolve model textures.
-ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t compression_flag,
+ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t extra_bytes,
                                     const std::string& dat_path, bool already_plain, uint32_t base_id, bool tiled_pimg) {
     ExtractedEntry result;
     result.compressed = raw_bytes;
@@ -47,7 +47,7 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t com
         // below reads `decompressed` and neither knows nor cares where it came from.
         file_bytes = std::move(raw_bytes);
     } else {
-        file_bytes = castlemist::cmp::decode_archive_bytes(raw_bytes, compression_flag != 0);
+        file_bytes = castlemist::cmp::decode_archive_payload_with_policy(raw_bytes, extra_bytes);
     }
 
     result.decompressed = std::move(file_bytes);
@@ -365,7 +365,7 @@ ExtractedEntry extract_entry(Gw2Dat& data_gw2, uint32_t mft_index) {
     // base_id = mft_index + 1 is the established convention this app uses
     // everywhere else to key the gw2index DB (see info_panel.cpp's lookup for
     // the "Index (gw2index DB)" panel section).
-    return decompress_raw_entry(std::move(raw), data_gw2.mft_data_list[mft_index].compression_flag,
+    return decompress_raw_entry(std::move(raw), data_gw2.mft_data_list[mft_index].extra_bytes(),
                                 data_gw2.file_info.file_path, /*already_plain=*/false, mft_index + 1);
 }
 
@@ -376,17 +376,17 @@ ExtractedEntry extract_entry(const std::string& file_path, const MftData& entry)
     // through MftData itself, so this path can't offer the DB-first lookup and
     // always uses the sniffer fallback. See the Gw2Dat& overload above, and
     // extract_entry_indexed() below, for the DB-aware path.
-    return decompress_raw_entry(std::move(raw), entry.compression_flag, file_path);
+    return decompress_raw_entry(std::move(raw), entry.extra_bytes(), file_path);
 }
 
 ExtractedEntry extract_entry_indexed(const std::string& file_path, const MftData& entry, uint32_t mft_index) {
     std::vector<uint8_t> raw = read_entry_bytes(file_path, entry);
-    return decompress_raw_entry(std::move(raw), entry.compression_flag, file_path, /*already_plain=*/false,
+    return decompress_raw_entry(std::move(raw), entry.extra_bytes(), file_path, /*already_plain=*/false,
                                 mft_index + 1);
 }
 
 ExtractedEntry extract_entry_indexed_tiled(const std::string& path,const MftData& entry,uint32_t index) {
-    return decompress_raw_entry(read_entry_bytes(path,entry),entry.compression_flag,path,false,index+1,true);
+    return decompress_raw_entry(read_entry_bytes(path,entry),entry.extra_bytes(),path,false,index+1,true);
 }
 
 ExtractedEntry extract_entry_tiled(Gw2Dat& dat,uint32_t index) {
@@ -409,11 +409,11 @@ ExtractedEntry extract_loose_file(std::vector<uint8_t> bytes, const std::string&
     }
     if (plain_ok && plain.kind != PreviewKind::None) return plain;
 
-    // Compressed first: an entry that was stored uncompressed still needs its
-    // CRC32C stripped, which flag 0 handles on the second pass.
-    for (uint16_t flag : {uint16_t{1}, uint16_t{0}}) {
+    // Loose files have no MFT; try the common native 8-byte header, then
+    // stored. Do not guess arbitrary extra lengths from payload contents.
+    for (uint16_t extra : {uint16_t{8}, uint16_t{0}}) {
         try {
-            ExtractedEntry unwrapped = decompress_raw_entry(bytes, flag, source_path, /*already_plain=*/false);
+            ExtractedEntry unwrapped = decompress_raw_entry(bytes, extra, source_path, /*already_plain=*/false);
             if (unwrapped.kind != PreviewKind::None) return unwrapped;
         } catch (const std::exception&) {
         }

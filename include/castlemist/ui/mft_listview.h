@@ -42,7 +42,7 @@ void set_metadata_provider(HWND listview, MetadataProvider provider);
 
 /// Optional provider for the "Uncompressed" column. The MFT's own uncompressed_size
 /// field is 0 for every COMPRESSED entry (99.4% of a retail Gw2.dat -- ArenaNet only
-/// fills it when comp_flag == 0), so that column reads 0 almost everywhere. When an
+/// can derive it without reading an auxiliary header when extraBytes == 0), so that column reads 0 almost everywhere. When an
 /// index DB is loaded it knows the real decompressed size, so hand it in here.
 /// Return false to fall back to the MFT field. Also drives that column's sorting.
 using SizeProvider = std::function<bool(uint32_t base_id, uint64_t& uncompressed_size)>;

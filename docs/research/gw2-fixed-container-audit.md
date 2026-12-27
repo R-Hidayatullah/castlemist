@@ -167,3 +167,9 @@ reserved targets retain legacy fixture behavior; duplicate live IDs and
 allocation validity are not comprehensively audited here. The user's
 reported stored directory CRC is 391095477; its computed value has not
 been verified against their local DAT in this environment.
+
+## Follow-up: extraBytes and codec selection
+
+The [Archive3 codec audit](gw2-archive-extra-codec.md) resolves the auxiliary
+header and ordinary asset decode selection described as pending above. The
+original audit is retained as historical evidence.

@@ -109,8 +109,8 @@ uint64_t asset_fingerprint(const Gw2Dat& dat, uint32_t base) {
 std::vector<uint8_t> read_pack(const Gw2Dat& dat, uint32_t base) {
     const auto& e = dat.mft_data_list.at(base - 1);
     require(e.size && e.size < max_pack_bytes, "cntc stored size exceeds tracker limit");
-    auto bytes = cmp::decode_entry(read_entry_bytes(dat.file_info.file_path, e),
-                                   e.compression_flag != 0, size_t(max_pack_bytes));
+    auto bytes = cmp::decode_archive_payload(read_entry_bytes(dat.file_info.file_path, e),
+                                   e.extra_bytes(), size_t(max_pack_bytes));
     require(bytes.size() < max_pack_bytes, "cntc decoded size exceeds tracker limit");
     return bytes;
 }

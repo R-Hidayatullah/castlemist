@@ -30,7 +30,7 @@ wrong about what the field *is*:
 | --- | --- | --- |
 | `offset` | `offset` | same |
 | `size` | `size` | same |
-| `compression_flag` (u16) | `extraBytes` (u16) | client calls it `extraBytes`; exact relationship to compression remains unresolved |
+| `compression_flag` (u16) | `extraBytes` (u16) | auxiliary-header byte count; see [codec audit](gw2-archive-extra-codec.md) |
 | `entry_flag` (u16) | `flags` (u8) + `stream` (u8) | **two** fields, not one |
 | `counter` | `nextStream` | next mftIndex in a singly-linked stream chain, 0 = end |
 | `crc` | `crc` | same |
@@ -140,11 +140,9 @@ See also: [[filetypes]], [[gw2index-tool]], [[gw2-granny-64bit]],
 ## Stream-chain reader and retail verification
 
 `gw2dat.h` now exposes the Archive3 view of each row through `extra_bytes()`,
-`flags()`, `stream_id()`, and `next_stream()`. The old field names stay in place
-for source/database compatibility. In particular, the assertion-derived
-`extraBytes` interpretation is **not yet a verified replacement** for the
-retail DAT decoder's `compression_flag != 0` convention. The reader does not
-subtract it from the allocation size or automatically change compression mode.
+`flags()`, `stream_id()`, and `next_stream()`. The old field names stay in place for source/database compatibility.
+The later [codec audit](gw2-archive-extra-codec.md) traces extraBytes to the
+auxiliary-record parser and replaces the old boolean compression convention.
 
 Native Archive3 index 0 is the MFT header row. Castlemist consumes that row
 separately, so native index N corresponds to `mft_data_list[N - 1]` (and the

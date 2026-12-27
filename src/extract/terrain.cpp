@@ -109,7 +109,7 @@ PimgImage load_pages(Gw2Dat& dat,uint32_t id) {
     constexpr unsigned limit=32u*1024*1024;
     if (e.size>limit) return image;
     try {
-        auto bytes=cmp::decode_archive_bytes(read_entry_bytes(dat.file_info.file_path,e),e.compression_flag!=0,limit);
+        auto bytes=cmp::decode_archive_payload_with_policy(read_entry_bytes(dat.file_info.file_path,e),e.extra_bytes(),limit);
         parse_pimg(bytes,image);
     } catch (const std::exception&) {} // Missing controls must not hide the heightfield.
     return image;

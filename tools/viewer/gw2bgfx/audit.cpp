@@ -154,7 +154,7 @@ int main(int argc, char** argv) try {
                 archive.clear();
                 if (!archive.seekg(ent.offset).read(reinterpret_cast<char*>(raw.data()), ent.size))
                     throw std::runtime_error("archive read failed");
-                auto data = cmp::decode_archive_bytes(raw, ent.compression_flag != 0);
+                auto data = cmp::decode_archive_payload_with_policy(raw, ent.extra_bytes());
                 if (!core::is_packfile(data, row.shader ? "AMAT" : "MODL"))
                     throw std::runtime_error("wrong container");
                 for (const auto& c : core::chunks(data)) {

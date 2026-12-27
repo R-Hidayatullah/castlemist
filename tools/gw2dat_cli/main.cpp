@@ -11,7 +11,7 @@
 //   streams  --dat <path> (--index N | --base-id N | --file-id N)
 //   scanstreams --dat <path> [--limit N]
 //   extract  --dat <path> (--index N | --base-id N | --file-id N) --out <file>
-//            [--stream N] [--codec legacy|raw|stored|method0]
+//            [--stream N] [--codec native|legacy|raw|stored|method0]
 //   texture  --dat <path> (--index N | --file-id N) --out <png> [--mip L]
 //   parse    (--dat <path> (--index N | --file-id N) | --data <bin>) --template <json>
 //                                            [--max-depth D] [--max-nodes N] [--out <json>]
@@ -160,17 +160,18 @@ uint32_t resolve_index(Gw2Dat& dat, const Args& a) {
 }
 
 // Replicates entry_extractor.cpp's decompress_raw_entry() minus the GUI image
-// path: strip the per-chunk CRC32C framing, then (if compressed) run Method0.
-std::vector<uint8_t> decompress_entry(const std::vector<uint8_t>& raw, uint16_t compression_flag) {
-    return castlemist::cmp::decode_archive_bytes(raw, compression_flag != 0);
+// path: inspect the MFT-declared auxiliary records before codec dispatch.
+std::vector<uint8_t> decompress_entry(const std::vector<uint8_t>& raw, uint16_t extra_bytes) {
+    return castlemist::cmp::decode_archive_payload_with_policy(raw, extra_bytes);
 }
 
 ArchiveStreamMode stream_mode(const Args& a) {
-    if (!has(a, "codec") || a.at("codec") == "legacy") return ArchiveStreamMode::Legacy;
+    if (!has(a, "codec") || a.at("codec") == "native") return ArchiveStreamMode::Native;
+    if (a.at("codec") == "legacy") return ArchiveStreamMode::Legacy;
     if (a.at("codec") == "raw") return ArchiveStreamMode::Raw;
     if (a.at("codec") == "stored") return ArchiveStreamMode::Stored;
     if (a.at("codec") == "method0") return ArchiveStreamMode::Method0;
-    fail("--codec must be legacy, raw, stored, or method0");
+    fail("--codec must be native, legacy, raw, stored, or method0");
 }
 
 uint8_t parse_stream_id(const std::string& text) {
@@ -371,7 +372,7 @@ json probe_index(Gw2Dat& dat, uint64_t idx) {
     try {
         const MftData& e = dat.mft_data_list[idx];
         std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
-        std::vector<uint8_t> data = decompress_entry(raw, e.compression_flag);
+        std::vector<uint8_t> data = decompress_entry(raw, e.extra_bytes());
         j = describe(data);
         j["valid"] = true;
         j["mftIndex"] = idx;
@@ -481,7 +482,7 @@ void cmd_extract(const Args& a) {
     j["index"] = idx;
     j["nativeMftIndex"] = idx + 1;
     j["streamId"] = dat.mft_data_list[idx].stream_id();
-    j["codec"] = has(a, "codec") ? a.at("codec") : "legacy";
+    j["codec"] = has(a, "codec") ? a.at("codec") : "native";
     j["out"] = out;
     j["bytesWritten"] = data.size();
     j["type"] = stream_mode(a) == ArchiveStreamMode::Raw ? "raw" : sniff_type(data);
@@ -724,7 +725,7 @@ void cmd_scanpf(const Args& a) {
         const MftData& e = dat.mft_data_list[i];
         if (e.size == 0 || e.size < minSize) continue; // size pre-filter skips decompressing small entries
         std::vector<uint8_t> data;
-        try { data = decompress_entry(read_entry_bytes(dat.file_info.file_path, e), e.compression_flag); }
+        try { data = decompress_entry(read_entry_bytes(dat.file_info.file_path, e), e.extra_bytes()); }
         catch (...) { continue; }
         ++scanned;
         if (data.size() < 16 || data[0] != 'P' || data[1] != 'F') continue;
@@ -783,7 +784,7 @@ void cmd_scancloth(const Args& a) {
         const MftData& e = dat.mft_data_list[idx];
         if (e.size == 0) continue;
         std::vector<uint8_t> data;
-        try { data = decompress_entry(read_entry_bytes(dat.file_info.file_path, e), e.compression_flag); }
+        try { data = decompress_entry(read_entry_bytes(dat.file_info.file_path, e), e.extra_bytes()); }
         catch (...) { continue; }
         ++scanned;
         if (data.size() < 16 || data[0] != 'P' || data[1] != 'F' || tag_at(data, 8) != "MODL") continue;
@@ -838,7 +839,7 @@ void cmd_scananim(const Args& a) {
         const MftData& e = dat.mft_data_list[idx];
         if (e.size == 0) continue;
         std::vector<uint8_t> data;
-        try { data = decompress_entry(read_entry_bytes(dat.file_info.file_path, e), e.compression_flag); }
+        try { data = decompress_entry(read_entry_bytes(dat.file_info.file_path, e), e.extra_bytes()); }
         catch (...) { continue; }
         ++scanned;
         if (data.size() < 16 || data[0] != 'P' || data[1] != 'F' || tag_at(data, 8) != "MODL") continue;
@@ -1027,7 +1028,7 @@ void cmd_matcensus(const Args& a) {
         const MftData& e = dat.mft_data_list[i];
         if (e.size < 2000) continue;
         std::vector<uint8_t> data;
-        try { data = decompress_entry(read_entry_bytes(dat.file_info.file_path, e), e.compression_flag); }
+        try { data = decompress_entry(read_entry_bytes(dat.file_info.file_path, e), e.extra_bytes()); }
         catch (...) { continue; }
         if (data.size() < 16 || data[0] != 'P' || data[1] != 'F') continue;
         if (tag_at(data, 8) != "MODL") continue;
@@ -1047,7 +1048,7 @@ void cmd_matcensus(const Args& a) {
             if (it == amat_cache.end()) {
                 std::vector<uint8_t> bytes;
                 const MftData& ae = dat.mft_data_list[fnBase - 1];
-                try { bytes = decompress_entry(read_entry_bytes(dat.file_info.file_path, ae), ae.compression_flag); }
+                try { bytes = decompress_entry(read_entry_bytes(dat.file_info.file_path, ae), ae.extra_bytes()); }
                 catch (...) { bytes.clear(); }
                 it = amat_cache.emplace(fnBase, std::move(bytes)).first;
             }
@@ -1113,7 +1114,7 @@ void cmd_effscan(const Args& a) {
         const MftData& e = dat.mft_data_list[i];
         if (e.size == 0 || e.size < minSize) continue;
         std::vector<uint8_t> data;
-        try { data = decompress_entry(read_entry_bytes(dat.file_info.file_path, e), e.compression_flag); }
+        try { data = decompress_entry(read_entry_bytes(dat.file_info.file_path, e), e.extra_bytes()); }
         catch (...) { continue; }
         if (data.size() < 16 || data[0] != 'P' || data[1] != 'F') continue;
         if (tag_at(data, 8) != "MODL") continue;
@@ -1306,7 +1307,7 @@ void cmd_skel(const Args& a) {
             if (base && base - 1 < dat.mft_data_list.size())
                 b = decompress_entry(read_entry_bytes(dat.file_info.file_path,
                                                       dat.mft_data_list[base - 1]),
-                                     dat.mft_data_list[base - 1].compression_flag);
+                                     dat.mft_data_list[base - 1].extra_bytes());
             return b;
         });
     }
@@ -1543,7 +1544,7 @@ void cmd_compress(const Args& a) {
             verified = (back == data);
         } else {
             packed = castlemist::cmp::compress_entry(std::span<const uint8_t>(data));
-            std::vector<uint8_t> back = castlemist::cmp::decompress_entry(std::span<const uint8_t>(packed));
+            std::vector<uint8_t> back = castlemist::cmp::decode_archive_payload(packed, 8);
             verified = (back == data);
         }
     } catch (const std::exception& ex) {
@@ -1561,6 +1562,7 @@ void cmd_compress(const Args& a) {
     j["compressedSize"] = packed.size();
     j["ratio"] = data.empty() ? 0.0 : (double)packed.size() / (double)data.size();
     j["format"] = bare ? "method0-bitstream" : "method0-entry";
+    j["extraBytes"] = bare ? 0 : 8;
     j["verified"] = verified; // decompress(compress(x)) == x
     if (!verified) j["warning"] = "round-trip verification FAILED -- output is not decodable";
     emit(j);
@@ -1573,7 +1575,14 @@ void cmd_decompress(const Args& a) {
     std::string out = need(a, "out");
     std::vector<uint8_t> data;
     try {
-        data = castlemist::cmp::decode_archive_bytes(raw, true);
+        if (has(a, "extra-bytes")) {
+            const auto extra = to_u64(a.at("extra-bytes"));
+            if (extra > UINT16_MAX) fail("--extra-bytes must be 0..65535");
+            data = castlemist::cmp::decode_archive_payload_with_policy(raw, static_cast<uint16_t>(extra));
+        } else {
+            // Loose dumps have no MFT: preserve fixed-eight-byte recovery.
+            data = castlemist::cmp::decode_archive_bytes(raw, true);
+        }
     } catch (const std::exception& ex) {
         fail(std::string("decompress failed: ") + ex.what());
     }
