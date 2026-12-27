@@ -75,6 +75,58 @@ class HomesteadTests(unittest.TestCase):
             self.assertEqual(result['statusCounts'],{'ambiguous':1})
             self.assertEqual([r['baseId'] for r in result['decorations'][0]['candidates']],[11,12])
 
+    def test_resolver_explains_old_import_and_missing_geometry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db=Path(tmp)/'index.db'
+            with sqlite3.connect(db) as c:
+                c.executescript("""CREATE TABLE api_assets(type,data_id,file_id,role);
+                CREATE TABLE api_objects(type,data_id);
+                CREATE TABLE file_ids(file_id,base_id);
+                CREATE TABLE entries(base_id,container);
+                CREATE TABLE chunks(base_id,fourcc);
+                INSERT INTO api_objects VALUES('homestead/decorations',959);
+                INSERT INTO api_assets VALUES('homestead/decorations',959,100,'icon');
+                INSERT INTO file_ids VALUES(100,11);
+                INSERT INTO entries VALUES(11,'');""")
+            r=h.resolve(self.layout(),db)
+            self.assertEqual(r['statusCounts'],{'unresolved':1})
+            self.assertEqual(r['placementStatusCounts'],{'unresolved':2})
+            self.assertEqual(r['diagnostics']['apiNumericDecorationRows'],0)
+            self.assertEqual(r['diagnostics']['apiTextDecorationRows'],1)
+            self.assertTrue(r['diagnostics']['warnings'])
+            self.assertEqual(r['decorations'][0]['unresolvedReason'],'no-direct-model-with-geometry')
+
+    def test_names_fallback_and_stale_catalog(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db, names=Path(tmp)/'index.db',Path(tmp)/'names.db'
+            meta="""CREATE TABLE meta(key,value);
+            INSERT INTO meta VALUES('dat_path','test.dat'),('dat_size','1234'),('mft_entries','20');"""
+            with sqlite3.connect(db) as c:
+                c.executescript(meta+"""CREATE TABLE file_ids(file_id,base_id);
+                CREATE TABLE entries(base_id,container);
+                CREATE TABLE chunks(base_id,fourcc);
+                INSERT INTO file_ids VALUES(100,11),(101,12),(102,13),(103,14);
+                INSERT INTO entries VALUES(11,'MODL'),(12,'prop'),(13,'MODL'),(14,'MODL');
+                INSERT INTO chunks VALUES(11,'GEOM'),(13,'GEOM'),(14,'GEOM');""")
+            with sqlite3.connect(names) as c:
+                c.executescript(meta+"""CREATE TABLE refs(base_id,file_id,pack_base,type,uid,data_id,text_id);
+                CREATE TABLE localized(text_id,name);
+                INSERT INTO localized VALUES(1,'Beam');
+                INSERT INTO refs VALUES(11,100,15,30,20,959,1),(12,101,15,30,20,959,1),
+                (13,102,15,66,21,959,1),(99,103,15,30,20,959,1);""")
+            r=h.resolve(self.layout(),db,names)
+            self.assertEqual(r['statusCounts'],{'unique-base-candidate':1})
+            self.assertEqual(r['decorations'][0]['candidates'][0]['fileId'],100)
+            refs=r['decorations'][0]['references']
+            self.assertEqual([x['fileId'] for x in refs],[100,101,103])
+            self.assertEqual(refs[1]['container'],'prop')
+            self.assertFalse(refs[2]['catalogMappingMatches'])
+            self.assertEqual(refs[0]['localizedName'],'Beam')
+            with sqlite3.connect(names) as c:
+                c.execute("UPDATE meta SET value='other.dat' WHERE key='dat_path'")
+            with self.assertRaisesRegex(ValueError,'does not match'):
+                h.resolve(self.layout(),db,names)
+
     def test_output_is_not_overwritten(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'input.xml'; path.write_text(XML)

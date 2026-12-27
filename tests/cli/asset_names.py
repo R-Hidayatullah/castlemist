@@ -16,15 +16,22 @@ def pack(tag, chunk, data, version=0, wide=True):
 
 
 def archive(path):
-    # Root fileRefs[0] = 101. One skin with a file fixup at +48 and text ID 3 at +104.
-    main = bytearray(280)
-    for field, count, pos in [(2, 1, 136), (3, 1, 148), (6, 1, 164), (10, 112, 168)]:
+    # Root fileRefs[0] = 101. Two records share the reference and localized
+    # name: a skin and a type-30 homestead decoration (public ID 959).
+    data_start = 188
+    main = bytearray(data_start + 112 + 152)
+    for field, count, pos in [(2, 1, 136), (3, 2, 148), (6, 2, 180), (10, 264, data_start)]:
         off = 4 + 12 * field
         struct.pack_into('<IQ', main, off, count, pos - off - 4)
-    struct.pack_into('<QHHI', main, 136, 8, 0x164, 0x100, 66)
-    struct.pack_into('<I', main, 164, 48)
-    struct.pack_into('<II', main, 168 + 16, 66, 23)
-    struct.pack_into('<I', main, 168 + 104, 3)
+    struct.pack_into('<QHH', main, 136, 8, 0x164, 0x100)
+    struct.pack_into('<II', main, 148, 66, 0)
+    struct.pack_into('<II', main, 164, 30, 112)
+    struct.pack_into('<2I', main, 180, 48, 112 + 48)
+    struct.pack_into('<II', main, data_start + 16, 66, 23)
+    struct.pack_into('<I', main, data_start + 104, 3)
+    struct.pack_into('<II', main, data_start + 112 + 16, 30, 24)
+    struct.pack_into('<I', main, data_start + 112 + 40, 959)
+    struct.pack_into('<I', main, data_start + 112 + 144, 3)
 
     # Two slots per file. The first file is missing, the second is file 103.
     txtm = struct.pack('<IIQIQ2QHH', 2, 1, 8, 2, 8, 0, 8, 0x166, 0x100)
@@ -60,6 +67,15 @@ def check(indexer, names, directory):
         assert row[3:] == ('101,102', None, 'Étoile', 'cat', 'FurA'), row
         assert con.execute('SELECT * FROM localized').fetchall() == [(3, 103, 1, 'Étoile')]
         assert con.execute('SELECT file_ids,content_names FROM names WHERE base_id=6').fetchone() == (None, None)
+    # An icon-less API definition must still import under numeric type 30
+    # and acquire the model reference from CNTC (not an API render URL).
+    dump = directory / 'api' / 'data'
+    dump.mkdir(parents=True)
+    (dump / 'homestead__decorations.json').write_text('[{"id":959,"name":"Test beam"}]', encoding='utf-8')
+    subprocess.run([indexer, '--out', db, '--api-dir', dump.parent], check=True)
+    with closing(sqlite3.connect(db)) as con:
+        assert con.execute("SELECT type,data_id FROM api_objects WHERE endpoint='homestead/decorations'").fetchall() == [(30,959)]
+        assert con.execute('SELECT file_id FROM api_assets WHERE type=30 AND data_id=959').fetchall() == [(101,)]
     assert subprocess.run([names, db, out]).returncode != 0
 
 

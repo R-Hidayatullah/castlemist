@@ -18,14 +18,26 @@ import xml.etree.ElementTree as ET
 
 MAX_BYTES = 16 * 1024 * 1024
 UINT = re.compile(r"[0-9]+\Z")
-RESOLVER_SQL = """
-SELECT DISTINCT f.file_id, f.base_id, a.role
-FROM api_assets a JOIN file_ids f USING(file_id)
-JOIN entries e USING(base_id)
-WHERE a.type = 30 AND a.data_id = ? AND e.container = 'MODL'
-AND EXISTS (SELECT 1 FROM chunks c WHERE c.base_id = e.base_id
-            AND c.fourcc = 'GEOM')
-ORDER BY f.base_id, f.file_id, a.role
+DECORATION_TYPE = 30
+DECORATION_ENDPOINT = 'homestead/decorations'
+
+# Do not filter on MODL in the query: intermediary assets are useful evidence.
+# File IDs and base IDs are different namespaces; always join through file_ids.
+API_REFERENCE_SQL = """
+SELECT a.data_id, a.file_id, f.base_id, e.container, a.role,
+       EXISTS(SELECT 1 FROM chunks c WHERE c.base_id=e.base_id AND c.fourcc='GEOM')
+FROM api_assets a LEFT JOIN file_ids f USING(file_id)
+LEFT JOIN entries e USING(base_id)
+WHERE a.type=30 OR a.type='homestead/decorations'
+"""
+NAMES_REFERENCE_SQL = """
+SELECT r.data_id, r.file_id, f.base_id, e.container, r.pack_base, r.uid, r.text_id, l.name,
+       r.base_id,
+       EXISTS(SELECT 1 FROM main.chunks c WHERE c.base_id=e.base_id AND c.fourcc='GEOM')
+FROM recovered.refs r LEFT JOIN recovered.localized l USING(text_id)
+LEFT JOIN main.file_ids f ON f.file_id=r.file_id
+LEFT JOIN main.entries e ON e.base_id=f.base_id
+WHERE r.type=30
 """
 
 
@@ -256,23 +268,100 @@ def translate(layout, delta, snap=False):
     return layout
 
 
-def resolve(layout, dbpath):
-    if not Path(dbpath).is_file():
-        raise ValueError('Index database not found')
-    con = sqlite3.connect(Path(dbpath).resolve().as_uri()+'?mode=ro', uri=True)
+def readonly_uri(path):
+    path = Path(path)
+    if not path.is_file():
+        raise ValueError(f'Database not found: {path}')
+    return path.resolve().as_uri()+'?mode=ro'
+
+
+def resolve(layout, dbpath, namespath=None):
+    con = sqlite3.connect(readonly_uri(dbpath), uri=True)
     try:
         con.execute('PRAGMA query_only=ON')
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        required = {'file_ids', 'entries', 'chunks'}
+        if not required <= tables:
+            raise ValueError(f'Index is missing tables: {sorted(required-tables)}')
         n = counts(layout)
+        names = {p['id']:p['name'] for p in layout['props'] if p.get('name')}
+        references = {i: [] for i in n}
+        diagnostics = {'apiAssetsAvailable': 'api_assets' in tables,
+                       'namesCatalogUsed': False,
+                       'apiNumericDecorationRows': None, 'apiTextDecorationRows': None,
+                       'apiDecorationObjects': None, 'warnings': []}
+        if 'api_objects' in tables:
+            diagnostics['apiDecorationObjects'] = dict(con.execute(
+                "SELECT typeof(type),count(*) FROM api_objects WHERE type=30 OR type='homestead/decorations' GROUP BY typeof(type)"))
+        if 'api_assets' in tables:
+            counts_by_type = dict(con.execute(
+                "SELECT typeof(type),count(*) FROM api_assets WHERE type=30 OR type='homestead/decorations' GROUP BY typeof(type)"))
+            diagnostics['apiNumericDecorationRows'] = counts_by_type.get('integer',0)
+            diagnostics['apiTextDecorationRows'] = counts_by_type.get('text',0)
+            if not diagnostics['apiNumericDecorationRows']:
+                diagnostics['warnings'].append('No numeric type-30 asset rows. The old importer omitted homestead/decorations from its CNTC whitelist; reimport with the fixed importer or use --names.')
+            # Old index versions did not have the role column.
+            columns = {r[1] for r in con.execute('PRAGMA table_info(api_assets)')}
+            query = API_REFERENCE_SQL if 'role' in columns else API_REFERENCE_SQL.replace('a.role', "''")
+            for i, file, base, container, role, geom in con.execute(query):
+                if i not in n:
+                    continue
+                references[i].append({'fileId':file,'baseId':base,'container':container,
+                    'hasGeom':bool(geom), 'role':role or '', 'source':'api_assets'})
+        else:
+            diagnostics['warnings'].append('No api_assets table; use --names or import public API data.')
+        if namespath is not None:
+            con.execute('ATTACH DATABASE ? AS recovered', (readonly_uri(namespath),))
+            keys = ('dat_path','dat_size','mft_entries')
+            def meta(schema):
+                return dict(con.execute(f"SELECT key,value FROM {schema}.meta WHERE key IN ('dat_path','dat_size','mft_entries')"))
+            primary, recovered = meta('main'), meta('recovered')
+            if any(k not in primary or primary[k] != recovered.get(k) for k in keys):
+                raise ValueError('Names catalog does not match the index archive metadata; regenerate it for this DAT.')
+            diagnostics['namesCatalogUsed'] = True
+            diagnostics['namesDecorationRows'] = 0
+            for i,file,base,container,pack,uid,txt,label,oldbase,geom in con.execute(NAMES_REFERENCE_SQL):
+                diagnostics['namesDecorationRows'] += 1
+                if i not in n:
+                    continue
+                valid = base is not None and base == oldbase
+                references[i].append({'fileId':file, 'baseId':base if valid else None,
+                    'container':container if valid else None,'hasGeom':bool(geom and valid),
+                    'role':'','source':'cntc', 'packBase':pack,'uid':uid,'textId':txt,
+                    'localizedName':label, 'catalogBaseId':oldbase, 'catalogMappingMatches':valid})
         result = []
-        names = {p['id']:p.get('name','') for p in layout['props']}
         for i, count in sorted(n.items()):
-            rows = con.execute(RESOLVER_SQL,(i,)).fetchall()
-            distinct = {r[1] for r in rows}
+            refs = sorted(references[i], key=lambda r:(r['fileId'] or 0,r['source'],r.get('packBase',0) or 0,r.get('uid',0) or 0,r['role']))
+            candidates = {}
+            for ref in refs:
+                if ref['baseId'] is None or ref['container'] != 'MODL' or not ref['hasGeom']:
+                    continue
+                key = (ref['baseId'],ref['fileId'])
+                c = candidates.setdefault(key, {'fileId':ref['fileId'],'baseId':ref['baseId'],
+                                                 'role':'','sources':[],'roles':[]})
+                if ref['source'] not in c['sources']:
+                    c['sources'].append(ref['source'])
+                if ref['role'] and ref['role'] not in c['roles']:
+                    c['roles'].append(ref['role'])
+                    c['role'] = c['role'] or ref['role']
+            distinct = {key[0] for key in candidates}
             status = 'unique-base-candidate' if len(distinct)==1 else 'ambiguous' if distinct else 'unresolved'
-            result.append({'id':i,'name':names[i],'count':count,'status':status,
-                           'candidates':[{'fileId':r[0],'baseId':r[1],'role':r[2]} for r in rows]})
+            row = {'id':i,'name':names.get(i,''),'count':count,'status':status,
+                   'candidates':[candidates[k] for k in sorted(candidates)],'references':refs}
+            if not distinct:
+                row['unresolvedReason'] = ('no-indexed-references' if not refs else
+                     'no-archive-target' if not any(r['baseId'] is not None for r in refs) else
+                     'no-direct-model-with-geometry')
+            result.append(row)
+        diagnostics['referenceContainerHistogram'] = dict(Counter(
+            r['container'] or '(unmapped)' for row in result for r in row['references']))
+        diagnostics['unresolvedReasonCounts'] = dict(Counter(
+            row['unresolvedReason'] for row in result if row['status']=='unresolved'))
         return {'uniqueDecorationIds':len(n),'statusCounts':dict(Counter(x['status'] for x in result)),
-                'note':'Candidates from content type 30/API asset index and MODL/GEOM. Not proof of exact model/variant selection.',
+                'placementStatusCounts':{status:sum(x['count'] for x in result if x['status']==status)
+                                         for status in sorted({x['status'] for x in result})},
+                'diagnostics':diagnostics,
+                'note':'Direct references only, not proof of exact model/variant selection. Non-model references may require following another schema.',
                 'decorations':result}
     finally:
         con.close()
@@ -294,6 +383,7 @@ def main(argv=None):
             p.add_argument('--snap-position',action='store_true',help='snap new positions to the observed 1/256 grid')
         elif name=='resolve':
             p.add_argument('--index',type=Path,required=True)
+            p.add_argument('--names',type=Path,help='matching gw2names catalog (optional; does not require API import)')
     args=parser.parse_args(argv)
     try:
         if args.command=='encode':
@@ -307,7 +397,7 @@ def main(argv=None):
                 save(args.out,encode(translate(layout,args.delta,args.snap_position)),args.input,args.force)
             else:
                 result=(summary(layout) if args.command=='inspect' else
-                        inspect_payloads(layout) if args.command=='payloads' else resolve(layout,args.index))
+                        inspect_payloads(layout) if args.command=='payloads' else resolve(layout,args.index,args.names))
                 text=dump_json(result)
                 if args.out:
                     save(args.out,text,args.input)

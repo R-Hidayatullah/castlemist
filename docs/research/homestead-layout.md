@@ -91,21 +91,45 @@ observed position grid; no automatic claim of in-game placement validity.
 Original inputs are never overwritten. Exports must still be validated by a
 player with access to the homestead importer.
 
-The resolver reads the existing Castlemist SQLite index in read-only mode.
-It joins `api_assets.type=30` and `data_id=prop.id` through the `file_ids`
-table and restricts candidates to MODL with a GEOM chunk. It reports all
-candidate file/base IDs and distinguishes unresolved, unique-base-candidate,
-and ambiguous. A unique candidate is not proof of native variant selection;
-other models may be referenced indirectly. The API/CNTC index must have been
-built with homestead decoration definitions imported. The native serialized
-CNTC decoration type is 30 (see src/core/content_pack.cpp, name offset +144
-for the currently researched layout). This query does not modify the index.
+The first retail Rivendell resolver run returned zero candidates for all 183
+IDs. The original API importer downloaded homestead decorations, but did not
+register their numeric CNTC type 30 in the endpoint whitelist. Consequently
+its CNTC join could not create numeric type-30 asset links. This revision
+adds the missing mapping. The existing API dump can be reimported without
+redownloading it or rebuilding the full archive index (provided the DAT and
+index still agree).
 
+```cmd
+cmake --build build/debug --target gw2index gw2names --parallel
+build\debug\bin\gw2index.exe --out dumps\index\gw2_index.db --api-dir dumps\gw2_data
+```
+
+Alternatively, use the existing archive-only names catalog or generate a
+fresh one without scanning every model:
+
+```cmd
+build\debug\bin\gw2names.exe dumps\index\gw2_index.db dumps\index\gw2_homestead_names.db --no-models
+python tools\gw2_homestead.py resolve "Rivendell.xml" --index dumps\index\gw2_index.db --names dumps\index\gw2_homestead_names.db --out rivendell-models-v2.json
+```
+
+The resolver reads both databases in read-only mode. With `--names`, it
+requires the same dat_path, dat_size and mft_entries metadata and checks
+file-ID/base-ID mappings against the primary index. It accepts API-only or
+archive-only indexing. It reports numeric vs legacy text endpoint row
+counts, all direct references (including non-MODL containers), their source,
+CNTC pack/UID/text ID when available, and the reason for each unresolved
+record. It restricts model candidates to MODL with a GEOM chunk, deduplicates
+candidates by file ID/base ID, and preserves ambiguity. A unique candidate
+is not proof of native variant selection. Intermediate references may need
+further investigation; the tool does not guess a model by name or assume a
+decoration ID is itself a File ID. The native serialized CNTC decoration
+record type is 30 (see src/core/content_pack.cpp, name offset +144 for the
+currently researched layout).
 ## Tests and limitations
 
-Seven standalone regression tests cover round-trip, optional scale, opaque
+Standalone regression tests cover round-trip, optional scale, opaque
 payload preservation, character payload block inspection, malformed data,
-translation, candidate ambiguity, and output protection. All three real
+translation, candidate ambiguity, legacy endpoint diagnostics, catalog provenance and stale-catalog rejection, and output protection. The CLI asset-names fixture also exercises importing an icon-less homestead decoration and resolving its CNTC reference. All three real
 layouts passed semantic XML -> JSON -> XML round-trip, including all 22
 payloads. Retail index resolution and in-game import have not been tested.
 No C++ renderer changes, no dynamic packfile JSON changes, no DAT changes.

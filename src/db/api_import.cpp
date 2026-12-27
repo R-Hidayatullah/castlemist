@@ -44,7 +44,8 @@ using Json = nlohmann::json;
 // use their path as the type, so e.g. specialization 1 cannot join item 1.
 constexpr struct { int type; std::string_view name; } endpoints[] = {
     {66, "skins"}, {35, "items"}, {51, "outfits"}, {302, "mounts/skins"},
-    {64, "skills"}, {0, "achievements"}, {45, "maps"}, {9, "colors"}
+    {64, "skills"}, {0, "achievements"}, {45, "maps"}, {9, "colors"},
+    {30, "homestead/decorations"}
 };
 
 uint32_t render_id(std::string_view url) {
