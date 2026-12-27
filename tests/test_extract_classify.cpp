@@ -10,6 +10,48 @@
 #include <algorithm>
 #include <string>
 
+CM_TEST(manifest, loose_mfst_v6_accepts_32_bit_pointers_and_rejects_bad_ranges) {
+    std::vector<uint8_t> bytes{'P','F',1,0,0,0,12,0,'A','R','M','F',
+                               'M','F','S','T',64,0,0,0,6,0,12,0};
+    auto put = [&](uint32_t word) {
+        for (int i = 0; i < 4; ++i) bytes.push_back(uint8_t(word >> (8 * i)));
+    };
+    put(42); put(13); put(1);
+    put(1); put(28);
+    bytes.resize(24 + 44);
+    put(101); put(8200); put(4000); put(1);
+    auto entry = extract_loose_file(bytes, "");
+    CHECK(entry.kind == PreviewKind::Manifest && entry.manifest);
+    CHECK(!entry.manifest->directory && entry.manifest->build == 42);
+    CHECK(entry.manifest->total_size == (1ULL << 32) + 13);
+    CHECK(entry.manifest->records.size() == 1);
+    CHECK(entry.manifest->records[0].asset_id == 101 && entry.manifest->records[0].file_id == 8200);
+    CHECK(entry.text_preview.find(L"MFST v6") != std::wstring::npos);
+    bytes[36] = 2; // the second record would cross the chunk boundary
+    CHECK(extract_loose_file(bytes, "").kind == PreviewKind::Text);
+    bytes[36] = 1;
+    bytes[20] = 5;
+    CHECK_FALSE(extract_loose_file(bytes, "").manifest);
+    bytes[20] = 6;
+    bytes[40] = 1; // points into the header
+    CHECK_FALSE(extract_loose_file(bytes, "").manifest);
+}
+
+CM_TEST(manifest, root_identifies_only_extra_type_zero_as_crc_manifest) {
+    std::vector<uint8_t> bytes{'P','F',1,0,0,0,12,0,'A','R','M','F',
+                               'A','R','M','F',40,0,0,0,1,0,12,0,
+                               42,0,0,0, 0,0,0,0, 0,0,0,0, 1,0,0,0, 4,0,0,0,
+                               10,0,0,0, 11,0,0,0, 12,0,0,0, 0,0,0,0};
+    auto entry = extract_loose_file(bytes, "");
+    CHECK(entry.kind == PreviewKind::Manifest && entry.manifest && entry.manifest->directory);
+    CHECK(entry.manifest->extras.size() == 1 && entry.manifest->extras[0].file_id == 11);
+    CHECK(entry.text_preview.find(L"fileType 0 (CRC manifest)") != std::wstring::npos);
+    bytes[56] = 9;
+    entry = extract_loose_file(bytes, "");
+    CHECK(entry.text_preview.find(L"fileType 9") != std::wstring::npos);
+    CHECK(entry.text_preview.find(L"CRC manifest") == std::wstring::npos);
+}
+
 CM_TEST(web_asset, previews_flash_headers) {
     for (char signature : {'F', 'C', 'Z'}) {
         std::vector<uint8_t> data{uint8_t(signature), 'W', 'S', 14, 16, 0, 0, 0};

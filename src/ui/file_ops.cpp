@@ -2,6 +2,7 @@
 /// @brief File commands: open, export, load template/keys, search and filters.
 
 #include "detail/app_state.h"
+#include "detail/manifest_browser.h"
 
 #include "castlemist/core/asset_type.h"
 #include "castlemist/core/packfile.h"
@@ -58,6 +59,7 @@ bool load_dat_path(HWND hwnd, const wchar_t* path) {
         SetWindowTextW(g_app->hwnd_text_preview, L"");
         set_export_enabled(false);
         castlemist::info::show_dat_info(g_app->hwnd_info, g_app->data_gw2);
+        refresh_manifest_archive();
         SetWindowTextW(g_app->hwnd_search_edit, L"");
         InvalidateRect(g_app->hwnd_preview, nullptr, FALSE);
 
@@ -119,10 +121,11 @@ void do_open_loose_file(HWND hwnd) {
         L"Fonts and browser data\0*.afnt;*.glyphs;*.ttf;*.woff;*.eot;*.swf;*.pak;*.dat;*.bin\0"
         L"Maps, models and animation\0*.pf;*.mapc;*.area;*.pimg;*.mpsd;*.mmet;*.hvkc;*.cmac;*.prlt;*.modl;*.anic;*.emoc;*.star;*.cinp\0"
         L"Text and localization\0*.txt;*.html;*.js;*.css;*.xml;*.svg;*.php;*.json;*.strs;*.txtm;*.txtv;*.txtvoice;*.eula;*.cntc\0"
+        L"Asset manifests\0*.armf;*.mfst;*.pf\0"
         L"All Files\0*.*\0";
     ofn.lpstrFile = path;
     ofn.nMaxFile = MAX_PATH;
-    ofn.nFilterIndex = 8;
+    ofn.nFilterIndex = 9;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
     if (!GetOpenFileNameW(&ofn)) return;
 
@@ -525,8 +528,21 @@ void apply_filters() {
             content.named_models = c.named_models;
         }
 
-        if (by_name) content.api_name = buf;
-        if ((by_name || content.named_models) && g_app->api.labels.empty()) {
+        if (by_name && _wcsnicmp(buf, L"mfst:", 5) == 0) {
+            if (!castlemist::db::has_manifests()) {
+                SetWindowTextW(g_app->hwnd_status_label, L"Import Local.dat with gw2index --local-dat to search manifests.");
+                return;
+            }
+            const auto* name = buf + 5 + std::wcsspn(buf + 5, L" \t");
+            if (!*name) {
+                SetWindowTextW(g_app->hwnd_status_label, L"Enter a manifest name, e.g. mfst:Kaineng.");
+                return;
+            }
+            content.manifest_name = name;
+        } else if (by_name) {
+            content.api_name = buf;
+        }
+        if ((!content.api_name.empty() || content.named_models) && g_app->api.labels.empty()) {
             SetWindowTextW(g_app->hwnd_status_label, L"Import a GW2 API dump or build gw2_names.db beside the index.");
             return;
         }

@@ -295,6 +295,73 @@ std::wstring archive_references(uint32_t base_id) {
     return references(base_id, sql.c_str());
 }
 
+bool has_manifests() {
+    return table_has_column("asset_manifests", "name") && table_has_column("manifest_records", "file_id");
+}
+
+core::AssetManifest manifest_directory() {
+    core::AssetManifest result;
+    result.directory = true;
+    sqlite3_stmt* st = nullptr;
+    if (!g_db || sqlite3_prepare_v2(g_db, R"(
+        SELECT manifest_id,file_id,size,flags,name,build_id FROM asset_manifests ORDER BY name
+    )", -1, &st, nullptr) != SQLITE_OK) return result;
+    std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> stmt(st, sqlite3_finalize);
+    int rc;
+    while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
+        auto u = [st](int col) { return uint32_t(sqlite3_column_int64(st, col)); };
+        auto name = static_cast<const wchar_t*>(sqlite3_column_text16(st, 4));
+        if (!name || !u(5) || (result.build && result.build != u(5))) return {};
+        result.build = u(5);
+        result.groups.push_back({u(0), u(1), u(2), u(3), name});
+    }
+    if (rc != SQLITE_DONE) return {};
+    return result;
+}
+
+std::optional<core::AssetManifest> manifest_group(uint32_t build, const core::ManifestGroup& group) {
+    if (!g_db) return std::nullopt;
+    core::AssetManifest result;
+    result.build = build;
+    auto rows = [&](const char* sql, auto add) {
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(g_db, sql, -1, &st, nullptr) != SQLITE_OK) return false;
+        std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> stmt(st, sqlite3_finalize);
+        sqlite3_bind_int64(st, 1, group.id);
+        int rc;
+        while ((rc = sqlite3_step(st)) == SQLITE_ROW)
+            add([st](int col) { return sqlite3_column_int64(st, col); });
+        return rc == SQLITE_DONE;
+    };
+    sqlite3_int64 records = -1, streams = -1;
+    if (!rows("SELECT build_id,file_id,total_record_size,record_count,stream_count "
+              "FROM asset_manifests WHERE manifest_id=?", [&](auto value) {
+            if (value(0) != build || value(1) != group.file_id) return;
+            result.total_size = uint64_t(value(2));
+            records = value(3);
+            streams = value(4);
+        }) || records < 0 || streams < 0) return std::nullopt;
+    if (!rows("SELECT asset_id,file_id,size,flags FROM manifest_records WHERE manifest_id=? ORDER BY asset_id",
+              [&](auto value) {
+                  result.records.push_back({uint32_t(value(0)), uint32_t(value(1)),
+                                            uint32_t(value(2)), uint32_t(value(3))});
+              }) ||
+        !rows("SELECT parent_asset_id,stream_asset_id FROM manifest_streams WHERE manifest_id=?",
+              [&](auto value) { result.streams.push_back({uint32_t(value(0)), uint32_t(value(1))}); }) ||
+        result.records.size() != size_t(records) || result.streams.size() != size_t(streams))
+        return std::nullopt;
+    return result;
+}
+
+std::wstring manifest_references(uint32_t base_id) {
+    // Use the reverse file index. A sound shared across maps can have hundreds
+    // of memberships. Show each group once, without replacing the asset label.
+    return references(base_id, R"(
+        SELECT DISTINCT m.name FROM file_ids f JOIN manifest_records r USING(file_id)
+        JOIN asset_manifests m USING(manifest_id) WHERE f.base_id=? ORDER BY m.name
+    )");
+}
+
 DyeSlots default_dyes(uint32_t model_base, const std::wstring& race, uint32_t skin_id, const DyeIds& colors) {
     DyeSlots slots{};
     // Use the same first skin as the list. A race override replaces the
@@ -434,6 +501,14 @@ std::vector<uint32_t> query_base_ids(const std::string& type, const std::string&
         if (!content.api_name.empty()) sql += " WHERE instr(lower(label),lower(?))>0";
         sql += ")";
     }
+    if (!content.manifest_name.empty()) {
+        // Select the small set of groups first. IN also deduplicates shared assets.
+        sql += R"( AND base_id IN (
+            SELECT f.base_id FROM manifest_records r JOIN file_ids f USING(file_id)
+            WHERE r.manifest_id IN (SELECT manifest_id FROM asset_manifests
+                                     WHERE instr(lower(name),lower(?))>0)
+        ))";
+    }
     if (id_active) {
         if (id_by_fileid) sql += " AND base_id IN (SELECT base_id FROM file_ids WHERE file_id=?)";
         else              sql += " AND base_id=?";
@@ -453,6 +528,8 @@ std::vector<uint32_t> query_base_ids(const std::string& type, const std::string&
         sqlite3_bind_text(st, p++, content.exclude_chunk.c_str(), -1, SQLITE_TRANSIENT);
     if (!content.api_name.empty())
         sqlite3_bind_text16(st, p++, content.api_name.c_str(), -1, SQLITE_TRANSIENT);
+    if (!content.manifest_name.empty())
+        sqlite3_bind_text16(st, p++, content.manifest_name.c_str(), -1, SQLITE_TRANSIENT);
     if (id_active)          sqlite3_bind_int64(st, p++, id_value);
     sqlite3_bind_int(st, p++, limit);
     while (sqlite3_step(st) == SQLITE_ROW)

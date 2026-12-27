@@ -1,5 +1,6 @@
 #include "castlemist/extract/terrain.h"
 #include "castlemist/core/asset_type.h"
+#include "castlemist/core/packfile.h"
 #include "castlemist/ui/info_panel.h"
 #include "castlemist/render/model_renderer.h"
 
@@ -328,7 +329,11 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
     case PreviewKind::Text: kind_name = L"Text"; break;
     case PreviewKind::Strs: kind_name = L"String table (strs)"; break;
     case PreviewKind::Audio: kind_name = L"Audio"; break;
-    case PreviewKind::Content: kind_name = L"Content datastore (cntc)"; break;
+    case PreviewKind::Content:
+        kind_name = core::is_packfile(entry.decompressed, "prlt") ?
+                    L"Portal manifest (prlt / mfst)" : L"Content datastore (cntc)";
+        break;
+    case PreviewKind::Manifest: kind_name = L"Asset manifest (ARMF / MFST)"; break;
     case PreviewKind::Video: kind_name = L"Video (Bink)"; break;
     case PreviewKind::Cinematic: kind_name = L"Cinematic (CINP)"; break;
     default: break;
@@ -352,6 +357,11 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
                             entry.decompressed.size());
 
     std::wstring text(buf, static_cast<size_t>(written > 0 ? written : 0));
+    // Local.dat slots have no relation to the same slot number in Gw2.dat.
+    if (entry.kind == PreviewKind::Manifest) {
+        set_panel_text(panel, text + L"\r\n" + entry.text_preview);
+        return;
+    }
     if (entry.kind == PreviewKind::Map && entry.map) {
         const auto& map=*entry.map;
         text += L"\r\n--- Map preview diagnostics ---\r\n";
@@ -381,6 +391,8 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
         text += L"\r\n=== API references ===\r\n" + refs;
     if (auto refs = db::archive_references(mft_index + 1); !refs.empty())
         text += L"\r\n=== Archive names and hints ===\r\n" + refs;
+    if (auto refs = db::manifest_references(mft_index + 1); !refs.empty())
+        text += L"\r\n=== Asset manifests (MFST) ===\r\n" + refs;
 
     if (entry.kind == PreviewKind::Text || entry.kind == PreviewKind::None) {
         const auto type = core::asset_type(entry.decompressed);

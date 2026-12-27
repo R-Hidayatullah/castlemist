@@ -2,6 +2,7 @@
 /// @brief Applying an extracted entry to the preview surfaces.
 
 #include "detail/app_state.h"
+#include "detail/manifest_browser.h"
 
 #include "castlemist/core/text.h"
 #include "castlemist/extract/dye.h"
@@ -370,6 +371,9 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
                            L"Load the struct template (gw2_packfile.json) to enable map preview.");
         }
         break;
+    case PreviewKind::Manifest:
+        preview_manifest(g_app->current_entry.manifest, mft_index != UINT32_MAX);
+        [[fallthrough]];
     case PreviewKind::Text:
         castlemist::gfx::clear_texture();
         castlemist::render::clear_model();
@@ -458,23 +462,7 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
     InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
 }
 
-static void start_entry_load(uint32_t mft_index, std::optional<extract::HomesteadPreview> layout) {
-    if (g_app == nullptr || mft_index >= g_app->data_gw2.mft_data_list.size()) {
-        return;
-    }
-
-    // A fresh mouse click on a new row emits both LVN_ITEMCHANGED and NM_CLICK
-    // for it; skip the duplicate while that exact row's extraction is still in
-    // flight (has_loaded_entry flips true only once it completes). Re-clicking a
-    // row that has already finished loading still reloads it, which is the point
-    // of also listening to NM_CLICK/NM_DBLCLK.
-    if (!layout && g_app->request_generation != 0 && mft_index == g_app->current_mft_index && !g_app->has_loaded_entry) {
-        return;
-    }
-
-    uint64_t generation = ++g_app->request_generation;
-    g_app->current_mft_index = mft_index;
-
+static void clear_entry_preview() {
     // Immediately wipe the previous entry's data from all three content panels
     // so nothing stale lingers while the new entry decodes in the background;
     // the WM_APP_EXTRACT_DONE handler refills them once it's ready.
@@ -500,6 +488,39 @@ static void start_entry_load(uint32_t mft_index, std::optional<extract::Homestea
     SetWindowTextW(g_app->hwnd_text_preview, L"");
     InvalidateRect(g_app->hwnd_preview, nullptr, FALSE);
     InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
+}
+
+void show_manifest_note(const std::wstring& text) {
+    ++g_app->request_generation;
+    g_app->current_mft_index = UINT32_MAX;
+    clear_entry_preview();
+    snd::stop();
+    KillTimer(g_app->hwnd_main, TIMER_AUDIO);
+    show_loading(false, 0);
+    if (g_app->dat_loaded) info::show_dat_info(g_app->hwnd_info, g_app->data_gw2);
+    SetWindowTextW(g_app->hwnd_text_preview, text.c_str());
+    TabCtrl_SetCurSel(g_app->hwnd_tab, int(MiddleTab::Preview));
+    relayout();
+}
+
+static void start_entry_load(uint32_t mft_index, std::optional<extract::HomesteadPreview> layout) {
+    if (g_app == nullptr || mft_index >= g_app->data_gw2.mft_data_list.size()) {
+        return;
+    }
+
+    // A fresh mouse click on a new row emits both LVN_ITEMCHANGED and NM_CLICK
+    // for it; skip the duplicate while that exact row's extraction is still in
+    // flight (has_loaded_entry flips true only once it completes). Re-clicking a
+    // row that has already finished loading still reloads it, which is the point
+    // of also listening to NM_CLICK/NM_DBLCLK.
+    if (!layout && g_app->request_generation != 0 && mft_index == g_app->current_mft_index && !g_app->has_loaded_entry) {
+        return;
+    }
+
+    uint64_t generation = ++g_app->request_generation;
+    g_app->current_mft_index = mft_index;
+
+    clear_entry_preview();
     show_loading(true, mft_index);
 
     std::string file_path = g_app->data_gw2.file_info.file_path;

@@ -207,6 +207,30 @@ atlas. The info panel lists the atlas file ID and star count.
 Format references from [spjinx/castlemist](https://github.com/spjinx/castlemist/tree/da867242f35c70522271b5973bb9dc6be37de4f6)
 include `parseStars`, `content_kind` and the PackContent root file ID.
 
+## Browse asset manifests
+
+Open **Gw2.dat** and its index, then choose **Tools > MFST Browser**.
+The browser uses previously imported manifests if available. **Open Local.dat**
+reads a directory and individual groups on demand while keeping Gw2.dat open
+for previews. You can also open an exported `.armf` or `.mfst` as a loose file.
+
+1. Find a group such as **MapCanthaKaineng**, **Global** or **ClientContent64**.
+2. Filter by file type or enter an exact asset, file or archive Base ID.
+   Click a column header to sort. Select a row to open its usual preview.
+3. Select **Parent** or **Stream** below the records to inspect a linked texture.
+   Missing files stay in the list. **Archive list** returns to normal browsing.
+
+To also enable searches like `mfst:Kaineng` in the archive list and show
+manifest membership in the info panel, refresh an existing Gw2.dat index.
+
+```powershell
+.\build\release\bin\gw2index.exe --out dumps\index\gw2_index.db --local-dat "$env:APPDATA\Guild Wars 2\Local.dat"
+```
+
+The separate **prlt** portal files use a lowercase `mfst` chunk. Select a map,
+then a start and a model in the CNTC-style preview. See the
+[client traces and file layouts](docs/research/gw2-asset-manifests.md).
+
 ## Model sound and emotes
 
 On the **Preview** toolbar, open **Sound off** and choose a file ID to loop

@@ -19,6 +19,7 @@ names an address, that is `Gw2-64.exe` with ASLR disabled, imagebase
 | note | what it settles |
 | ---- | --------------- |
 | [filetypes.md](filetypes.md) | the file types in the dat and which ones castlemist handles |
+| [gw2-asset-manifests.md](gw2-asset-manifests.md) | ARMF groups, MFST records, texture streams and prlt portal manifests |
 | [gw2-archive-packfile-runtime.md](gw2-archive-packfile-runtime.md) | the client's own view of the dat. **Three of our `MftData` field names describe the wrong thing** — `compression_flag` is really `extraBytes`, `entry_flag` is two fields, `counter` is a stream-chain link. Also: the packfile signature is the uint16 `"PF"`, and the MFT CRC deliberately skips its own slot |
 | [gw2-method0-degenerate-huff.md](gw2-method0-degenerate-huff.md) | an all-zero code-length table decodes to one symbol in **zero bits** -- this fixed 462 entries that had failed to decompress |
 | [gw2index-tool.md](gw2index-tool.md) | what the index records and why compression truth has to be verified rather than read off the flag |

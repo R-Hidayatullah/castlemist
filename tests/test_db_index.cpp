@@ -91,6 +91,64 @@ CM_TEST(index_db, starts_closed) {
     CHECK(castlemist::db::types().empty());
 }
 
+CM_TEST(index_db, manifest_filter_uses_versioned_ids_and_deduplicates_shared_assets) {
+    using namespace castlemist::db;
+    TempDb index("mfst");
+    index.exec(kSchema);
+    std::string err;
+    CHECK(open(index.wpath(), err));
+    CHECK_FALSE(has_manifests());
+    CHECK(manifest_references(100).empty());
+    close();
+    index.exec(R"(
+        CREATE TABLE asset_manifests(manifest_id INTEGER PRIMARY KEY,name TEXT);
+        CREATE TABLE manifest_records(manifest_id INTEGER,asset_id INTEGER,file_id INTEGER);
+        INSERT INTO asset_manifests VALUES(1,'MapTestA'),(2,'MapTestB');
+        INSERT INTO file_ids VALUES(8000,101);
+        INSERT INTO manifest_records VALUES(1,555,2440959),(2,555,2440959),(2,100,8000),(1,102,7000);
+    )");
+    CHECK(open(index.wpath(), err));
+    CHECK(has_manifests());
+    CHECK(manifest_references(100) == L"MapTestA\r\nMapTestB\r\n");
+    ContentFilter filter;
+    filter.manifest_name = L"TEST";
+    CHECK_FALSE(filter.empty());
+    CHECK(query_base_ids("", "", filter, 0, false, false, 10) == std::vector<uint32_t>({100,101}));
+    CHECK(query_base_ids("", "MODL", filter, 0, false, false, 10) == std::vector<uint32_t>{100});
+    filter.manifest_name = L"testa";
+    CHECK(query_base_ids("", "", filter, 8000, true, true, 10).empty());
+}
+
+CM_TEST(index_db, manifest_browser_selects_one_complete_version_with_streams) {
+    using namespace castlemist::db;
+    TempDb index("mfst_browser");
+    index.exec(kSchema);
+    index.exec(R"(
+        CREATE TABLE asset_manifests(manifest_id INTEGER PRIMARY KEY,file_id,build_id,size,flags,
+                                     total_record_size,record_count,stream_count,name TEXT);
+        CREATE TABLE manifest_records(manifest_id,asset_id,file_id,size,flags);
+        CREATE TABLE manifest_streams(manifest_id,parent_asset_id,stream_asset_id);
+        INSERT INTO asset_manifests VALUES(1,2900,77,240,4,10000000000,2,1,'MapTest'),
+                                          (2,2901,77,180,1,700,1,0,'Audio');
+        INSERT INTO manifest_records VALUES(1,33,2440959,4000,0),(1,66,9000,450,1);
+        INSERT INTO manifest_streams VALUES(1,33,66);
+    )");
+    std::string err;
+    CHECK(open(index.wpath(), err));
+    auto root = manifest_directory();
+    CHECK(root.directory && root.build == 77 && root.groups.size() == 2);
+    CHECK(root.groups.front().name == L"Audio");
+    CHECK_FALSE(manifest_group(77, root.groups.front())); // incomplete
+    auto group = root.groups.back();
+    auto child = manifest_group(root.build, group);
+    CHECK(child && child->total_size == 10000000000ULL);
+    CHECK(child->records.size() == 2 && child->records[1].file_id == 9000);
+    CHECK(child->streams.size() == 1 && child->streams[0].parent == 33 && child->streams[0].stream == 66);
+    CHECK_FALSE(manifest_group(78, group));
+    ++group.file_id;
+    CHECK_FALSE(manifest_group(77, group));
+}
+
 CM_TEST(index_db, homestead_selects_map_and_keeps_only_distinct_geometry_candidates) {
     using namespace castlemist::db;
     TempDb index("homestead");

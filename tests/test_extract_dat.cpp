@@ -137,7 +137,12 @@ CM_TEST(dat, descriptor_tables) {
         auto e = extract_base(id);
         if (e.decompressed.size() < 12 || std::memcmp(e.decompressed.data() + 8, tag, 4))
             SKIP("descriptor fixture has changed");
-        CHECK(e.kind == PreviewKind::Text);
+        if (!std::strcmp(tag, "prlt")) {
+            CHECK(e.kind == PreviewKind::Content);
+            CHECK(!e.content_objects.empty() && !e.content_asset_ids.empty());
+        } else {
+            CHECK(e.kind == PreviewKind::Text);
+        }
         CHECK(e.text_preview.find(field) != std::wstring::npos);
     }
 }

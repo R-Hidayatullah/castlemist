@@ -33,6 +33,45 @@ Data pack(const char* container, const char* chunk, unsigned version, size_t byt
 }
 } // namespace
 
+CM_TEST(asset_type, portal_starts_keep_zero_tokens_and_resolve_filenames) {
+    auto d = pack("prlt", "mfst", 2, 96);
+    put(d, 28, 1); put(d, 32, 4);   // map at 36
+    put(d, 60, 1); put(d, 64, 4);   // start at 68
+    put(d, 72, 1); put(d, 76, 20);  // model at 96
+    put(d, 96, 20);
+    put(d, 116, 0x01000110);
+    ExtractedEntry e;
+    e.decompressed = d;
+    CHECK(castlemist::extract::preview_asset_pack(e, nullptr));
+    CHECK(e.kind == PreviewKind::Content && e.content_objects.size() == 1);
+    const auto& start = e.content_objects.front();
+    CHECK(start.type == 1 && start.id == 1 && start.data_id == 0);
+    CHECK(start.assets == std::vector<uint32_t>{17});
+    CHECK(e.content_asset_ids == start.assets);
+    CHECK(e.text_preview.find(L"Start 0") != std::wstring::npos);
+    put(d, 96, 1000);
+    ExtractedEntry bad;
+    bad.decompressed = d;
+    CHECK(castlemist::extract::preview_asset_pack(bad, nullptr));
+    CHECK(bad.kind == PreviewKind::Text && bad.content_objects.empty());
+}
+
+CM_TEST(asset_type, portal_text_limit_preserves_later_starts) {
+    constexpr uint32_t exits = 16000, offset = 36 * exits;
+    auto d = pack("prlt", "mfst", 2, 96 + offset);
+    put(d, 28, 1); put(d, 32, 4);
+    put(d, 52, exits); put(d, 56, 12);
+    put(d, 60, 1); put(d, 64, 4 + offset);
+    put(d, 72 + offset, 1); put(d, 76 + offset, 20);
+    put(d, 96 + offset, 20); put(d, 116 + offset, 0x01000110);
+    ExtractedEntry e;
+    e.decompressed = std::move(d);
+    CHECK(castlemist::extract::preview_asset_pack(e, nullptr));
+    CHECK(e.text_preview.find(L"listing abbreviated") != std::wstring::npos);
+    CHECK(e.kind == PreviewKind::Content && e.content_objects.size() == 1);
+    CHECK(e.content_objects.front().assets == std::vector<uint32_t>{17});
+}
+
 CM_TEST(asset_type, signatures_and_export_names) {
     CHECK(asset_type({}) == "empty");
     CHECK(asset_type(Data{0, 1, 2}) == "binary");
@@ -46,6 +85,9 @@ CM_TEST(asset_type, signatures_and_export_names) {
     CHECK(asset_extension(Data{'K','B','2','i'}) == "bk2");
     CHECK(asset_extension(Data{'C','T','E','U'}) == "cteu");
     CHECK(asset_extension(pack("hvkC", "havk", 16, 0)) == "hvkc");
+    CHECK(asset_extension(pack("ARMF", "MFST", 6, 44)) == "mfst");
+    CHECK(asset_extension(pack("ARMF", "ARMF", 1, 20)) == "armf");
+    CHECK(asset_extension(pack("prlt", "mfst", 2, 8)) == "prlt");
     CHECK(asset_extension(pack("txtv", "txtv", 0, 0)) == "txtvoice");
     CHECK(asset_extension(pack("txtV", "vari", 0, 0)) == "txtv");
     CHECK(asset_extension(pack("../?", "main", 0, 0)) == "pf");

@@ -2,6 +2,7 @@
 /// @brief The menu bar and the three window procedures.
 
 #include "detail/app_state.h"
+#include "detail/manifest_browser.h"
 
 #include "castlemist/core/text.h"
 #include "castlemist/native/cmp_decompress_method0.hpp"
@@ -93,6 +94,7 @@ HMENU build_menu() {
     AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_DECODE_LINK, L"&Decode Chat Link... ([&...])");
     AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_UPDATE_TRACKER, L"Game &Update Tracker...");
     AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_NPC_BROWSER, L"&NPC Browser...");
+    AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_MANIFEST_BROWSER, L"&MFST Browser...");
     AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_DECODE_TOKEN,
                 L"Decode &Token / Filename Bytes...");
     AppendMenuW(tools_menu, MF_SEPARATOR, 0, nullptr);
@@ -677,6 +679,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
 
         g_app->hwnd_list = castlemist::mft::create(hwnd, g_hinstance, ID_LISTVIEW);
         castlemist::mft::set_selection_callback(g_app->hwnd_list, on_entry_selected);
+        create_manifest_browser(hwnd);
 
         g_app->hwnd_split_list_middle =
             castlemist::ui::create_splitter(hwnd, g_hinstance, ID_SPLIT_LIST_MIDDLE, castlemist::ui::SplitOrientation::Vertical);
@@ -1325,6 +1328,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         if (header->hwndFrom == g_app->hwnd_list) {
             return castlemist::mft::handle_notify(g_app->hwnd_list, header);
         }
+        if (manifest_notify(header)) return 0;
         if (header->hwndFrom == g_app->hwnd_tab && header->code == TCN_SELCHANGE) {
             relayout();
         }
@@ -1400,6 +1404,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         return 0;
     }
     case WM_COMMAND:
+        if (manifest_command(wparam)) return 0;
         switch (LOWORD(wparam)) {
         case ID_FILE_OPEN:
             do_open_file(hwnd);
@@ -1424,6 +1429,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             return 0;
         case ID_TOOLS_NPC_BROWSER:
             open_npc_browser(hwnd);
+            return 0;
+        case ID_TOOLS_MANIFEST_BROWSER:
+            open_manifest_browser();
             return 0;
         case ID_TOOLS_UPDATE_TRACKER:
             open_update_tracker(hwnd);

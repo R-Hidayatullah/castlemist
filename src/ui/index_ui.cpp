@@ -2,6 +2,7 @@
 /// @brief Opening a gw2index SQLite and wiring its type/container filters.
 
 #include "detail/app_state.h"
+#include "detail/manifest_browser.h"
 
 #include "castlemist/core/text.h"
 
@@ -114,6 +115,7 @@ void finish_open_index(HWND hwnd, bool silent) {
 
     g_app->index_loaded = true;
     refresh_api_catalog();
+    refresh_manifest_archive();
     if (g_app->has_loaded_entry)
         castlemist::info::show_entry_info(g_app->hwnd_info, g_app->data_gw2,
                                           g_app->current_mft_index, g_app->current_entry);

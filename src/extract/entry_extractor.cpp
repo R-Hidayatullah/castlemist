@@ -52,6 +52,19 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t ext
 
     result.decompressed = std::move(file_bytes);
 
+    if (core::is_packfile(result.decompressed, "ARMF") &&
+        (core::has_chunk(result.decompressed, "ARMF") || core::has_chunk(result.decompressed, "MFST"))) {
+        try {
+            result.manifest = std::make_shared<core::AssetManifest>(core::parse_manifest(result.decompressed));
+            result.kind = PreviewKind::Manifest;
+            result.text_preview = core::manifest_summary(*result.manifest);
+        } catch (const std::runtime_error& error) {
+            result.kind = PreviewKind::Text;
+            result.text_preview = L"Cannot preview manifest. " + core::from_ascii(error.what());
+        }
+        return result;
+    }
+
     if (castlemist::core::is_packfile(result.decompressed, "cntc")) {
         fill_content_preview(result, already_plain ? std::string{} : dat_path);
         return result;

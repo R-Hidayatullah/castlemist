@@ -13,6 +13,7 @@
 #include <cwchar>
 #include <dxgiformat.h>
 #include <sstream>
+#include <unordered_set>
 
 namespace castlemist::extract {
 namespace {
@@ -147,8 +148,9 @@ void shadow(Record root, ExtractedEntry& out, std::wostream& s) {
 
 // Keep the edit control responsive and bound repeated references to large tables.
 struct PreviewFull {};
+constexpr auto preview_char_limit = 1024 * 1024;
 void next_line(std::wostream& s) {
-    if (s.tellp() >= 1024 * 1024) throw PreviewFull{};
+    if (s.tellp() >= preview_char_limit) throw PreviewFull{};
     s << L"\r\n";
 }
 
@@ -218,7 +220,7 @@ std::wstring guid(const Chunk& r, size_t pos) {
     return buf;
 }
 
-void portals(Record root, ExtractedEntry&, std::wostream& s) {
+void portals(Record root, ExtractedEntry& out, std::wostream& s) {
     const auto& r = root.chunk;
     const auto maps = root.rows("mapArray");
     auto identifier = [&](Record row) {
@@ -227,31 +229,73 @@ void portals(Record root, ExtractedEntry&, std::wostream& s) {
     s << L"Portal manifest (prlt)    " << maps.count << L" maps";
     auto location = [&](Record row) {
         const size_t pos = row.address("position", "float3");
-        s << L"    (" << r.f32(pos) << L", " << r.f32(pos + 4) << L", " << r.f32(pos + 8)
-          << L")    radius " << row.real("radius");
+        std::wostringstream text;
+        text << L"(" << r.f32(pos) << L", " << r.f32(pos + 4) << L", " << r.f32(pos + 8)
+             << L")    radius " << row.real("radius");
+        return text.str();
+    };
+    // prlt/mfst is the PortalLoader's map -> start -> filenames hierarchy.
+    // Retain all starts even when the text dump hits its limit. Tokens repeat,
+    // including zero, so the two ordinal fields identify rows within this file.
+    std::vector<ContentObject> objects;
+    std::vector<uint32_t> files;
+    std::unordered_set<uint32_t> seen;
+    size_t references = 0, start_count = 0;
+    bool abbreviated = false;
+    auto room = [&] {
+        if (s.tellp() < preview_char_limit) return true;
+        abbreviated = true;
+        return false;
     };
     for (size_t i = 0; i < maps.count; ++i) {
         const auto exits = maps.record(i).rows("mapRedirectorArray");
         const auto starts = maps.record(i).rows("mapStartArray");
-        next_line(s);
-        s << L"\r\nMap " << identifier(maps.record(i)) << L"    Starts: " << starts.count << L"    Exits: " << exits.count;
-        for (size_t j = 0; j < exits.count; ++j) {
-            next_line(s);
-            s << L"  Exit " << exits.record(j).number("token") << L" -> " << identifier(exits.record(j));
-            location(exits.record(j));
+        const auto map = identifier(maps.record(i));
+        // Limit cumulative expansion of aliased arrays in malformed packs.
+        start_count += starts.count;
+        if (start_count > 250000) throw InvalidChunk{};
+        if (room())
+            s << L"\r\n\r\nMap " << i + 1 << L"   " << map << L"    Starts: " << starts.count << L"    Exits: " << exits.count;
+        for (size_t j = 0; j < exits.count && room(); ++j) {
+            s << L"\r\n  Exit " << exits.record(j).number("token") << L" -> " << identifier(exits.record(j));
+            s << L"    " << location(exits.record(j));
         }
         for (size_t j = 0; j < starts.count; ++j) {
-            const auto models = starts.record(j).rows("modelArray");
-            next_line(s);
-            s << L"  Start " << starts.record(j).number("token");
-            location(starts.record(j));
-            s << L"    Models: " << models.count;
+            const auto start = starts.record(j);
+            const auto models = start.rows("modelArray");
+            references += models.count;
+            if (references > 4000000) throw InvalidChunk{};
+            ContentObject object;
+            object.type = uint32_t(i + 1);
+            object.id = uint32_t(j + 1);
+            object.data_id = start.number("token");
+            object.name.assign(map.begin(), map.end());
+            auto point = location(start);
+            object.labels.emplace_back(point.begin(), point.end());
+            if (room())
+                s << L"\r\n  Start " << object.data_id << L"    " << point << L"    Models: " << models.count;
             for (size_t k = 0; k < models.count; ++k) {
-                next_line(s);
-                s << L"    File ID " << models.record(k).file("filename") << L"    type " << models.record(k).number("type")
+                const auto file = models.record(k).file("filename");
+                if (file) {
+                    object.assets.push_back(file);
+                    if (seen.insert(file).second) files.push_back(file);
+                }
+                // Reserve space for subsequent maps, exits and starts.
+                if (references > 12000 || !room()) { abbreviated = true; continue; }
+                s << L"\r\n    File ID " << file << L"    type " << models.record(k).number("type")
                   << L"    flags " << models.record(k).number("flags");
             }
+            objects.push_back(std::move(object));
         }
+    }
+    if (abbreviated) {
+        s << L"\r\nPortal listing abbreviated.";
+        if (!files.empty()) s << L" Select a start for its complete file list.";
+    }
+    if (!files.empty()) {
+        out.content_objects = std::move(objects);
+        out.content_asset_ids = std::move(files);
+        out.kind = PreviewKind::Content;
     }
 }
 

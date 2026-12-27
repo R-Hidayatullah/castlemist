@@ -4,12 +4,21 @@
 #include "detail/app_state.h"
 
 #include "castlemist/core/text.h"
+#include "castlemist/core/packfile.h"
 
 #include <algorithm>
 #include <cwchar>
 #include <cstdio>
 
 namespace castlemist::ui {
+
+static bool portal_mode() {
+    return g_app && core::is_packfile(g_app->current_entry.decompressed, "prlt");
+}
+
+// Portal starts can list over a thousand assets. Sort the displayed labels
+// without re-querying SQLite on every comparison.
+static std::vector<std::wstring> asset_kinds;
 
 void render_content_sub() {
     ExtractedEntry& e = g_app->content_sub;
@@ -102,9 +111,23 @@ void load_content_asset_fid(uint32_t fid) {
 // sorted by (type, id), so equal types are contiguous. Row i <-> content_types[i].
 void populate_content_master() {
     auto& objs = g_app->current_entry.content_objects;
+    const bool portal = portal_mode();
+    auto header = [](HWND list, int index, const wchar_t* text) {
+        LVCOLUMNW col{};
+        col.mask = LVCF_TEXT;
+        col.pszText = const_cast<wchar_t*>(text);
+        ListView_SetColumn(list, index, &col);
+    };
+    header(g_app->hwnd_content_list, 0, portal ? L"Map" : L"Type");
+    header(g_app->hwnd_content_list, 1, portal ? L"Starts" : L"Count");
+    header(g_app->hwnd_content_child, 0, portal ? L"Token" : L"API ID");
+    header(g_app->hwnd_content_child, 2, portal ? L"Map GUID / ID" : L"Name / slug");
+    header(g_app->hwnd_content_child, 3, portal ? L"Start #" : L"UID");
+    header(g_app->hwnd_content_child, 4, portal ? L"Position and radius" : L"Labels");
+    asset_kinds.clear();
     // Items often carry only their icon. Include mesh variants of default_skin.
     for (auto& o : objs) {
-        if (o.type != 35) continue;
+        if (portal || o.type != 35) continue;
         auto it = g_app->api.item_models.find(o.data_id);
         if (it == g_app->api.item_models.end()) continue;
         for (auto file : it->second)
@@ -123,14 +146,9 @@ void populate_content_master() {
     ListView_DeleteAllItems(lb);
     for (int i = 0; i < static_cast<int>(g_app->content_types.size()); ++i) {
         const auto& t = g_app->content_types[i];
-        const char* tn = content_type_name(t.first);
-        wchar_t name[72], cnt[24];
-        if (tn)
-            swprintf(name, 72, L"%hs", tn);
-        else
-            swprintf(name, 72, L"Type %u", t.first);
+        wchar_t cnt[24];
         swprintf(cnt, 24, L"%u", t.second);
-        lv_add_row(lb, i, name, cnt); // lParam = index into content_types
+        lv_add_row(lb, i, content_type_label(t.first).c_str(), cnt);
     }
     SendMessageW(lb, WM_SETREDRAW, TRUE, 0);
     ListView_DeleteAllItems(g_app->hwnd_content_child);
@@ -142,6 +160,7 @@ void populate_content_master() {
 }
 
 static std::wstring object_name(const ContentObject& o) {
+    if (portal_mode()) return std::wstring(o.name.begin(), o.name.end());
     auto it = g_app->api.names.find(db::ApiCatalog::key(o.type, o.data_id));
     if (it != g_app->api.names.end()) return it->second;
     return std::wstring(o.name.begin(), o.name.end());
@@ -164,7 +183,7 @@ void on_content_master_select(int idx) {
         g_app->content_child_objidx.push_back(i);
         wchar_t idw[24], naw[24];
         idw[0] = 0;
-        if (objs[i].data_id) swprintf(idw, 24, L"%u", objs[i].data_id);
+        if (objs[i].data_id || portal_mode()) swprintf(idw, 24, L"%u", objs[i].data_id);
         swprintf(naw, 24, L"%zu", objs[i].assets.size());
         // Id slug + the readable labels, so the row says what the object IS instead
         // of being a bare number. (The slug is the identity; labels are the context.)
@@ -190,7 +209,9 @@ void on_content_master_select(int idx) {
     const char* tn = content_type_name(type);
     const size_t ne = g_app->content_child_objidx.size();
     wchar_t hdr[128];
-    if (tn)
+    if (portal_mode())
+        swprintf(hdr, 128, L"Map %u   /   %zu starts\r\n\r\nSelect a start to preview its models.", type, ne);
+    else if (tn)
         swprintf(hdr, 128, L"%hs — %zu entr%ls\r\n\r\nClick an entry to preview its asset.", tn, ne,
                  ne == 1 ? L"y" : L"ies");
     else
@@ -223,6 +244,7 @@ void on_content_child_select(int oi) {
     HWND ac = g_app->hwnd_content_asset_list;
     SendMessageW(ac, WM_SETREDRAW, FALSE, 0);
     ListView_DeleteAllItems(ac);
+    asset_kinds.clear();
     int selected = -1;
     for (int i = 0; i < static_cast<int>(assets.size()); ++i) {
         wchar_t num[16], fid[24];
@@ -231,6 +253,7 @@ void on_content_child_select(int oi) {
         auto kind = content_asset_kind(assets[i]);
         if (selected < 0 && kind == L"Model (MODL)") selected = i;
         lv_add_row(ac, i, num, fid, kind.c_str()); // lParam = asset index
+        asset_kinds.push_back(std::move(kind));
     }
     SendMessageW(ac, WM_SETREDRAW, TRUE, 0);
     g_app->content_sort_col[2] = -1;
@@ -240,6 +263,11 @@ void on_content_child_select(int oi) {
         castlemist::render::clear_model();
         g_app->content_sub = ExtractedEntry{};
         g_app->content_sub_loaded = false;
+        if (portal_mode()) {
+            SetWindowTextW(g_app->hwnd_text_preview, L"This map start has no model references.");
+            relayout();
+            return;
+        }
         // No previewable asset, but the object is still identifiable -- show what it is.
         const char* tn = content_type_name(objs[oi].type);
         std::wstring cn(objs[oi].name.begin(), objs[oi].name.end());
@@ -288,6 +316,7 @@ void on_content_asset_select() {
 struct ContentSortCtx { int list; int col; bool asc; };
 
 std::wstring content_type_label(uint32_t type) {
+    if (portal_mode()) return L"Map " + std::to_wstring(type);
     const char* tn = content_type_name(type);
     wchar_t b[72];
     if (tn) swprintf(b, 72, L"%hs", tn); else swprintf(b, 72, L"Type %u", type);
@@ -317,7 +346,8 @@ int CALLBACK content_lv_compare(LPARAM l1, LPARAM l2, LPARAM lpctx) {
         if (l1 >= static_cast<LPARAM>(assets.size()) || l2 >= static_cast<LPARAM>(assets.size())) return 0;
         uint32_t fa = assets[l1], fb = assets[l2];
         if (c->col == 1) r = static_cast<long long>(fa) - static_cast<long long>(fb);
-        else if (c->col == 2) r = _wcsicmp(content_asset_kind(fa).c_str(), content_asset_kind(fb).c_str());
+        else if (c->col == 2 && size_t(l1) < asset_kinds.size() && size_t(l2) < asset_kinds.size())
+            r = _wcsicmp(asset_kinds[l1].c_str(), asset_kinds[l2].c_str());
         else r = static_cast<long long>(l1) - static_cast<long long>(l2);
     }
     if (r == 0) r = static_cast<long long>(l1) - static_cast<long long>(l2);

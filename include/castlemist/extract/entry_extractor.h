@@ -12,6 +12,7 @@
 
 #include "castlemist/native/gw2dat.h"
 #include "castlemist/core/bitmap_glyphs.h"
+#include "castlemist/core/asset_manifest.h"
 
 #include "castlemist/extract/content_types.h"
 #include "castlemist/extract/map_types.h"
@@ -39,6 +40,7 @@ enum class PreviewKind {
     Content,   ///< cntc content datastore -> the interactive asset browser.
     Video,     ///< Bink cinematic (KB2*/BIK*), played straight out of `decompressed`.
     Cinematic, ///< CINP scene script -> the movies it drives plus its subtitles.
+    Manifest,  ///< ARMF v1 directory or MFST v6 asset list.
 };
 
 /// @brief Everything the UI needs to display one .dat entry.
@@ -119,6 +121,7 @@ struct ExtractedEntry {
 
     /// @brief Filled for PreviewKind::Content: the objects that hold those assets.
     std::vector<ContentObject> content_objects;
+    std::shared_ptr<castlemist::core::AssetManifest> manifest;
 };
 
 /// @brief Extract and decompress one MFT entry.
@@ -140,6 +143,7 @@ struct ExtractedEntry {
 /// | `PF` + `prp2` | map scene |
 /// | `PF` + `ASND`/`ABNK`/`AMSP`, raw `asnd` | audio |
 /// | `PF` + `cntc` | content datastore |
+/// | `PF` + `ARMF` | asset manifest directory or MFST records |
 /// | `KB2*`/`BIK*` | Bink video |
 /// | anything printable | plain text |
 ///

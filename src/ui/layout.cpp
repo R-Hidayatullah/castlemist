@@ -2,6 +2,7 @@
 /// @brief Positioning every child window for the current client size.
 
 #include "detail/app_state.h"
+#include "detail/manifest_browser.h"
 
 #include "castlemist/core/text.h"
 #include "castlemist/render/gw2bgfx_view.h"
@@ -40,6 +41,7 @@ void layout_children(int client_w, int client_h) {
         MoveWindow(g_app->hwnd_filter_content, 6, 86, std::max(40, list_w - 12), 260, TRUE);
     }
     MoveWindow(g_app->hwnd_list, 0, kSearchBarHeight, list_w, std::max(0, usable_h - kSearchBarHeight), TRUE);
+    layout_manifest_browser(list_w, usable_h);
 
     int x = list_w;
     MoveWindow(g_app->hwnd_split_list_middle, x, 0, kSplitterThickness, usable_h, TRUE);
@@ -94,7 +96,8 @@ void layout_children(int client_w, int client_h) {
     // longer tears the scene down -- so the map controls stay available whenever a
     // scene is live, not only while a map entry happens to be selected. That is
     // what lets you flip back to the map (and fly it) with a model still loaded.
-    bool show_map = map_entry || (show_preview && !character && !content_mode && castlemist::render::scene_active());
+    bool show_map = map_entry || (show_preview && !character && !content_mode &&
+                                  !manifest_browser_active() && castlemist::render::scene_active());
     bool show_model = show_preview && ((ek == PreviewKind::Model && se.model != nullptr) || show_map);
     bool show_audio = show_preview && ek == PreviewKind::Audio;
     // strs gets its own table surface instead of the plain-text control.

@@ -6,6 +6,7 @@
 #include "castlemist/core/web_asset.h"
 #include "castlemist/native/gw2_atex_inflate.hpp"
 #include "castlemist/native/gw2_audio.hpp"
+#include "castlemist/native/packfile_wire.hpp"
 
 #include <algorithm>
 #include <windows.h>
@@ -110,6 +111,7 @@ std::string asset_extension(std::span<const uint8_t> data) {
         const auto bytes = data.subspan(type == "texture" ? 0 : 8, 4);
         std::string tag(bytes.begin(), bytes.end());
         if (type == "packfile") {
+            if (tag == "ARMF" && pfwire::is_single_payload_chunk(data, 0x5453464d)) return "mfst";
             if (tag == "txtv") return "txtvoice";
             constexpr std::string_view known[] = {
                 "ARMF","txtm","txtV","ASND","ABNK","ABIX","AMSP","MODL","bone","STAR","cmaC",

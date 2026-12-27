@@ -1,6 +1,8 @@
 #ifndef INDEX_DB_H
 #define INDEX_DB_H
 
+#include "castlemist/core/asset_manifest.h"
+
 // Read-only accessor for a gw2index / gw2local SQLite index (see gw2index-tool).
 // Lets the browser navigate/filter a huge .dat by pre-computed type/container/
 // chunk metadata without re-scanning. Preview still extracts from the .dat.
@@ -48,6 +50,11 @@ struct ApiCatalog {
 ApiCatalog load_api_catalog(); // API first, then local content names and model hints
 std::wstring api_references(uint32_t base_id);
 std::wstring archive_references(uint32_t base_id);
+bool has_manifests();
+std::wstring manifest_references(uint32_t base_id);
+core::AssetManifest manifest_directory();
+// Only return a complete group from the requested build and file version.
+std::optional<core::AssetManifest> manifest_group(uint32_t build, const core::ManifestGroup& group);
 
 struct DyeShift {
     float brightness, contrast, hue, saturation, lightness;
@@ -91,7 +98,11 @@ struct ContentFilter {
     std::string exclude_chunk;  ///< keep only entries NOT carrying this chunk fourcc.
     std::wstring api_name;
     bool named_models = false;
-    bool empty() const { return !named_models && api_name.empty() && magics.empty() && require_chunk.empty() && exclude_chunk.empty(); }
+    std::wstring manifest_name; ///< Case-insensitive substring of an ARMF group name.
+    bool empty() const {
+        return !named_models && api_name.empty() && manifest_name.empty() &&
+               magics.empty() && require_chunk.empty() && exclude_chunk.empty();
+    }
 };
 
 /// Filtered base_ids. type/container empty = any. If id_active, restrict to the
