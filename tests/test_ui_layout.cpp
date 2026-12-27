@@ -52,11 +52,30 @@ CM_TEST(character_import, active_tab_skin_dye_holes_and_weapon_set) {
 CM_TEST(character_import, single_character_ignores_armory_and_uses_set_b_when_alone) {
     const auto ch = readCharacter(nlohmann::json::parse(R"({
         "race":"Human","gender":"Male","equipment":[
-           {"id":66,"slot":"WeaponA1","location":"Armory"},
-           {"id":77,"slot":"WeaponB1","location":"EquippedFromLegendaryArmory"}]})"));
+           {"id":66,"slot":"WeaponA1","location":"Armory","infusions":[81761]},
+           {"id":77,"slot":"WeaponB1","location":"EquippedFromLegendaryArmory","infusions":[86310]}]})"));
     CHECK(ch.secondSet);
+    CHECK_EQ(ch.infusion, 86310u);
     CHECK_EQ(ch.pieces.size(), 1u);
     CHECK_EQ(ch.pieces[0].item, 77u);
+}
+
+CM_TEST(character_import, skin_infusion_follows_active_land_tab_and_includes_trinkets) {
+    const auto ch = readCharacter(nlohmann::json::parse(R"({
+        "race":"Human","gender":"Female","equipment_tabs":[
+          {"is_active":false,"equipment":[{"slot":"Ring1","infusions":[81761]}]},
+          {"is_active":true,"equipment":[
+            {"slot":"WeaponB1","id":100,"infusions":[81761]},
+            {"slot":"HelmAquatic","id":101,"infusions":[81761]},
+            {"slot":"WeaponA1","id":102,"infusions":[37137]},
+            {"slot":"Ring2","id":103,"infusions":[null,89005,85833]},
+            {"slot":"Coat","id":104,"infusions":[94481]}]}]})"));
+    CHECK_EQ(ch.infusion, 85833u);
+    CHECK_EQ(ch.pieces.size(), 2u);
+    CHECK_FALSE(ch.secondSet);
+    const auto plain = readCharacter(nlohmann::json::parse(R"({
+        "race":"Asura","gender":"Male","equipment":[{"slot":"Accessory1","infusions":[37137,89005]}]})"));
+    CHECK_EQ(plain.infusion, 0u);
 }
 
 CM_TEST(emotes, match_decoded_names_and_prefer_loop) {
@@ -240,6 +259,7 @@ struct Id {
 /// Every control and command id the window uses.
 const Id kIds[] = {
     {"ID_FILE_OPEN", ID_FILE_OPEN},
+    {"ID_FILE_HOMESTEAD", ID_FILE_HOMESTEAD},
     {"ID_FILE_EXPORT_COMPRESSED", ID_FILE_EXPORT_COMPRESSED},
     {"ID_FILE_EXPORT_DECOMPRESSED", ID_FILE_EXPORT_DECOMPRESSED},
     {"ID_FILE_EXIT", ID_FILE_EXIT},

@@ -23,6 +23,15 @@ std::wstring dat_path();      // meta.dat_path (the archive this index was built
 size_t       entry_count();
 std::wstring index_path();
 
+// Public map/decoration IDs can have several direct references. Keep all
+// distinct renderable candidates so the importer can reject ambiguity.
+struct HomesteadAssets {
+    struct Asset { uint32_t fileId, baseId; };
+    std::vector<Asset> maps;
+    std::unordered_map<uint32_t, std::vector<Asset>> decorations;
+};
+HomesteadAssets homestead_assets(uint32_t mapId);
+
 struct ApiCatalog {
     struct EquipmentModel {
         uint32_t type, id, skin, file, base;

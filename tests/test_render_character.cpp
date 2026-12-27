@@ -178,6 +178,28 @@ CM_TEST(character, color_preview_preserves_alpha_and_source_detail) {
     CHECK_EQ(original[7], 103);
 }
 
+CM_TEST(character, skin_infusions_affect_only_exposed_rgb_and_use_original_atlas) {
+    using namespace view;
+    CHECK(find_skin_infusion(81761) == find_skin_infusion(86347));
+    CHECK(!find_skin_infusion(89005)); // armor-only Polysaturating
+    std::vector<uint8_t> base(1024 * 4, 200);
+    base[3] = 27;
+    std::vector<detail::Region> regions{{0,0,16,1}};
+    for (const auto& effect : skinInfusions) {
+        for (auto id : effect.items) CHECK(find_skin_infusion(id) == &effect);
+        auto atlas = base;
+        detail::applySkin(atlas, regions, CLR_INVALID, &effect);
+        CHECK(atlas != base);
+        CHECK_EQ(atlas[3], 27u);
+        CHECK(std::equal(base.begin() + 64, base.end(), atlas.begin() + 64));
+    }
+    auto restored = base;
+    detail::applySkin(restored, regions, CLR_INVALID, nullptr);
+    CHECK(restored == base);
+    detail::applySkin(restored, regions, RGB(180,99,74), nullptr);
+    CHECK_EQ(restored[0], (200 * 180 + 127) / 255);
+}
+
 CM_TEST(character, wardrobe_tokens_resolve_to_the_active_race) {
     using namespace view::detail;
     CHECK(readCatalog({}).races.empty());
@@ -260,6 +282,36 @@ int different(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b) {
     return count;
 }
 } // namespace
+
+CM_TEST(character, skin_infusion_render_and_restore) {
+    const char* path = std::getenv("GW2_TEST_BGFX_DAT");
+    if (!path || !view::available()) SKIP("set GW2_TEST_BGFX_DAT for D3D11 archive test");
+    Gw2Dat dat;
+    load_dat_file(dat, path);
+    std::string error;
+    if (auto tpl = std::getenv("GW2_TEST_TEMPLATE"))
+        CHECK(castlemist::tpl::load_from_file(tpl, error));
+    HiddenWindow window;
+    CHECK(window.hwnd && view::initialize(window.hwnd));
+    const auto races = view::character_races(dat);
+    int human = int(std::find(races.begin(), races.end(), L"HumanFemale") - races.begin());
+    CHECK(view::create_character(dat, human, error));
+    view::unequip(Slot::Head);
+    view::set_playing(false);
+    view::set_skin_color(RGB(233,181,148));
+    for (auto mode : {view::CharacterMode::Full, view::CharacterMode::Game}) {
+        CHECK(view::set_character_mode(mode));
+        std::string prefix = mode == view::CharacterMode::Full ? "full-" : "game-";
+        const auto before = frame((prefix + "tone").c_str());
+        view::set_skin_infusion(81761);
+        const auto stars = frame((prefix + "celestial").c_str());
+        CHECK(different(before, stars) > 100);
+        view::set_skin_infusion(86310);
+        CHECK(different(stars, frame((prefix + "orange").c_str())) > 100);
+        view::set_skin_infusion(0);
+        CHECK_EQ(different(before, frame((prefix + "restored").c_str())), 0);
+    }
+}
 
 CM_TEST(model_textures, archive_model_versions_and_material_animation) {
     const char* path = std::getenv("GW2_TEST_BGFX_DAT");

@@ -121,6 +121,7 @@ castlemist_add_layer(media  DEPS castlemist::core castlemist::native
 # back to magic/chunk sniffing -- see entry_extractor.cpp's DB-first routing.
 castlemist_add_layer(extract DEPS castlemist::format castlemist::media
                                   castlemist::native castlemist::db)
+target_link_libraries(castlemist_extract PRIVATE ext::tinyxml2)
 
 # sim sits beside render rather than under it, but it does need extract's mesh
 # types: the solver is fed a ModelMeshCPU straight out of model extraction.

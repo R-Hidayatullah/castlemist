@@ -69,6 +69,7 @@ constexpr UINT_PTR ID_TOOLS_DECODE_LINK = 1008;
 constexpr UINT_PTR ID_FILE_OPEN_LOOSE = 1009;  // 1008 is taken; WM_COMMAND ids must be unique
 // View > Theme.
 constexpr UINT_PTR ID_FILE_IMPORT_API = 1017;
+constexpr UINT_PTR ID_FILE_HOMESTEAD = 1023;
 constexpr UINT_PTR ID_FILE_BUILD_INDEX = 1014;  // build an index DB from a .dat
 constexpr UINT_PTR ID_VIEW_THEME_DARK   = 1010;
 constexpr UINT_PTR ID_VIEW_THEME_LIGHT  = 1011;
@@ -660,7 +661,8 @@ void populate_struct_tree();
 void populate_struct_tree_if_visible();
 void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry);
 void on_entry_selected(uint32_t mft_index);
-void on_entry_selected_homestead(uint32_t mft_index, std::filesystem::path manifest);
+void open_homestead(HWND hwnd, const std::filesystem::path& path, uint32_t expectedBase = 0);
+void do_open_homestead(HWND hwnd);
 
 // ---- file_ops.cpp -- open, export, load template/keys, search and filters
 bool load_dat_path(HWND hwnd, const wchar_t* path);

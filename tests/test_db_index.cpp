@@ -91,6 +91,30 @@ CM_TEST(index_db, starts_closed) {
     CHECK(castlemist::db::types().empty());
 }
 
+CM_TEST(index_db, homestead_selects_map_and_keeps_only_distinct_geometry_candidates) {
+    using namespace castlemist::db;
+    TempDb index("homestead");
+    index.exec(kSchema);
+    index.exec(R"(
+        CREATE TABLE api_assets(type,data_id,file_id);
+        INSERT INTO entries(base_id,container) VALUES(104,'mapc'),(105,'MODL'),(106,'mapc'),(107,'MODL');
+        INSERT INTO file_ids VALUES(4,104),(5,105),(6,106),(7,107),(8,101),(2440960,100);
+        INSERT INTO chunks VALUES(107,0,'GEOM',3,'Geometry');
+        INSERT INTO api_assets VALUES(45,1596,4),(45,1596,8),(45,1597,6),
+            (30,15,2440960),(30,15,2440959),(30,15,2440959),(30,15,5),(30,15,8),(30,15,9999),
+            (30,16,2440959),(30,16,7),(35,17,7);
+    )");
+    std::string err;
+    CHECK(open(index.wpath(), err));
+    auto assets = homestead_assets(1596);
+    CHECK_EQ(assets.maps.size(), 1u);
+    CHECK_EQ(assets.maps.front().baseId, 104u);
+    CHECK_EQ(assets.decorations.size(), 2u);
+    CHECK_EQ(assets.decorations.at(15).size(), 1u);
+    CHECK_EQ(assets.decorations.at(15).front().fileId, 2440959u);
+    CHECK_EQ(assets.decorations.at(16).size(), 2u);
+}
+
 CM_TEST(index_db, archive_names_show_in_the_list_and_search_without_overriding_the_api) {
     using namespace castlemist::db;
     const std::filesystem::path dir = "gw2b_test_recovered_names";
@@ -107,6 +131,7 @@ CM_TEST(index_db, archive_names_show_in_the_list_and_search_without_overriding_t
         INSERT INTO meta VALUES ('dat_path','C:\Games\Gw2.dat'),('dat_size','123'),('mft_entries','4');
         CREATE TABLE refs(base_id,type,data_id,text_id,file_id);
         INSERT INTO refs VALUES (100,66,12,42,2440959),(100,35,9,43,2440959);
+        INSERT INTO refs VALUES (100,30,15,0,2440959),(101,30,16,0,2440959);
         CREATE TABLE localized(text_id, name);
         INSERT INTO localized VALUES (42,'Grove'),(43,'Other alias');
         CREATE TABLE hints(base_id,mesh_tokens,material_names);
@@ -114,6 +139,9 @@ CM_TEST(index_db, archive_names_show_in_the_list_and_search_without_overriding_t
     )");
     std::string err;
     CHECK(open(index.wpath(), err));
+    auto homestead = homestead_assets(1596);
+    CHECK_EQ(homestead.decorations.size(), 1u);
+    CHECK_EQ(homestead.decorations.at(15).front().baseId, 100u);
     auto catalog = load_api_catalog();
     CHECK(catalog.labels.at(100) == L"Grove [cntc]");
     CHECK(catalog.labels.at(101) == L"shimmer [material]");

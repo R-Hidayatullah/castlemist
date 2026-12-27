@@ -86,7 +86,7 @@ def export_character(name, key, output):
     if not isinstance(core, dict) or not isinstance(tab, dict) or not isinstance(tab.get("equipment"), list):
         raise ValueError("Missing character or active equipment tab")
     result = {k: core[k] for k in ("name", "race", "gender")}
-    result["equipment"] = [{k: row[k] for k in ("id", "slot", "skin", "dyes") if k in row}
+    result["equipment"] = [{k: row[k] for k in ("id", "slot", "skin", "dyes", "infusions") if k in row}
                            for row in tab["equipment"] if isinstance(row, dict)]
     if not result["equipment"]:
         raise ValueError("No active equipment returned")

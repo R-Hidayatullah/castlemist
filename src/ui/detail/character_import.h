@@ -2,6 +2,7 @@
 
 #include "wardrobe.h"
 #include "castlemist/format/content_map.h"
+#include "castlemist/render/skin_infusion.h"
 
 #include <nlohmann/json.hpp>
 #include <stdexcept>
@@ -17,6 +18,7 @@ struct CharacterPiece {
 struct CharacterImport {
     std::wstring rig;
     std::vector<CharacterPiece> pieces;
+    uint32_t infusion = 0;
     bool secondSet = false;
 };
 
@@ -70,6 +72,23 @@ inline CharacterImport readCharacter(const nlohmann::json& doc) {
     if (!firstSet && !secondary.empty()) {
         out.secondSet = true;
         out.pieces.insert(out.pieces.end(), secondary.begin(), secondary.end());
+    }
+    // Rings and accessories can change the skin without having any wardrobe
+    // mesh. Match the weapon set selected above and ignore aquatic gear.
+    for (const auto& row : *rows) {
+        if (!row.contains("infusions") || row.at("infusions").is_null()) continue;
+        const auto name = row.value("slot", "");
+        const auto location = row.value("location", "");
+        if (location == "Armory" || location == "LegendaryArmory") continue;
+        if (!slots.contains(name) && name != "Ring1" && name != "Ring2" &&
+            name != "Accessory1" && name != "Accessory2" && name != "Amulet") continue;
+        if (name.starts_with(out.secondSet ? "WeaponA" : "WeaponB")) continue;
+        const auto& infusions = row.at("infusions");
+        if (!infusions.is_array()) throw std::invalid_argument("Invalid infusions");
+        for (const auto& value : infusions) {
+            auto item = id(value);
+            if (!out.infusion && gw2bgfxview::find_skin_infusion(item)) out.infusion = item;
+        }
     }
     return out;
 }

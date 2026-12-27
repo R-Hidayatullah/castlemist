@@ -17,6 +17,7 @@
 #   ext::jpegturbo  static       libjpeg-turbo 3.2.0           (JPEG)
 #   ext::webp       static       libwebp 1.6.0 decoder         (WebP)
 #   ext::sqlite     static       SQLite amalgamation           (the dat index)
+#   ext::tinyxml2   static       TinyXML-2 11.0.0              (homestead layouts)
 # =============================================================================
 
 set(CASTLEMIST_EXTERNAL_DIR "${PROJECT_SOURCE_DIR}/external"
@@ -55,6 +56,12 @@ _castlemist_header_lib(glm    "glm-1.0.3"                    "glm/glm.hpp")
 # 2.7d headers -- the newer SDK in external/bink2 does NOT. The 2.7d pair is
 # the one part of external/ that is tracked in git; see its README.
 _castlemist_header_lib(bink2  "bink2-2.7d"                   "bink_2_7d.h")
+
+_castlemist_require("${_ext}/tinyxml2-11.0.0/tinyxml2.cpp" "TinyXML-2 11.0.0")
+_castlemist_require("${_ext}/tinyxml2-11.0.0/tinyxml2.h" "TinyXML-2 11.0.0")
+add_library(ext_tinyxml2 STATIC "${_ext}/tinyxml2-11.0.0/tinyxml2.cpp")
+target_include_directories(ext_tinyxml2 PUBLIC "${_ext}/tinyxml2-11.0.0")
+add_library(ext::tinyxml2 ALIAS ext_tinyxml2)
 
 # ------------------------------------------------------------------- SQLite --
 #

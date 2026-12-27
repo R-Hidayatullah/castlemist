@@ -1,9 +1,10 @@
 #pragma once
 
-// Castlemist-only preview manifest; not the game's native XML format.
+// Shared placement data for native Decorations XML and CMHOMESTEAD1 scenes.
 #include "castlemist/extract/map_types.h"
 
 #include <cmath>
+#include <filesystem>
 #include <istream>
 #include <limits>
 #include <locale>
@@ -22,6 +23,13 @@ struct HomesteadPreview {
     std::vector<HomesteadPlacement> placements;
 };
 
+inline constexpr size_t maxHomesteadPlacements = 10000;
+HomesteadPreview parse_homestead_xml(const std::string& xml);
+// XML needs the open archive index. Scene manifests already carry file/base IDs.
+HomesteadPreview load_homestead_preview(const std::filesystem::path& path);
+void append_homestead_preview(MapScene& scene, const std::string& datPath,
+                              uint32_t selectedBaseId, const HomesteadPreview& preview);
+
 inline HomesteadPreview read_homestead_preview(std::istream& in) {
     in.imbue(std::locale::classic());
     auto uint = [&]() -> uint32_t {
@@ -35,7 +43,7 @@ inline HomesteadPreview read_homestead_preview(std::istream& in) {
     out.mapId = uint(); out.mapFileId = uint(); out.mapBaseId = uint();
     const auto n = uint();
     // A local viewer resource limit, not a statement of game placement limits.
-    if (!out.mapId || !out.mapFileId || !out.mapBaseId || n > 10000)
+    if (!out.mapId || !out.mapFileId || !out.mapBaseId || n > maxHomesteadPlacements)
         throw std::runtime_error("Invalid homestead map or placement count");
     out.placements.reserve(n);
     for (uint32_t i = 0; i < n; ++i) {

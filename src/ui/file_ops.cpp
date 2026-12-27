@@ -85,6 +85,21 @@ void do_open_file(HWND hwnd) {
     load_dat_path(hwnd, path);
 }
 
+void do_open_homestead(HWND hwnd) {
+    if (!g_app->dat_loaded) do_open_file(hwnd);
+    if (!g_app->dat_loaded) return;
+    wchar_t path[4096]{};
+    OPENFILENAMEW file{};
+    file.lStructSize = sizeof(file);
+    file.hwndOwner = hwnd;
+    file.lpstrTitle = L"Load Homestead template";
+    file.lpstrFilter = L"Homestead templates (*.xml;*.scene)\0*.xml;*.scene\0\0";
+    file.lpstrFile = path;
+    file.nMaxFile = std::size(path);
+    file.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameW(&file)) open_homestead(hwnd, path);
+}
+
 // Open an asset that is not inside a .dat -- something exported from the archive,
 // or a file that was never in one. Runs the same detection as an archive entry, so
 // ATEX-family textures, DDS, Bink video, audio, packfiles and text all preview

@@ -5,11 +5,13 @@
 
 #include "castlemist/core/text.h"
 #include "castlemist/extract/dye.h"
+#include "castlemist/extract/homestead_preview.h"
 #include "castlemist/render/gw2bgfx_view.h"
 
 #include <algorithm>
 #include <cwchar>
 #include <cstdio>
+#include <optional>
 #include <thread>
 #include <stdexcept>
 
@@ -348,6 +350,8 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
             castlemist::render::set_layer_visible(castlemist::render::LAYER_ZONE, false);
             castlemist::render::set_layer_visible(castlemist::render::LAYER_COLLISION, false);
             castlemist::render::set_layer_visible(castlemist::render::LAYER_HOMESTEAD, true);
+            if (ms.homesteadLoaded)
+                castlemist::render::frame_scene_layer(castlemist::render::LAYER_HOMESTEAD);
             SendMessageW(g_app->hwnd_layer_homestead, BM_SETCHECK, BST_CHECKED, 0);
             SendMessageW(g_app->hwnd_layer_prop, BM_SETCHECK, BST_CHECKED, 0);
             SendMessageW(g_app->hwnd_layer_terrain, BM_SETCHECK, BST_CHECKED, 0);
@@ -454,11 +458,7 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
     InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
 }
 
-void on_entry_selected(uint32_t mft_index) {
-    on_entry_selected_homestead(mft_index, {});
-}
-
-void on_entry_selected_homestead(uint32_t mft_index, std::filesystem::path manifest) {
+static void start_entry_load(uint32_t mft_index, std::optional<extract::HomesteadPreview> layout) {
     if (g_app == nullptr || mft_index >= g_app->data_gw2.mft_data_list.size()) {
         return;
     }
@@ -468,7 +468,7 @@ void on_entry_selected_homestead(uint32_t mft_index, std::filesystem::path manif
     // flight (has_loaded_entry flips true only once it completes). Re-clicking a
     // row that has already finished loading still reloads it, which is the point
     // of also listening to NM_CLICK/NM_DBLCLK.
-    if (manifest.empty() && g_app->request_generation != 0 && mft_index == g_app->current_mft_index && !g_app->has_loaded_entry) {
+    if (!layout && g_app->request_generation != 0 && mft_index == g_app->current_mft_index && !g_app->has_loaded_entry) {
         return;
     }
 
@@ -513,7 +513,7 @@ void on_entry_selected_homestead(uint32_t mft_index, std::filesystem::path manif
     // extract_entry, copies of everything else), so it's safe to just detach
     // and let stale results be discarded by generation number when they
     // arrive -- no thread ever needs to be waited on or interrupted.
-    std::thread([hwnd_main, generation, mft_index, file_path = std::move(file_path), entry_copy, deferMap, manifest = std::move(manifest)]() {
+    std::thread([hwnd_main, generation, mft_index, file_path = std::move(file_path), entry_copy, deferMap, layout = std::move(layout)]() {
         auto result = std::make_unique<ExtractResult>();
         result->generation = generation;
         result->mft_index = mft_index;
@@ -522,10 +522,10 @@ void on_entry_selected_homestead(uint32_t mft_index, std::filesystem::path manif
             // gw2index DB (base_id = mft_index + 1) for this entry's real
             // type/container/chunks before falling back to byte-sniffing.
             result->entry = extract_entry_indexed_tiled(file_path, entry_copy, mft_index, deferMap);
-            if (!manifest.empty()) {
+            if (layout) {
                 if (result->entry.kind != PreviewKind::Map || !result->entry.map)
-                    throw std::runtime_error("Homestead preview requires a decoded map scene");
-                append_homestead_preview(*result->entry.map, file_path, mft_index + 1, manifest);
+                    throw std::runtime_error("Could not decode the homestead map. Check the archive and packfile JSON.");
+                extract::append_homestead_preview(*result->entry.map, file_path, mft_index + 1, *layout);
             }
             result->success = true;
         } catch (const std::exception& e) {
@@ -537,7 +537,26 @@ void on_entry_selected_homestead(uint32_t mft_index, std::filesystem::path manif
     }).detach();
 }
 
-// Loads a .dat by path and rebinds the whole UI to it. Reusable by File->Open
-// and by the index-DB opener (which auto-loads the archive the index references).
+void on_entry_selected(uint32_t mft_index) {
+    start_entry_load(mft_index, std::nullopt);
+}
+
+void open_homestead(HWND hwnd, const std::filesystem::path& path, uint32_t expectedBase) {
+    // Resolve against the current index before replacing the current preview.
+    // The detached worker owns a snapshot, even if the user changes index.
+    try {
+        auto layout = extract::load_homestead_preview(path);
+        const auto base = layout.mapBaseId;
+        if (expectedBase && expectedBase != base)
+            throw std::runtime_error("The template is for a different map base ID (" + std::to_string(base) + ").");
+        auto& dat = g_app->data_gw2;
+        if (!base || base > dat.mft_data_list.size() || get_by_base_id(dat, layout.mapFileId) != base)
+            throw std::runtime_error("The template map does not match the open archive. Check your index.");
+        TabCtrl_SetCurSel(g_app->hwnd_tab, int(MiddleTab::Preview));
+        start_entry_load(base - 1, std::move(layout));
+    } catch (const std::exception& error) {
+        MessageBoxA(hwnd, error.what(), "Homestead preview", MB_ICONWARNING);
+    }
+}
 
 } // namespace castlemist::ui

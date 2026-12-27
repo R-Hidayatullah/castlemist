@@ -131,10 +131,36 @@ Standalone regression tests cover round-trip, optional scale, opaque
 payload preservation, character payload block inspection, malformed data,
 translation, candidate ambiguity, legacy endpoint diagnostics, catalog provenance and stale-catalog rejection, and output protection. The CLI asset-names fixture also exercises importing an icon-less homestead decoration and resolving its CNTC reference. All three real
 layouts passed semantic XML -> JSON -> XML round-trip, including all 22
-payloads. Retail index resolution and in-game import have not been tested.
-No C++ renderer changes, no dynamic packfile JSON changes, no DAT changes.
+payloads. In-game import remains unverified.
 
-## Offline scene preview (experimental)
+## Direct XML preview
+
+Open **File > Load Homestead template...** with the archive and its index
+loaded. Select a GW2 `Decorations` XML file to open its map and frame the
+imported layer. The same path is available at startup.
+
+```cmd
+castlemist.exe "%DAT%" --homestead "Rivendell.xml"
+castlemist.exe "%DAT%" 215852 --homestead "Rivendell.xml"
+```
+
+The optional base ID must match the map in the template. TinyXML-2 reads
+version 1 full-map exports (type 0) up to 16 MiB and 10,000 placements.
+Missing scale defaults to 1. These bounds are local viewer limits.
+
+The viewer queries the open index for public map IDs (type 45, `mapc`)
+and decoration IDs (type 30, `MODL` with `GEOM`). Import the `maps` and
+`homestead/decorations` endpoints or place a matching archive catalog named
+`gw2_names.db` next to the index. The resolver combines both sources when
+available. Missing or ambiguous references stop the import. Each resolved
+file ID is checked against the open DAT before placing models.
+
+To test a local XML export, set `GW2_TEST_HOMESTEAD` to its path and
+`GW2_TEST_API_INDEX` to the index, then run
+`build\debug\bin\cm_test_dat.exe homestead`. This checks every native
+placement and decodes one textured decoration.
+
+## Offline scene manifest (optional)
 
 After `resolve` returns a unique base candidate for every decoration, build a
 Castlemist-only scene manifest using the native map File ID and Base ID. For
@@ -146,7 +172,7 @@ python tools\gw2_homestead.py scene Rivendell.xml --models rivendell-models-v2.j
 castlemist.exe "%DAT%" 215852 --homestead rivendell-preview.scene
 ```
 
-The new `scene` command preserves placement order and the original numeric
+The `scene` command preserves placement order and the original numeric
 strings. It rejects missing or ambiguous decoration mappings, mismatched
 counts, nonpositive scale and non-full-map layouts. The internal ASCII
 manifest (`CMHOMESTEAD1`) is *not* a game XML import format. The XML remains the
@@ -156,14 +182,13 @@ File ID/Base ID pairs against the open archive before appending placements.
 Rebuild the manifest if the archive mapping changes. Use the current client
 packfile JSON and an up-to-date index.
 
-The map loader reuses already loaded prop models and loads missing decoration
+Both paths reuse already loaded prop models and load missing decoration
 models independently of the 600-static-model cap. Geometry load failures are
 reflected in the displayed homestead placement counts. The base map still uses
-its existing cap and vegetation toggle; this is not a complete recreation of
-the island. The overlay shares the normal props layer and map transform helper.
-The transform convention is provisional for homesteads. This is a read-only
-startup preview, not an interactive editor: reselecting the map or switching
-archives reloads the normal map without the overlay. It does not upload data to
+its existing cap and vegetation toggle. The overlay has a separate layer and
+shares the map transform helper. The transform convention is provisional
+for homesteads. Reselecting the map or switching archives reloads the normal
+map without the overlay. This read-only preview does not upload data to
 the game or modify Gw2.dat. The native mannequin and text payloads are not
 reconstructed. Visual parity must be tested on Windows with the real archive.
 

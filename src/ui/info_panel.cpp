@@ -369,7 +369,10 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
         text += L"Native map: progressive bgfx prop shaders; reconstructed ground. See viewport counters.\r\n";
         if (map.deferredNativeModels) text += L"Legacy prop extraction deferred (CASTLEMIST_NATIVE_MAP).\r\n";
         text += L"Fly path: " + std::wstring(render::fly_ready() ? L"available" : L"unavailable (Full fallback)") + L"\r\n";
-        if (map.homesteadPreview) {
+        if (map.homesteadPreview && map.deferredNativeModels) {
+            text += L"Homestead placements queued for native rendering: " +
+                    std::to_wstring(map.homesteadDeclared) + L"\r\n";
+        } else if (map.homesteadPreview) {
             text += L"Homestead: " + std::to_wstring(map.homesteadLoaded) + L"/" + std::to_wstring(map.homesteadDeclared) + L" CPU placements\r\n";
             text += L"Homestead GPU instances: " + std::to_wstring(render::scene_layer_count(render::LAYER_HOMESTEAD)) + L"\r\n";
         } else text += L"Homestead: no overlay loaded\r\n";
@@ -455,9 +458,8 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
                      entry.map->totalProps, entry.map->loadedModels, entry.map->instances.size());
             text += mb;
             if (entry.map->homesteadPreview) {
-                swprintf(mb, 256, L"Homestead: %u/%u placements loaded\r\nPayloads not rendered: %u\r\nProvisional rotation convention; static map model cap unchanged.\r\n",
-                         entry.map->homesteadLoaded, entry.map->homesteadDeclared, entry.map->homesteadPayloads);
-                text += mb;
+                text += L"Homestead payloads omitted: " + std::to_wstring(entry.map->homesteadPayloads) +
+                        L"\r\nHomestead rotations are provisional.\r\n";
             }
             if (const auto& t = entry.map->terrain) {
                 swprintf(mb, 256, L"Terrain: %zu chunks, %u x %u tiles\r\n",

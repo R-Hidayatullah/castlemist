@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <fstream>
 #include <unordered_set>
 
 #include "castlemist/extract/homestead_preview.h"
@@ -275,14 +274,14 @@ std::shared_ptr<MapScene> build_map_zone_layer(const std::vector<uint8_t>& map_b
 
 void append_homestead_preview(MapScene& scene, const std::string& dat_path,
                               uint32_t selectedBaseId, const std::filesystem::path& manifest) {
+    append_homestead_preview(scene, dat_path, selectedBaseId, load_homestead_preview(manifest));
+}
+
+void castlemist::extract::append_homestead_preview(MapScene& scene, const std::string& dat_path,
+                                                   uint32_t selectedBaseId, const HomesteadPreview& preview) {
     if (scene.homesteadPreview || scene.modelFileIds.size() != scene.models.size())
         throw std::runtime_error("Invalid or already augmented map scene");
-    if (std::filesystem::file_size(manifest) > 16 * 1024 * 1024)
-        throw std::runtime_error("Homestead preview exceeds 16 MiB");
-    std::ifstream input(manifest);
-    if (!input) throw std::runtime_error("Cannot open homestead preview manifest");
-    auto preview = read_homestead_preview(input);
-    if (preview.mapBaseId != selectedBaseId)
+    if (!selectedBaseId || preview.mapBaseId != selectedBaseId)
         throw std::runtime_error("Homestead preview is for a different map base ID");
     auto tpl = castlemist::tpl::get();
     if (!tpl) throw std::runtime_error("Load the current packfile template first");
@@ -294,7 +293,7 @@ void append_homestead_preview(MapScene& scene, const std::string& dat_path,
     for (auto fid : scene.modelFileIds) if (fid) seen.insert(fid);
     std::vector<uint32_t> newIds;
     for (const auto& p : preview.placements) {
-        if (get_by_base_id(dat, p.fileId) != p.baseId)
+        if (!p.baseId || get_by_base_id(dat, p.fileId) != p.baseId)
             throw std::runtime_error("Homestead model file/base mapping has changed: " + std::to_string(p.fileId));
         if (seen.insert(p.fileId).second) newIds.push_back(p.fileId);
     }

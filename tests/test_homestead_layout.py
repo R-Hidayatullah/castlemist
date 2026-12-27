@@ -1,5 +1,6 @@
 """Standalone Python tests: python tests/test_homestead_layout.py"""
 from pathlib import Path
+from contextlib import closing
 import base64
 import struct
 import sqlite3
@@ -62,7 +63,7 @@ class HomesteadTests(unittest.TestCase):
     def test_resolver_keeps_ambiguity(self):
         with tempfile.TemporaryDirectory() as tmp:
             db=Path(tmp)/'index.db'
-            with sqlite3.connect(db) as c:
+            with closing(sqlite3.connect(db)) as c, c:
                 c.executescript('''CREATE TABLE api_assets(type,data_id,file_id,role);
                 CREATE TABLE file_ids(file_id,base_id);
                 CREATE TABLE entries(base_id,container);
@@ -78,7 +79,7 @@ class HomesteadTests(unittest.TestCase):
     def test_resolver_explains_old_import_and_missing_geometry(self):
         with tempfile.TemporaryDirectory() as tmp:
             db=Path(tmp)/'index.db'
-            with sqlite3.connect(db) as c:
+            with closing(sqlite3.connect(db)) as c, c:
                 c.executescript("""CREATE TABLE api_assets(type,data_id,file_id,role);
                 CREATE TABLE api_objects(type,data_id);
                 CREATE TABLE file_ids(file_id,base_id);
@@ -101,14 +102,14 @@ class HomesteadTests(unittest.TestCase):
             db, names=Path(tmp)/'index.db',Path(tmp)/'names.db'
             meta="""CREATE TABLE meta(key,value);
             INSERT INTO meta VALUES('dat_path','test.dat'),('dat_size','1234'),('mft_entries','20');"""
-            with sqlite3.connect(db) as c:
+            with closing(sqlite3.connect(db)) as c, c:
                 c.executescript(meta+"""CREATE TABLE file_ids(file_id,base_id);
                 CREATE TABLE entries(base_id,container);
                 CREATE TABLE chunks(base_id,fourcc);
                 INSERT INTO file_ids VALUES(100,11),(101,12),(102,13),(103,14);
                 INSERT INTO entries VALUES(11,'MODL'),(12,'prop'),(13,'MODL'),(14,'MODL');
                 INSERT INTO chunks VALUES(11,'GEOM'),(13,'GEOM'),(14,'GEOM');""")
-            with sqlite3.connect(names) as c:
+            with closing(sqlite3.connect(names)) as c, c:
                 c.executescript(meta+"""CREATE TABLE refs(base_id,file_id,pack_base,type,uid,data_id,text_id);
                 CREATE TABLE localized(text_id,name);
                 INSERT INTO localized VALUES(1,'Beam');
@@ -122,7 +123,7 @@ class HomesteadTests(unittest.TestCase):
             self.assertEqual(refs[1]['container'],'prop')
             self.assertFalse(refs[2]['catalogMappingMatches'])
             self.assertEqual(refs[0]['localizedName'],'Beam')
-            with sqlite3.connect(names) as c:
+            with closing(sqlite3.connect(names)) as c, c:
                 c.execute("UPDATE meta SET value='other.dat' WHERE key='dat_path'")
             with self.assertRaisesRegex(ValueError,'does not match'):
                 h.resolve(self.layout(),db,names)

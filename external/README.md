@@ -22,6 +22,7 @@ fails at configure time, by name, if one is missing.
 | ------------------------ | ------- | ------------------ | ------------------------------------------------- |
 | `nlohmann-json/`         | 3.x     | `native`           | https://github.com/nlohmann/json                  |
 | `sqlite3/`               | 3.x     | `db`, `tools/gw2index` | https://sqlite.org/download.html (amalgamation) |
+| `tinyxml2-11.0.0/`       | 11.0.0  | `extract`          | https://github.com/leethomason/tinyxml2/releases/tag/11.0.0 |
 | `stb-master/`            | master  | `format`, `media`  | https://github.com/nothings/stb                   |
 | `dr_libs-master/`        | master  | `media`            | https://github.com/mackron/dr_libs                |
 | `libjpeg-turbo-3.2.0/`   | 3.2.0   | `format`           | https://github.com/libjpeg-turbo/libjpeg-turbo    |
@@ -34,12 +35,16 @@ Only the source trees are needed; none of these are built with their own build
 system. castlemist compiles the handful of translation units it actually uses,
 which is why `libjpeg-turbo` and `libwebp` need no configure step.
 
+For TinyXML-2, run `cmake -P cmake/FetchTinyXML2.cmake` from the repository
+root or copy `tinyxml2.h`, `tinyxml2.cpp` and `LICENSE.txt` from the release
+into `external/tinyxml2-11.0.0/`. Normal builds work offline.
+
 ## Used by the research tooling, not by the app
 
 `Granny-3D-SDK-main/` (MODL animation reference), `MinHook_134_*` and
 `minhook-*` (the in-process probes under `tools/hook`), `FMOD/` (FSB audio
 reference), `EMotionFX3_*`, `PathEngine_SDKBase_06_04/`, `bcdec-main/`,
-`half-rocm-*`, `lzo-2.10/`, `tinyxml2-11.0.0/`.
+`half-rocm-*`, `lzo-2.10/`.
 
 ## Not currently referenced
 

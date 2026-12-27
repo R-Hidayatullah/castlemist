@@ -43,6 +43,8 @@ void unequip(Slot) {}
 Equipment equipped(Slot) { return {}; }
 COLORREF skin_color() { return CLR_INVALID; }
 void set_skin_color(COLORREF) {}
+uint32_t skin_infusion() { return 0; }
+void set_skin_infusion(uint32_t) {}
 bool can_color(Slot) { return false; }
 unsigned dye_mask(Slot) { return 0; }
 bool has_mount_dyes() { return false; }
@@ -431,6 +433,7 @@ struct State {
     detail::CharacterPreview preview;
     detail::PaperDollBackground paperDollBackground;
     COLORREF skinColor = CLR_INVALID;
+    uint32_t skinInfusion = 0;
     bool timeDependent = false;
     bool hasParticles = false;
     bgfx::TextureHandle texWhite = BGFX_INVALID_HANDLE;
@@ -581,6 +584,7 @@ void destroyDraws() {
     if (g.mode == CharacterMode::Wireframe) bgfx::setDebug(BGFX_DEBUG_NONE);
     g.mode = CharacterMode::Game;
     g.skinColor = CLR_INVALID;
+    g.skinInfusion = 0;
     g.timeDependent = false;
     g.hasParticles = false;
     g.trace.reset();
@@ -1804,7 +1808,7 @@ void tintRegions(std::vector<uint8_t>& atlas, const std::vector<detail::Region>&
 void uploadSkin(Part& part) {
     if (part.diffuse.empty()) return;
     auto atlas = part.diffuse;
-    tintRegions(atlas, part.skinRegions, g.skinColor, true);
+    detail::applySkin(atlas, part.skinRegions, g.skinColor, find_skin_infusion(g.skinInfusion));
     part.atlas[0] = uploadRgba(1024, 1024, true, kAssetSamplerFlags,
         [&](size_t level, int, int) { return level ? std::vector<uint8_t>{} : std::move(atlas); },
         part.atlas[0]);
@@ -1843,6 +1847,14 @@ void buildAtlas(Gw2Dat& dat, Part& part, const detail::Component& piece, int rac
 } // namespace
 
 COLORREF skin_color() { return g.skinColor; }
+
+uint32_t skin_infusion() { return g.skinInfusion; }
+
+void set_skin_infusion(uint32_t itemId) {
+    if (g.skinInfusion == itemId || (itemId && !find_skin_infusion(itemId))) return;
+    g.skinInfusion = itemId;
+    for (auto& [slot, part] : g.parts) uploadSkin(*part);
+}
 
 void set_skin_color(COLORREF color) {
     if (g.skinColor == color) return;

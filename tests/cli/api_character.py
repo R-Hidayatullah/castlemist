@@ -13,7 +13,7 @@ spec.loader.exec_module(api)
 with tempfile.TemporaryDirectory() as folder:
     output = Path(folder) / "character.json"
     core = {"name": "A B", "race": "Human", "gender": "Female", "guild": "private"}
-    coat = {"id": 123, "slot": "Coat", "skin": 22, "dyes": [11, None, 33, None]}
+    coat = {"id": 123, "slot": "Coat", "skin": 22, "dyes": [11, None, 33, None], "infusions": [81761]}
     tab = {"equipment": [dict(coat, bound_to="private", upgrades=[1])]}
     with patch.object(api, "private_get", side_effect=[core, tab]) as fetch:
         api.export_character("A B", "secret", output)

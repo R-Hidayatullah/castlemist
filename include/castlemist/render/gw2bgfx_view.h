@@ -130,6 +130,8 @@ Equipment equipped(Slot slot);
 /// Recolor exposed skin across the generated face and equipment atlases.
 COLORREF skin_color();
 void set_skin_color(COLORREF color);
+uint32_t skin_infusion();
+void set_skin_infusion(uint32_t itemId);
 bool can_color(Slot slot);
 unsigned dye_mask(Slot slot);
 bool has_mount_dyes();

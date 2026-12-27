@@ -223,7 +223,7 @@ std::shared_ptr<MapScene> build_map_zone_layer(const std::vector<uint8_t>& map_b
                                                const std::string& dat_path);
 
 /// @brief Add an offline homestead overlay, validating every file/base mapping.
-/// Throws on malformed or stale manifests; missing model geometry is counted.
+/// Accepts a Decorations XML (open index required) or a CMHOMESTEAD1 manifest.
 void append_homestead_preview(MapScene& scene, const std::string& dat_path,
                               uint32_t selectedBaseId, const std::filesystem::path& manifest);
 

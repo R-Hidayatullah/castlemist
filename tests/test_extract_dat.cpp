@@ -21,6 +21,7 @@
 #include "castlemist/native/cmp_decompress_method0.hpp"
 
 #include "castlemist/extract/entry_extractor.h"
+#include "castlemist/extract/homestead_preview.h"
 #include "castlemist/extract/composite.h"
 #include "castlemist/db/index_db.h"
 #include "castlemist/extract/texture_source.h"
@@ -250,6 +251,44 @@ CM_TEST(dat, terrain_scene_shares_prop_textures_and_loads_game_samplers) {
                 ++samplers;
             }
     CHECK(samplers > 0);
+}
+
+CM_TEST(dat, homestead_template_reaches_native_and_textured_map_layers) {
+    using namespace castlemist;
+    const char* path = std::getenv("GW2_TEST_HOMESTEAD");
+    const char* index = std::getenv("GW2_TEST_API_INDEX");
+    if (!path || !index) SKIP("set GW2_TEST_HOMESTEAD and GW2_TEST_API_INDEX");
+    auto& dat = shared_dat();
+    CHECK(ensure_template());
+    std::string err;
+    CHECK(db::open(std::filesystem::path(index).wstring(), err));
+    struct CloseIndex { ~CloseIndex() { db::close(); } } close_index;
+    auto preview = extract::load_homestead_preview(path);
+    CHECK(!preview.placements.empty());
+    auto row = preview.mapBaseId - 1;
+    auto entry = extract_entry_indexed_tiled(dat.file_info.file_path, dat.mft_data_list.at(row), row, true);
+    CHECK(entry.kind == PreviewKind::Map && entry.map && entry.map->deferredNativeModels);
+    auto& scene = *entry.map;
+    const auto original = scene.nativePlacements.size();
+    extract::append_homestead_preview(scene, dat.file_info.file_path, preview.mapBaseId, preview);
+    CHECK_EQ(scene.nativePlacements.size(), original + preview.placements.size());
+    CHECK_EQ(scene.homesteadDeclared, preview.placements.size());
+    for (size_t i = 0; i < preview.placements.size(); ++i) {
+        auto& placed = scene.nativePlacements.at(original + i);
+        CHECK_EQ(placed.fileId, preview.placements[i].fileId);
+        CHECK_EQ(placed.instance.layer, kHomesteadPreviewLayer);
+        CHECK_EQ(placed.instance.pos[2], preview.placements[i].instance.pos[2]);
+    }
+    std::printf("  map %u, %u placements, %u payloads\n",
+                preview.mapId, scene.homesteadDeclared, scene.homesteadPayloads);
+    // Exercise geometry decoding on a single decoration without loading
+    // hundreds of unrelated models in the legacy renderer.
+    preview.placements.resize(1);
+    MapScene textured;
+    extract::append_homestead_preview(textured, dat.file_info.file_path, preview.mapBaseId, preview);
+    CHECK_EQ(textured.homesteadLoaded, 1u);
+    CHECK_EQ(textured.instances.front().layer, kHomesteadPreviewLayer);
+    CHECK(!textured.models.front().meshes.empty());
 }
 
 CM_TEST(dat, decade_shoulders_use_default_dyes_only_on_the_diffuse_mask) {

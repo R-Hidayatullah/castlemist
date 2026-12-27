@@ -72,6 +72,7 @@ HMENU build_menu() {
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_OPEN, L"&Open .dat...");
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_OPEN_INDEX, L"Open &Index DB... (gw2index/gw2local)");
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_OPEN_LOOSE, L"Open &File... (outside a .dat)");
+    AppendMenuW(g_file_menu, MF_STRING, ID_FILE_HOMESTEAD, L"Load &Homestead template...");
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_BUILD_INDEX, L"&Build Index DB from .dat...");
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_IMPORT_API, L"Import GW2 &API dump...");
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_LOAD_TEMPLATE, L"Load Struct &JSON... (gw2_packfile.json)");
@@ -311,6 +312,7 @@ void sync_bgfx_view() {
             SetWindowTextW(g_app->hwnd_status_label,castlemist::core::from_ascii(error).c_str());
         } else {
             for (int layer : {0,1,3,4}) gw2bgfxview::set_map_layer(layer,render::layer_visible(layer));
+            if (scene.homesteadPreview) gw2bgfxview::frame_map_layer(kHomesteadPreviewLayer);
             g_app->bgfx_model_loaded=true;
             SetWindowTextW(g_app->hwnd_status_label,L"Native map: model shaders stream while rendering; ground is reconstructed.");
         }
@@ -1404,6 +1406,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             return 0;
         case ID_FILE_OPEN_LOOSE:
             do_open_loose_file(hwnd);
+            return 0;
+        case ID_FILE_HOMESTEAD:
+            do_open_homestead(hwnd);
             return 0;
         case ID_FILE_IMPORT_API:
             do_import_api(hwnd);

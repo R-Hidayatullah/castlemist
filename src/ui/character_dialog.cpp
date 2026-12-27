@@ -644,6 +644,13 @@ void selectSlot(HWND dlg, bool browse = true) {
     }
 }
 
+void syncInfusion(HWND dlg) {
+    const auto* infusion = view::find_skin_infusion(view::skin_infusion());
+    SendDlgItemMessageW(dlg, IDC_SKIN_INFUSION, CB_SETCURSEL,
+                        infusion ? 1 + (infusion - view::skinInfusions) : 0, 0);
+    EnableWindow(GetDlgItem(dlg, IDC_SKIN_INFUSION), view::character_race() >= 0);
+}
+
 bool findModels(HWND dlg, bool completed = false) {
     auto& state = editor(dlg);
     const auto input = characterLookup(query(dlg));
@@ -686,6 +693,17 @@ bool findModels(HWND dlg, bool completed = false) {
         return false;
     }
     const auto type = types[src];
+    if (type == cmap::CONTENT_TYPE_ITEM && view::find_skin_infusion(id)) {
+        if (view::character_race() < 0) {
+            status(dlg, L"Build a character first to preview skin infusions.");
+            return false;
+        }
+        view::set_skin_infusion(id);
+        syncInfusion(dlg);
+        refresh();
+        status(dlg, L"Skin infusion preview for item " + std::to_wstring(id) + L".");
+        return false; // Applied directly. There is no equipment mesh to select.
+    }
     const auto slot = selectedSlot(dlg);
     auto sameSlot = [&](Slot other) {
         return state.heroEquipmentBrowse ? hs::sameEquipmentSlot(unsigned(other),unsigned(slot)) : other==slot;
@@ -804,6 +822,7 @@ void updateCharacter(HWND dlg) {
     auto& state = editor(dlg);
     SendDlgItemMessageW(dlg, IDC_CHARACTER_MODE, CB_SETCURSEL, int(view::character_mode()), 0);
     EnableWindow(GetDlgItem(dlg, IDC_CHARACTER_MODE), view::character_race() >= 0);
+    syncInfusion(dlg);
     state.visible.clear();
     state.worn = {};
     state.wardrobe = buildWardrobe(g_app->data_gw2, g_app->api,
@@ -943,6 +962,7 @@ void importCharacter(HWND dlg) {
         if (!fitted) missing += L" " + std::wstring(slots[int(piece.slot)]) +
             L" (" + std::to_wstring(piece.skin ? piece.skin : piece.item) + L")";
     }
+    view::set_skin_infusion(character.infusion);
     updateCharacter(dlg);
     if (editor(dlg).hero) view::reset_paper_doll_view();
     SetCursor(cursor);
@@ -952,6 +972,7 @@ void importCharacter(HWND dlg) {
         std::to_wstring(pieces.size()) + L" pieces. Weapon set " + (character.secondSet ? L"B." : L"A.");
     if (!missing.empty()) report += L" Missing" + missing + L".";
     if (missingDyes) report += L" Some dye channels are unavailable.";
+    if (character.infusion) report += L" Skin infusion item " + std::to_wstring(character.infusion) + L".";
     status(dlg, report);
 }
 
@@ -984,6 +1005,9 @@ INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         initHeroArt(dlg);
         for (auto mode : {L"Full", L"Plain", L"Wireframe", L"Shader", L"Game 1:1"})
             SendDlgItemMessageW(dlg, IDC_CHARACTER_MODE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(mode));
+        SendDlgItemMessageW(dlg, IDC_SKIN_INFUSION, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"None"));
+        for (const auto& infusion : view::skinInfusions)
+            SendDlgItemMessageW(dlg, IDC_SKIN_INFUSION, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(infusion.name));
         SendDlgItemMessageW(dlg, IDC_ASSET_ID, EM_SETLIMITTEXT, 127, 0);
         for (auto name : {L"Model file", L"Skin", L"Outfit", L"Item", L"Wardrobe"})
             SendDlgItemMessageW(dlg, IDC_SOURCE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
@@ -1051,6 +1075,16 @@ INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
         switch (LOWORD(wp)) {
+        case IDC_SKIN_INFUSION:
+            if (HIWORD(wp) == CBN_SELCHANGE) {
+                auto i = SendDlgItemMessageW(dlg, IDC_SKIN_INFUSION, CB_GETCURSEL, 0, 0);
+                if (i < 0 || size_t(i) > std::size(view::skinInfusions)) break;
+                view::set_skin_infusion(i ? view::skinInfusions[i-1].items.front() : 0);
+                refresh();
+                status(dlg, i ? L"Skin preview only. Use Full or Game 1:1 to see the effect."
+                              : L"Skin infusion removed.");
+            }
+            break;
         case IDC_CHARACTER_MODE:
             if (HIWORD(wp) == CBN_SELCHANGE) {
                 const auto mode = SendDlgItemMessageW(dlg, IDC_CHARACTER_MODE, CB_GETCURSEL, 0, 0);

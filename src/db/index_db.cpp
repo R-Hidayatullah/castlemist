@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <memory>
+#include <stdexcept>
 
 namespace castlemist::db {
 namespace {
@@ -139,6 +141,53 @@ void close() {
 bool is_open() { return g_db != nullptr; }
 
 std::wstring index_path() { return g_path; }
+
+HomesteadAssets homestead_assets(uint32_t mapId) {
+    if (!g_db) throw std::runtime_error("Open the Gw2.dat index before loading a homestead XML.");
+    std::string refs;
+    if (table_has_column("api_assets", "file_id"))
+        refs = R"(SELECT type, data_id, file_id, NULL AS expected_base
+                  FROM api_assets WHERE type=30 OR (type=45 AND data_id=?1))";
+    if (g_archive_names) {
+        if (!refs.empty()) refs += " UNION ALL ";
+        refs += R"(SELECT type, data_id, file_id, base_id AS expected_base FROM recovered.refs
+                   WHERE type=30 OR (type=45 AND data_id=?1))";
+    }
+    if (refs.empty())
+        throw std::runtime_error("Import the maps and homestead/decorations API data or build gw2_names.db.");
+
+    // Join through the current index even for the matching names catalog.
+    // Decoration records also reference icons and sometimes animation files.
+    // Different file IDs can alias one entry. Match the offline resolver's
+    // deterministic choice of the lowest file ID for each distinct base.
+    const auto sql = "WITH assets AS (" + refs + R"()
+        SELECT a.type, a.data_id, min(f.file_id), f.base_id
+        FROM assets a JOIN file_ids f ON f.file_id=a.file_id
+        JOIN entries e ON e.base_id=f.base_id
+        WHERE (a.expected_base IS NULL OR a.expected_base=f.base_id)
+          AND ((a.type=45 AND e.container='mapc') OR
+               (a.type=30 AND e.container='MODL' AND EXISTS
+                (SELECT 1 FROM chunks c WHERE c.base_id=f.base_id AND c.fourcc='GEOM')))
+        GROUP BY a.type, a.data_id, f.base_id)";
+    sqlite3_stmt* raw = nullptr;
+    if (sqlite3_prepare_v2(g_db, sql.c_str(), -1, &raw, nullptr) != SQLITE_OK)
+        throw std::runtime_error(sqlite3_errmsg(g_db));
+    std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> stmt(raw, sqlite3_finalize);
+    sqlite3_bind_int64(raw, 1, mapId);
+    HomesteadAssets out;
+    int rc;
+    while ((rc = sqlite3_step(raw)) == SQLITE_ROW) {
+        auto id = sqlite3_column_int64(raw, 1);
+        auto file = sqlite3_column_int64(raw, 2);
+        auto base = sqlite3_column_int64(raw, 3);
+        if (id <= 0 || id > UINT32_MAX || file <= 0 || file > UINT32_MAX || base <= 0 || base > UINT32_MAX)
+            throw std::runtime_error("Invalid homestead reference in archive index");
+        auto& candidates = sqlite3_column_int(raw, 0) == 45 ? out.maps : out.decorations[uint32_t(id)];
+        candidates.push_back({uint32_t(file), uint32_t(base)});
+    }
+    if (rc != SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(g_db));
+    return out;
+}
 
 ApiCatalog load_api_catalog() {
     ApiCatalog catalog;

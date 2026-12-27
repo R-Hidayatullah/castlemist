@@ -52,7 +52,7 @@ const std::string& dump_dir() {
 /// @brief dump_dir() + @p name, for the one-off dump filenames below.
 std::string dump_path(const char* name) { return dump_dir() + name; }
 
-/// @brief `castlemist.exe [<Gw2.dat>] [<baseId>] [--homestead <manifest>]`
+/// @brief `castlemist.exe [<Gw2.dat>] [<baseId>] [--homestead <layout.xml|layout.scene>]`
 ///
 /// Opening a 87 GB archive through a file dialog every time gets old quickly,
 /// and a baseId on the command line means a link to an entry can be shared as
@@ -69,7 +69,18 @@ void apply_command_line(HWND hwnd) {
             // docs/research/curated-test-ids.txt are baseIds.
             wchar_t* end = nullptr;
             unsigned long base = wcstoul(argv[2], &end, 10);
-            if (end != argv[2] && base > 0) {
+            const bool hasBase = end != argv[2] && !*end && base > 0;
+            const int option = hasBase ? 3 : 2;
+            if (argc > option && wcscmp(argv[option], L"--homestead") == 0) {
+                if (argc == option + 2) {
+                    // XML resolution needs the index before the first map selection.
+                    try_autoload_index(hwnd);
+                    open_homestead(hwnd, argv[option + 1], hasBase ? uint32_t(base) : 0);
+                } else {
+                    MessageBoxW(hwnd, L"Expected --homestead followed by one quoted .xml or .scene path.",
+                                L"Homestead preview", MB_ICONWARNING);
+                }
+            } else if (hasBase) {
                 // baseId is 1-based over the MFT, so the entry is base - 1.
                 //
                 // The list is NOT told to select that row. Its rows are not MFT
@@ -78,12 +89,7 @@ void apply_command_line(HWND hwnd) {
                 // fires the list's own callback, which then races this one and
                 // wins. Loading the entry directly is unambiguous; the list
                 // simply stays where it is.
-                if (argc == 5 && wcscmp(argv[3], L"--homestead") == 0)
-                    on_entry_selected_homestead(static_cast<uint32_t>(base - 1), std::filesystem::path(argv[4]));
-                else if (argc > 3 && wcscmp(argv[3], L"--homestead") == 0)
-                    MessageBoxW(hwnd,L"Expected --homestead followed by one quoted .scene path.",L"Homestead preview",MB_ICONWARNING);
-                else
-                    on_entry_selected(static_cast<uint32_t>(base - 1));
+                on_entry_selected(static_cast<uint32_t>(base - 1));
             }
         }
     }
@@ -744,7 +750,7 @@ int run(HINSTANCE hInstance, int cmd_show) {
     // its synchronous .dat MFT load can't abort window creation and doesn't
     // interfere with the debug hooks. Exceptions are contained.
     try {
-        try_autoload_index(hwnd);
+        if (!db::is_open()) try_autoload_index(hwnd);
     } catch (const std::exception&) {
         // Fall back to manual File > Open Index DB; the app still runs.
     }

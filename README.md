@@ -73,6 +73,26 @@ The Terrain switch controls the ground and water together. See the
 [terrain notes](docs/research/gw2-terrain-heightmap.md) for supported layouts,
 measurements and visual approximations.
 
+### Homestead templates
+
+Choose **File > Load Homestead template...** and select a full-map GW2 XML
+export. The viewer opens the map from the template's `mapId`,
+frames the decorations and provides **Homestead** and **Frame layout**
+controls. Use **Full** for textured models. You can also launch it directly.
+
+```cmd
+castlemist.exe "%DAT%" --homestead "Rivendell.xml"
+```
+
+XML requires the matching archive index with the public maps and
+homestead/decorations data imported, or a matching `gw2_names.db` beside
+the index. The packfile JSON is required for map decoding. Version 1,
+type 0 layouts are supported. Signs and mannequins show the decoration model
+without custom text or character data. The static map renderer skips
+particle-only decorations such as the Djinn Launching Device. See the
+[layout notes](docs/research/homestead-layout.md) for details and the older
+`.scene` workflow.
+
 ### More archive and loose-file previews
 
 Open an archive entry or choose **File > Open File** for an exported asset.
@@ -235,9 +255,11 @@ default skin. Each dye ID uses that rig's skin channel and material. Null
 channels preserve their positions. Missing pieces or dye data are reported
 in the editor. Resetting a custom swatch restores the imported shade.
 
-The rig uses the editor's default face and body. Exact facial sliders,
-hairstyles, outfit visibility, separate fashion templates and infusion effects
-are outside this import. Only appearances with a matching local model and
+The first supported cosmetic infusion on active land equipment, including
+trinkets, is selected automatically. Re-export older files to include
+`infusions`. The rig uses the editor's default face and body. Exact facial
+sliders, hairstyles, outfit visibility and separate fashion templates are
+outside this import. Only appearances with a matching local model and
 supported dye masks can be reproduced.
 
 ## Character creator
@@ -259,6 +281,11 @@ without a public name keep their component name and model ID. Open
 Choose **Whole piece** or a dye channel, then a swatch or **Custom...**.
 **Reset** restores the selected channel or the entire piece. A different
 skin starts with its own defaults. Skin tone has a separate color row.
+In **Editor tools**, choose **Skin infusion** for a preview of 14 cosmetic
+effects including both Celestial variants. You can also pick **Item**, enter
+an infusion ID such as `81761` and click **Find**. **None** restores the chosen tone.
+These are static color and texture approximations on exposed skin in textured
+views. Particle auras, armor effects and infusion stacking are unsupported.
 For mounts, select the model in **Game 1:1** and click **Mount dyes...**.
 Choose **All channels** or an individual channel. Changes are preview-only.
 
