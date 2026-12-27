@@ -81,14 +81,36 @@ void fit_view() {
     InvalidateRect(g_app->hwnd_preview, nullptr, FALSE);
 }
 
+GamePreviewTarget game_preview_target() {
+    if (!g_app) return GamePreviewTarget::None;
+    const bool content = g_app->current_entry.kind == PreviewKind::Content;
+    const auto& entry = content ? g_app->content_sub : g_app->current_entry;
+    const uint32_t row = content ? g_app->content_sub_mft_index : g_app->current_mft_index;
+    const bool model = g_app->has_loaded_entry && (!content || g_app->content_sub_loaded) &&
+                       entry.kind == PreviewKind::Model && entry.model &&
+                       row < g_app->data_gw2.mft_data_list.size();
+    return choose_game_preview_target(g_app->character_preview,
+                                      !content && render::scene_shown(), model);
+}
+
+void leave_archive_bgfx() {
+    if (!g_app || !g_app->bgfx_view_active) return;
+    close_character_dialog();
+    g_app->bgfx_view_active = false;
+    if (g_app->hwnd_mode_gw2bgfx)
+        SendMessageW(g_app->hwnd_mode_gw2bgfx, BM_SETCHECK, BST_UNCHECKED, 0);
+}
+
 // Lazily extract + build the real game (bgfx DXBC) shaders for the current map
 // scene the first time the map "Shader" mode is picked. Kept out of the initial
 // map load (which stays prop-only fast); done here on demand with a wait cursor.
 void ensure_map_game_materials() {
-    if (g_app == nullptr || !castlemist::render::scene_active()) return;
+    if (g_app == nullptr || !castlemist::render::scene_shown()) return;
     if (castlemist::render::scene_game_ready()) return;
     if (!g_app->current_entry.map) return;
     MapScene& ms = *g_app->current_entry.map;
+    SetWindowTextW(g_app->hwnd_status_label, L"Building map game shaders...");
+    UpdateWindow(g_app->hwnd_status_label);
     HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
     if (augment_map_scene_game(ms, g_app->data_gw2.file_info.file_path))
         castlemist::render::build_scene_game_materials(ms.models);
@@ -152,21 +174,18 @@ void set_model_mode(castlemist::render::RenderMode mode) {
     }
     if (mode == castlemist::render::RenderMode::MapFly && !castlemist::render::fly_ready())
         mode = castlemist::render::RenderMode::Full;
+    const bool wasFly = fly_view_active();
+    const bool wasMapShader = g_app->model_mode == render::RenderMode::GameShader && render::scene_shown();
     g_app->model_mode = mode;
     // Full / Plain / Wireframe / Shader all belong to the Direct3D 11 renderer,
     // so picking one has to bring its surface back. Without this the mode did
     // change underneath, but the "Game 1:1" bgfx surface stayed on top of it
     // and nothing appeared to happen -- the buttons looked dead.
-    if (g_app->bgfx_view_active) {
-        close_character_dialog();
-        g_app->bgfx_view_active = false;
-        if (g_app->hwnd_mode_gw2bgfx != nullptr)
-            SendMessageW(g_app->hwnd_mode_gw2bgfx, BM_SETCHECK, BST_UNCHECKED, 0);
-        relayout();
-    }
-    // The map scene needs its game materials built before GameShader can draw.
-    if (mode == castlemist::render::RenderMode::GameShader && castlemist::render::scene_active())
-        ensure_map_game_materials();
+    const bool wasBgfx = g_app->bgfx_view_active;
+    leave_archive_bgfx();
+    // A retained map is not the active surface while previewing a model.
+    const bool mapShader = mode == render::RenderMode::GameShader && render::scene_shown();
+    if (mapShader) ensure_map_game_materials();
     // The fly view is a map view: selecting it brings the map back to the surface
     // even if a model preview had taken it.
     if (mode == castlemist::render::RenderMode::MapFly && castlemist::render::scene_active()) {
@@ -176,7 +195,13 @@ void set_model_mode(castlemist::render::RenderMode mode) {
     }
     castlemist::render::set_mode(mode);
     update_fly_timer();
+    if (wasBgfx || wasFly != fly_view_active() || mode == render::RenderMode::MapFly)
+        relayout();
     InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
+    if (mapShader) SetWindowTextW(g_app->hwnd_status_label,
+        render::scene_game_ready() ? L"Map shaders: game prop shaders + reconstruction fallback."
+                                   : L"Map shaders unavailable; using reconstructed materials.");
+    else if (wasMapShader) SetWindowTextW(g_app->hwnd_status_label, L"Ready");
 }
 
 void reset_model_view() {

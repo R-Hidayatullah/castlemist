@@ -290,6 +290,7 @@ void sync_bgfx_view() {
     if (g_app == nullptr || !castlemist::gw2bgfxview::available()) return;
     if (!g_app->bgfx_view_active || g_app->hwnd_model_bgfx == nullptr) return;
     if (g_app->bgfx_model_loaded || g_app->character_preview) return;
+    if (game_preview_target() != GamePreviewTarget::ArchiveModel) return;
 
     if (!castlemist::gw2bgfxview::initialize(g_app->hwnd_model_bgfx)) {
         SetWindowTextW(g_app->hwnd_text_preview,
@@ -1523,6 +1524,20 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             open_character_dialog(LOWORD(wparam) == ID_TOOLS_CHARACTER);
             return 0;
         case ID_MODE_GW2BGFX: {
+            // A stale command (keyboard/menu or a queued click) cannot switch
+            // a map to the model-only bgfx window. Use the map shader path.
+            const auto target = game_preview_target();
+            if (target == GamePreviewTarget::MapScene) {
+                SendMessageW(g_app->hwnd_mode_gw2bgfx, BM_SETCHECK, BST_UNCHECKED, 0);
+                set_model_mode(render::RenderMode::GameShader);
+                return 0;
+            }
+            if (!supports_bgfx(target)) {
+                SendMessageW(g_app->hwnd_mode_gw2bgfx, BM_SETCHECK, BST_UNCHECKED, 0);
+                leave_archive_bgfx();
+                relayout();
+                return 0;
+            }
             // Swap which surface is on screen. Nothing about the D3D11 renderer
             // changes -- it keeps its model, its camera and its mode, so
             // toggling back lands exactly where it was left.
@@ -1582,6 +1597,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             // nothing is re-extracted or re-uploaded either way.
             bool on = SendMessageW(g_app->hwnd_show_map, BM_GETCHECK, 0, 0) == BST_CHECKED;
             castlemist::render::set_scene_shown(on);
+            if (castlemist::render::scene_shown()) leave_archive_bgfx();
             update_fly_timer();
             relayout();
             InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
@@ -1589,7 +1605,6 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         }
         case ID_MODE_FLY:
             set_model_mode(castlemist::render::RenderMode::MapFly);
-            relayout();
             return 0;
         case ID_LAYER_ZONE: {
             bool on = SendMessageW(g_app->hwnd_layer_zone, BM_GETCHECK, 0, 0) == BST_CHECKED;

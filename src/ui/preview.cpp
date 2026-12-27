@@ -314,6 +314,8 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
         }
         break;
     case PreviewKind::Map:
+        leave_archive_bgfx();
+        g_app->bgfx_model_loaded = false;
         castlemist::gfx::clear_texture();
         if (g_app->current_entry.map) {
             const MapScene& ms = *g_app->current_entry.map;

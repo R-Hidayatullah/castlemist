@@ -114,7 +114,17 @@ void layout_children(int client_w, int client_h) {
     // the pane when it is toggled on, otherwise the Direct3D 11 renderer keeps
     // it. Neither is destroyed, so switching back restores the other view's
     // camera and model untouched.
-    const bool use_bgfx = character || (show_model && g_app->bgfx_view_active && g_app->hwnd_model_bgfx != nullptr);
+    const auto game_target = game_preview_target();
+    const bool map_surface = show_model && game_target == GamePreviewTarget::MapScene;
+    const bool show_game_button = g_app->hwnd_mode_gw2bgfx &&
+                                  (character || (show_model && supports_bgfx(game_target)));
+    // A map must never be covered by the single-model bgfx surface, including
+    // when a previous archive preview left the toggle checked.
+    if (map_surface && g_app->bgfx_view_active) {
+        leave_archive_bgfx();
+        update_fly_timer();
+    }
+    const bool use_bgfx = character || (show_game_button && g_app->bgfx_view_active && g_app->hwnd_model_bgfx != nullptr);
     ShowWindow(g_app->hwnd_model, (show_model && !use_bgfx) ? SW_SHOW : SW_HIDE);
     if (g_app->hwnd_model_bgfx != nullptr && !g_app->hero_panel)
         ShowWindow(g_app->hwnd_model_bgfx, use_bgfx ? SW_SHOW : SW_HIDE);
@@ -150,10 +160,11 @@ void layout_children(int client_w, int client_h) {
     // "Shader" (real DXBC) mode now applies to the map scene too (lazily builds
     // the game materials on first use), so show it for any 3D model surface.
     ShowWindow(g_app->hwnd_mode_shader, show_model ? SW_SHOW : SW_HIDE);
+    SetWindowTextW(g_app->hwnd_mode_shader, map_surface ? L"Map shaders" : L"Shader");
     // "Fly" is a map-only view: it needs a scene to fly through.
     ShowWindow(g_app->hwnd_mode_fly, show_map ? SW_SHOW : SW_HIDE);
     if (g_app->hwnd_mode_gw2bgfx != nullptr)
-        ShowWindow(g_app->hwnd_mode_gw2bgfx, (show_model || character) ? SW_SHOW : SW_HIDE);
+        ShowWindow(g_app->hwnd_mode_gw2bgfx, show_game_button ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_model_reset, (show_model || character) ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_skel_toggle, (show_model && !show_map) ? SW_SHOW : SW_HIDE);
     bool show_anim = show_model && !show_map && castlemist::render::has_skeleton() &&
@@ -348,9 +359,9 @@ void layout_children(int client_w, int client_h) {
                 tb.push_back({g_app->hwnd_mode_full, kButtonW, kButtonH, 0});
                 tb.push_back({g_app->hwnd_mode_plain, kButtonW, kButtonH, 0});
                 tb.push_back({g_app->hwnd_mode_wire, kButtonW, kButtonH, 0});
-                tb.push_back({g_app->hwnd_mode_shader, kButtonW, kButtonH, 0});
+                tb.push_back({g_app->hwnd_mode_shader, map_surface ? 92 : kButtonW, kButtonH, 0});
                 if (show_map) tb.push_back({g_app->hwnd_mode_fly, kButtonW, kButtonH, 0});
-                if (g_app->hwnd_mode_gw2bgfx)
+                if (show_game_button)
                     tb.push_back({g_app->hwnd_mode_gw2bgfx, 72, kButtonH, 0});
             }
             if (g_app->hwnd_character && !show_map && !content_mode)

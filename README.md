@@ -65,6 +65,10 @@ default material permutation or emitter list. Those columns and
 drag to look around and scroll to change speed. The terrain appears first
 with neutral shading while visible PIMG pages and material textures load.
 Fly uses shaded, instanced props. Choose Full to see textured props in orbit.
+Choose **Map shaders** to load the game DXBC prop materials where supported;
+terrain and unsupported materials use the reconstructed renderer. The separate
+**Game 1:1** bgfx surface is only for individual archive models and characters,
+not mapc scenes.
 The Terrain switch controls the ground and water together. See the
 [terrain notes](docs/research/gw2-terrain-heightmap.md) for supported layouts,
 measurements and visual approximations.

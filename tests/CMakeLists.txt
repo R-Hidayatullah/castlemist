@@ -136,6 +136,6 @@ if (NOT CASTLEMIST_SHARED_LAYERS)
 endif()
 
 castlemist_add_test(ui
-    SOURCES test_ui_layout.cpp test_ui_hero_art.cpp test_ui_hero_surface.cpp
+    SOURCES test_ui_layout.cpp test_ui_hero_art.cpp test_ui_hero_surface.cpp test_ui_preview_route.cpp
     DEPS    castlemist::ui
     PRIVATE_HEADERS "${PROJECT_SOURCE_DIR}/src/ui")

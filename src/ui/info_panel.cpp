@@ -365,6 +365,8 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
             text += L"Terrain material patches: " + std::to_wstring(materialCount) + L"/" +
                     std::to_wstring(map.terrain->chunks.size()) + L"\r\n";
         }
+        text += L"Map shaders: native prop DXBC where available; terrain/fallback reconstructed.\r\n";
+        text += L"Game 1:1: individual model / character only.\r\n";
         text += L"Fly path: " + std::wstring(render::fly_ready() ? L"available" : L"unavailable (Full fallback)") + L"\r\n";
         if (map.homesteadPreview) {
             text += L"Homestead: " + std::to_wstring(map.homesteadLoaded) + L"/" + std::to_wstring(map.homesteadDeclared) + L" CPU placements\r\n";

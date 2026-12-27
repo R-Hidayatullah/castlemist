@@ -35,6 +35,7 @@
 #include "castlemist/native/BinaryParser.h"
 #include "castlemist/ui/hexview.h"
 #include "castlemist/ui/info_panel.h"
+#include "preview_route.h"
 #include "castlemist/ui/mft_listview.h"
 #include "castlemist/ui/splitter.h"
 #include "castlemist/ui/struct_tree.h"
@@ -582,6 +583,8 @@ void zoom_by(float factor);
 void rotate_90();
 void fit_view();
 void ensure_map_game_materials();
+GamePreviewTarget game_preview_target();
+void leave_archive_bgfx();
 void set_model_mode(castlemist::render::RenderMode mode);
 void reset_model_view();
 void update_gizmo_readout();
