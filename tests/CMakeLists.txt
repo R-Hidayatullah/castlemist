@@ -111,6 +111,7 @@ castlemist_add_test(media
 castlemist_add_test(extract
     SOURCES test_extract_classify.cpp test_asset_formats.cpp
             test_extract_summary.cpp test_extract_pimg.cpp test_extract_terrain.cpp
+            test_homestead_preview.cpp
     DEPS    castlemist::extract
     PRIVATE_HEADERS "${PROJECT_SOURCE_DIR}/src/extract")
 

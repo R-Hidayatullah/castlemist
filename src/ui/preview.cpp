@@ -10,6 +10,7 @@
 #include <cwchar>
 #include <cstdio>
 #include <thread>
+#include <stdexcept>
 
 #include "castlemist/format/strs_keys.h"
 #include "castlemist/format/strs_view.h"
@@ -442,6 +443,10 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
 }
 
 void on_entry_selected(uint32_t mft_index) {
+    on_entry_selected_homestead(mft_index, {});
+}
+
+void on_entry_selected_homestead(uint32_t mft_index, std::filesystem::path manifest) {
     if (g_app == nullptr || mft_index >= g_app->data_gw2.mft_data_list.size()) {
         return;
     }
@@ -451,7 +456,7 @@ void on_entry_selected(uint32_t mft_index) {
     // flight (has_loaded_entry flips true only once it completes). Re-clicking a
     // row that has already finished loading still reloads it, which is the point
     // of also listening to NM_CLICK/NM_DBLCLK.
-    if (g_app->request_generation != 0 && mft_index == g_app->current_mft_index && !g_app->has_loaded_entry) {
+    if (manifest.empty() && g_app->request_generation != 0 && mft_index == g_app->current_mft_index && !g_app->has_loaded_entry) {
         return;
     }
 
@@ -488,7 +493,7 @@ void on_entry_selected(uint32_t mft_index) {
     // extract_entry, copies of everything else), so it's safe to just detach
     // and let stale results be discarded by generation number when they
     // arrive -- no thread ever needs to be waited on or interrupted.
-    std::thread([hwnd_main, generation, mft_index, file_path = std::move(file_path), entry_copy]() {
+    std::thread([hwnd_main, generation, mft_index, file_path = std::move(file_path), entry_copy, manifest = std::move(manifest)]() {
         auto result = std::make_unique<ExtractResult>();
         result->generation = generation;
         result->mft_index = mft_index;
@@ -497,6 +502,11 @@ void on_entry_selected(uint32_t mft_index) {
             // gw2index DB (base_id = mft_index + 1) for this entry's real
             // type/container/chunks before falling back to byte-sniffing.
             result->entry = extract_entry_indexed_tiled(file_path, entry_copy, mft_index);
+            if (!manifest.empty()) {
+                if (result->entry.kind != PreviewKind::Map || !result->entry.map)
+                    throw std::runtime_error("Homestead preview requires a decoded map scene");
+                append_homestead_preview(*result->entry.map, file_path, mft_index + 1, manifest);
+            }
             result->success = true;
         } catch (const std::exception& e) {
             result->success = false;

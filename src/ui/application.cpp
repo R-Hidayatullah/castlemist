@@ -52,7 +52,7 @@ const std::string& dump_dir() {
 /// @brief dump_dir() + @p name, for the one-off dump filenames below.
 std::string dump_path(const char* name) { return dump_dir() + name; }
 
-/// @brief `castlemist.exe [<Gw2.dat>] [<baseId>]`
+/// @brief `castlemist.exe [<Gw2.dat>] [<baseId>] [--homestead <manifest>]`
 ///
 /// Opening a 87 GB archive through a file dialog every time gets old quickly,
 /// and a baseId on the command line means a link to an entry can be shared as
@@ -78,7 +78,10 @@ void apply_command_line(HWND hwnd) {
                 // fires the list's own callback, which then races this one and
                 // wins. Loading the entry directly is unambiguous; the list
                 // simply stays where it is.
-                on_entry_selected(static_cast<uint32_t>(base - 1));
+                if (argc == 5 && wcscmp(argv[3], L"--homestead") == 0)
+                    on_entry_selected_homestead(static_cast<uint32_t>(base - 1), std::filesystem::path(argv[4]));
+                else
+                    on_entry_selected(static_cast<uint32_t>(base - 1));
             }
         }
     }

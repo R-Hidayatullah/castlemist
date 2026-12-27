@@ -430,6 +430,11 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
             swprintf(mb, 256, L"Placed props: %u\r\nUnique models loaded: %u\r\nInstances rendered: %zu\r\n",
                      entry.map->totalProps, entry.map->loadedModels, entry.map->instances.size());
             text += mb;
+            if (entry.map->homesteadPreview) {
+                swprintf(mb, 256, L"Homestead: %u/%u placements loaded\r\nPayloads not rendered: %u\r\nProvisional rotation convention; static map model cap unchanged.\r\n",
+                         entry.map->homesteadLoaded, entry.map->homesteadDeclared, entry.map->homesteadPayloads);
+                text += mb;
+            }
             if (const auto& t = entry.map->terrain) {
                 swprintf(mb, 256, L"Terrain: %zu chunks, %u x %u tiles\r\n",
                          t->chunks.size(), t->width-1, t->height-1);

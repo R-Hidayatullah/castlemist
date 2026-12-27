@@ -7,6 +7,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <fstream>
+#include <unordered_set>
+
+#include "castlemist/extract/homestead_preview.h"
 #include <unordered_map>
 
 #include "castlemist/format/struct_template.h"
@@ -236,6 +240,43 @@ std::shared_ptr<MapScene> build_map_zone_layer(const std::vector<uint8_t>& map_b
     scene->loadedModels = static_cast<uint32_t>(scene->models.size());
     if (scene->instances.empty()) return nullptr;
     return scene;
+}
+
+void append_homestead_preview(MapScene& scene, const std::string& dat_path,
+                              uint32_t selectedBaseId, const std::filesystem::path& manifest) {
+    if (scene.homesteadPreview || scene.modelFileIds.size() != scene.models.size())
+        throw std::runtime_error("Invalid or already augmented map scene");
+    if (std::filesystem::file_size(manifest) > 16 * 1024 * 1024)
+        throw std::runtime_error("Homestead preview exceeds 16 MiB");
+    std::ifstream input(manifest);
+    if (!input) throw std::runtime_error("Cannot open homestead preview manifest");
+    auto preview = read_homestead_preview(input);
+    if (preview.mapBaseId != selectedBaseId)
+        throw std::runtime_error("Homestead preview is for a different map base ID");
+    auto tpl = castlemist::tpl::get();
+    if (!tpl) throw std::runtime_error("Load the current packfile template first");
+    Gw2Dat dat;
+    load_dat_file(dat, dat_path);
+    if (get_by_base_id(dat, preview.mapFileId) != selectedBaseId)
+        throw std::runtime_error("Homestead map file/base mapping has changed");
+    std::unordered_set<uint32_t> seen;
+    for (auto fid : scene.modelFileIds) if (fid) seen.insert(fid);
+    std::vector<uint32_t> newIds;
+    for (const auto& p : preview.placements) {
+        if (get_by_base_id(dat, p.fileId) != p.baseId)
+            throw std::runtime_error("Homestead model file/base mapping has changed: " + std::to_string(p.fileId));
+        if (seen.insert(p.fileId).second) newIds.push_back(p.fileId);
+    }
+    // Independent of the normal static-map cap; use the same model/material path.
+    auto loaded = load_static_props(newIds, dat, *tpl);
+    for (size_t i = 0; i < newIds.size(); ++i) {
+        if (!loaded[i] || loaded[i]->meshes.empty()) continue;
+        scene.models.push_back(std::move(*loaded[i]));
+        scene.modelFileIds.push_back(newIds[i]);
+        ++scene.loadedModels;
+    }
+    if (!newIds.empty()) scene.gameMaterialsLoaded = false;
+    append_homestead_instances(scene, preview);
 }
 
 bool augment_map_scene_game(MapScene& scene, const std::string& dat_path) {

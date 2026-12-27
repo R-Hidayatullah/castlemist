@@ -367,13 +367,51 @@ def resolve(layout, dbpath, namespath=None):
         con.close()
 
 
+def preview_manifest(layout, report, map_file_id, map_base_id):
+    """Internal Castlemist scene transport; never used as game XML."""
+    map_id = uint(layout['attributes'].get('mapId'), 'mapId')
+    map_file_id = uint(map_file_id, 'mapFileId')
+    map_base_id = uint(map_base_id, 'mapBaseId')
+    if not (map_id and map_file_id and map_base_id):
+        raise ValueError('Map identifiers must be nonzero')
+    if layout['attributes'].get('type', '0') != '0':
+        raise ValueError('Only full-map type 0 layouts are supported for preview')
+    if len(layout['props']) > 10000:
+        raise ValueError('Preview exceeds local 10000-placement limit')
+    expected = counts(layout)
+    resolved = {}
+    for row in report['decorations']:
+        i = uint(row['id'], 'decorationId')
+        if i not in expected or i in resolved or row['count'] != expected[i]:
+            raise ValueError('Resolver report does not match layout IDs/counts')
+        candidates = [(uint(c['fileId'], 'fileId'), uint(c['baseId'], 'baseId'))
+                      for c in row['candidates']]
+        if (row['status'] != 'unique-base-candidate' or not candidates or
+                len({b for _, b in candidates}) != 1 or not all(f and b for f, b in candidates)):
+            raise ValueError(f'Decoration {i} has no unique model base candidate')
+        # Different File IDs may alias the same archive entry. Choose deterministically.
+        resolved[i] = min(candidates)
+    if set(resolved) != set(expected):
+        raise ValueError('Resolver report does not cover every decoration ID')
+    rows = [f'CMHOMESTEAD1 {map_id} {map_file_id} {map_base_id} {len(layout["props"])}']
+    for p in layout['props']:
+        fid, base = resolved[p['id']]
+        scale = number_text(p.get('scl', '1'), 'scl')
+        if decimal(scale, 'scl') <= 0:
+            raise ValueError('Preview scale must be positive')
+        transform = vector(p['pos'], 'pos') + vector(p['rot'], 'rot') + [scale]
+        rows.append(' '.join([str(p['id']), str(fid), str(base), *transform,
+                              '1' if p.get('childrenXml') else '0']))
+    return '\n'.join(rows) + '\n'
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest='command', required=True)
-    for name in ('inspect','decode','encode','translate','resolve','payloads'):
+    for name in ('inspect','decode','encode','translate','resolve','payloads','scene'):
         p=sub.add_parser(name)
         p.add_argument('input', type=Path)
-        if name in ('decode','encode','translate'):
+        if name in ('decode','encode','translate','scene'):
             p.add_argument('--out',type=Path,required=True)
             p.add_argument('--force',action='store_true',help='replace an existing output (never the input)')
         else:
@@ -381,6 +419,10 @@ def main(argv=None):
         if name=='translate':
             p.add_argument('--delta',nargs=3,required=True,metavar=('X','Y','Z'))
             p.add_argument('--snap-position',action='store_true',help='snap new positions to the observed 1/256 grid')
+        elif name=='scene':
+            p.add_argument('--models', type=Path, required=True)
+            p.add_argument('--map-file-id', type=int, required=True)
+            p.add_argument('--map-base-id', type=int, required=True)
         elif name=='resolve':
             p.add_argument('--index',type=Path,required=True)
             p.add_argument('--names',type=Path,help='matching gw2names catalog (optional; does not require API import)')
@@ -393,6 +435,12 @@ def main(argv=None):
             layout=load(args.input)
             if args.command=='decode':
                 save(args.out,dump_json(layout),args.input,args.force)
+            elif args.command=='scene':
+                report = json.loads(read_text(args.models))
+                manifest = preview_manifest(layout, report, args.map_file_id, args.map_base_id)
+                if args.out.resolve() == args.models.resolve():
+                    raise ValueError('Refusing to overwrite resolver report')
+                save(args.out, manifest, args.input, args.force)
             elif args.command=='translate':
                 save(args.out,encode(translate(layout,args.delta,args.snap_position)),args.input,args.force)
             else:
@@ -403,7 +451,7 @@ def main(argv=None):
                     save(args.out,text,args.input)
                 else:
                     print(text,end='')
-    except (OSError,ValueError,ET.ParseError,sqlite3.Error,InvalidOperation,OverflowError) as exc:
+    except (OSError,ValueError,ET.ParseError,sqlite3.Error,InvalidOperation,OverflowError,KeyError,TypeError) as exc:
         parser.exit(2,f'error: {exc}\n')
     return 0
 

@@ -653,6 +653,7 @@ void populate_struct_tree();
 void populate_struct_tree_if_visible();
 void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry);
 void on_entry_selected(uint32_t mft_index);
+void on_entry_selected_homestead(uint32_t mft_index, std::filesystem::path manifest);
 
 // ---- file_ops.cpp -- open, export, load template/keys, search and filters
 bool load_dat_path(HWND hwnd, const wchar_t* path);

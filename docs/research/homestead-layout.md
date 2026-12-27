@@ -133,3 +133,36 @@ translation, candidate ambiguity, legacy endpoint diagnostics, catalog provenanc
 layouts passed semantic XML -> JSON -> XML round-trip, including all 22
 payloads. Retail index resolution and in-game import have not been tested.
 No C++ renderer changes, no dynamic packfile JSON changes, no DAT changes.
+
+## Offline scene preview (experimental)
+
+After `resolve` returns a unique base candidate for every decoration, build a
+Castlemist-only scene manifest using the native map File ID and Base ID. For
+Comosus Isle (map 1596), the tested archive maps File ID 3718508 to Base ID
+215852:
+
+```cmd
+python tools\gw2_homestead.py scene Rivendell.xml --models rivendell-models-v2.json --map-file-id 3718508 --map-base-id 215852 --out rivendell-preview.scene
+castlemist.exe "%DAT%" 215852 --homestead rivendell-preview.scene
+```
+
+The new `scene` command preserves placement order and the original numeric
+strings. It rejects missing or ambiguous decoration mappings, mismatched
+counts, nonpositive scale and non-full-map layouts. The internal ASCII
+manifest (`CMHOMESTEAD1`) is *not* a game XML import format. The XML remains the
+source of truth, including the nested payload data. The manifest only marks
+whether a placement has a payload; it does not render it. The GUI validates all
+File ID/Base ID pairs against the open archive before appending placements.
+Rebuild the manifest if the archive mapping changes. Use the current client
+packfile JSON and an up-to-date index.
+
+The map loader reuses already loaded prop models and loads missing decoration
+models independently of the 600-static-model cap. Geometry load failures are
+reflected in the displayed homestead placement counts. The base map still uses
+its existing cap and vegetation toggle; this is not a complete recreation of
+the island. The overlay shares the normal props layer and map transform helper.
+The transform convention is provisional for homesteads. This is a read-only
+startup preview, not an interactive editor: reselecting the map or switching
+archives reloads the normal map without the overlay. It does not upload data to
+the game or modify Gw2.dat. The native mannequin and text payloads are not
+reconstructed. Visual parity must be tested on Windows with the real archive.

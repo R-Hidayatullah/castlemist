@@ -127,6 +127,21 @@ class HomesteadTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'does not match'):
                 h.resolve(self.layout(),db,names)
 
+    def test_preview_manifest_preserves_transform_and_rejects_ambiguity(self):
+        d = self.layout()
+        d['props'][0]['childrenXml'] = ['<payload pt="1" v="1">hello</payload>']
+        report = {'decorations': [{'id':959,'count':2,'status':'unique-base-candidate',
+                                  'candidates':[{'fileId':100,'baseId':11}]}]}
+        rows = h.preview_manifest(d, report, 3718508, 215852).splitlines()
+        self.assertEqual(rows[0], 'CMHOMESTEAD1 1596 3718508 215852 2')
+        self.assertEqual(rows[1], '959 100 11 9033.757812 7811.808594 -85.171875 1.055379 4.712389 4.724661 1.000000 1')
+        self.assertEqual(rows[2].split()[-2:], ['1','0'])
+        report['decorations'][0]['candidates'].append({'fileId':101,'baseId':12})
+        with self.assertRaises(ValueError): h.preview_manifest(d, report, 3718508, 215852)
+        report['decorations'][0]['candidates'].pop()
+        report['decorations'][0]['count'] = 1
+        with self.assertRaises(ValueError): h.preview_manifest(d, report, 3718508, 215852)
+
     def test_output_is_not_overwritten(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'input.xml'; path.write_text(XML)

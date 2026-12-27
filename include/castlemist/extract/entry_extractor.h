@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -220,6 +221,11 @@ bool texture_full_res();              ///< Current preference.
 /// @return null when the map has no zone models.
 std::shared_ptr<MapScene> build_map_zone_layer(const std::vector<uint8_t>& map_bytes,
                                                const std::string& dat_path);
+
+/// @brief Add an offline homestead overlay, validating every file/base mapping.
+/// Throws on malformed or stale manifests; missing model geometry is counted.
+void append_homestead_preview(MapScene& scene, const std::string& dat_path,
+                              uint32_t selectedBaseId, const std::filesystem::path& manifest);
 
 /// @brief Lazily extract the real game (bgfx DXBC) shaders for a built map scene, in place.
 ///

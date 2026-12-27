@@ -54,6 +54,8 @@ struct MapScene {
     uint32_t totalProps = 0;              ///< Props the map declared (may exceed instances).
     uint32_t loadedModels = 0;            ///< Models actually loaded.
     bool gameMaterialsLoaded = false;     ///< True once `models[]` carry game (DXBC) shaders.
+    bool homesteadPreview = false;        ///< Optional offline decoration overlay.
+    uint32_t homesteadDeclared = 0, homesteadLoaded = 0, homesteadPayloads = 0;
     MapEnvRig env;                        ///< The map's real environment lighting.
 };
 
