@@ -29,6 +29,7 @@ void fill_star_preview(ExtractedEntry& out) {
         uint32_t count = r.u32(p + 4);
         size_t stars = r.deref(p + 8), file = p + 8 + h.pointer_size, atlas = r.deref(file);
         if (!std::isfinite(scale) || (count && (stars < p || stars > end || count > (end - stars) / 24)) ||
+            (r.sptr(file) != 0 && !atlas) || // invalid non-null pointer, not an absent atlas
             (atlas && (atlas < p || atlas > end - 4))) return;
         out.text_preview = L"STAR sky chart  |  " + std::to_wstring(count) + L" stars\r\nAtlas file ID: " +
                            std::to_wstring(r.fileref(file)) + L"    Scale: " + std::to_wstring(scale) + L"\r\n";

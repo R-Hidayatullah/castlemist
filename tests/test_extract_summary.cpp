@@ -281,6 +281,7 @@ CM_TEST(star, bounds_checked_sky_chart_and_atlas) {
         f[36 + ptr] = 100;
         CHECK_FALSE(extract_loose_file(f, "").is_image);
         f[36 + ptr] = 0;
+        CHECK(extract_loose_file(f, "").is_image); // null atlas is allowed
         f[32] = 2; // second star runs off the end of the chunk
         f.resize(128);
         CHECK_FALSE(extract_loose_file(f, "").is_image);

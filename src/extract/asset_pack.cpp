@@ -5,6 +5,7 @@
 #include "asset_layout.h"
 #include "castlemist/format/struct_template.h"
 #include "castlemist/native/packfile_schema.hpp"
+#include "castlemist/native/packfile_wire.hpp"
 #include "castlemist/core/packfile.h"
 #include "castlemist/native/cmp_decompress_method0.hpp"
 
@@ -405,9 +406,10 @@ static bool preview(ExtractedEntry& entry, const nlohmann::json* doc, bool auto_
     core::PackfileHeader h;
     if (!core::read_header(d, h)) return false;
     if (std::memcmp(h.container, "MODL", 4) == 0) {
-        const core::Bytes b(d);
-        const size_t pos = h.header_size;
-        if (!b.match(pos, "ANIM", 4) || pos + 8 + b.u32(pos + 4) != d.size()) return false;
+        // An empty GEOM chunk does not make an animation-only file a model.
+        // Use the same checked wire traversal as the other PF consumers.
+        constexpr uint32_t anim = 0x4D494E41; // ANIM, little-endian
+        if (!pfwire::is_single_payload_chunk(d, anim)) return false;
     }
     for (const auto& handler : handlers) {
         if (std::memcmp(h.container, handler.container, 4)) continue;

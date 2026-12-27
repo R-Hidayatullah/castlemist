@@ -292,7 +292,10 @@ CM_TEST(asset_pack, anim_clip_uses_the_inner_blob_as_the_name_base) {
     CHECK(clip.text_preview.find(L"Track groups: 3") != std::wstring::npos);
     put(d, 48, 28);
     CHECK(extract_loose_file(d, "").text_preview.find(L"malformed") != std::wstring::npos);
-    const auto more = pack("MODL", "GEOM", 0, 0);
+    const auto empty = pack("MODL", "GEOM", 0, 0);
+    d.insert(d.end(), empty.begin() + 12, empty.end());
+    CHECK(extract_loose_file(d, "").kind == PreviewKind::Text);
+    const auto more = pack("MODL", "GEOM", 0, 4);
     d.insert(d.end(), more.begin() + 12, more.end());
     CHECK(extract_loose_file(d, "").kind == PreviewKind::Model);
 }

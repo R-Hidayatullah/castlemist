@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 // Shared fixed PF envelope, independent of versioned chunk schema JSON.
 namespace castlemist::pfwire {
@@ -29,6 +30,14 @@ inline uint16_t u16(std::span<const uint8_t> b, size_t p) noexcept {
 }
 inline uint32_t u32(std::span<const uint8_t> b, size_t p) noexcept {
     return uint32_t(u16(b, p)) | (uint32_t(u16(b, p + 2)) << 16);
+}
+// Schema keys use textual FourCC names, not four-byte binary strings. In
+// particular trn\0 must resolve to "trn", while all four letters of GEOM
+// are significant. Preserve spaces and case.
+inline std::string_view tag_name(std::span<const uint8_t> b, size_t p) noexcept {
+    if (p > b.size() || b.size() - p < 4) return {};
+    std::string_view tag(reinterpret_cast<const char*>(b.data() + p), 4);
+    return tag.substr(0, tag.find('\0'));
 }
 inline bool read_header(std::span<const uint8_t> b, Header& out) noexcept {
     if (b.size() < header_min || u16(b, 0) != signature) return false;
@@ -58,5 +67,23 @@ inline bool read_chunk(std::span<const uint8_t> b, size_t pos, Chunk& out) noexc
     if (c.has_descriptor_field) c.descriptor_offset = u32(b, pos + 12);
     out = c;
     return true;
+}
+// A standalone preview must have exactly one nonempty chunk with this tag.
+// Empty chunks are ignored by the client, but malformed trailing bytes are
+// not accepted as an otherwise valid standalone file.
+inline bool is_single_payload_chunk(std::span<const uint8_t> b, uint32_t type) noexcept {
+    Header h;
+    if (!read_header(b, h)) return false;
+    size_t pos = h.header_size;
+    bool found = false;
+    for (size_t visited = 0; pos < b.size(); ++visited) {
+        Chunk c;
+        if (visited == 4096 || !read_chunk(b, pos, c)) return false;
+        pos = c.end;
+        if (!c.payload_size()) continue;
+        if (found || c.type != type) return false;
+        found = true;
+    }
+    return found;
 }
 } // namespace castlemist::pfwire

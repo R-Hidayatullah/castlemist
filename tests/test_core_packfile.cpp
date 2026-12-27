@@ -9,6 +9,7 @@
 
 #include "castlemist/core/content_pack.h"
 #include "castlemist/core/packfile.h"
+#include "castlemist/native/packfile_wire.hpp"
 
 #include <cstring>
 
@@ -322,4 +323,18 @@ CM_TEST(packfile, rejects_null_truncated_and_overflowing_array_pointers) {
         CHECK_EQ(r.array(root + offset, first), 0u);
         CHECK_EQ(first, size_t{0});
     }
+}
+
+CM_TEST(packfile, textual_fourcc_and_standalone_chunk_detection) {
+    using namespace castlemist::pfwire;
+    auto f = make_packfile("mapc", false, {{"trn", {1,2,3,4}}});
+    CHECK(tag_name(f, 12) == "trn");
+    CHECK(tag_name(f, 8) == "mapc");
+    CHECK(tag_name(f, f.size()).empty());
+    auto anim = make_packfile("MODL", false, {{"GEOM", {}}, {"ANIM", {1,2,3,4}}, {"ZERO", {}}});
+    CHECK(is_single_payload_chunk(anim, 0x4D494E41));
+    anim.push_back(0); // malformed trailing data
+    CHECK_FALSE(is_single_payload_chunk(anim, 0x4D494E41));
+    auto model = make_packfile("MODL", false, {{"ANIM", {1}}, {"GEOM", {2}}});
+    CHECK_FALSE(is_single_payload_chunk(model, 0x4D494E41));
 }

@@ -230,3 +230,33 @@ CM_TEST(amat, effect_token_remap_chain_terminates_at_the_default) {
     // The default maps to itself, which is what stops the walk.
     CHECK_EQ(amatRemapEffectToken(kAmatDefaultEffectToken), kAmatDefaultEffectToken);
 }
+
+CM_TEST(model, terrain_resolves_nul_padded_chunk_names_at_both_pointer_widths) {
+    using nlohmann::json;
+    // Minimal schema matching the fields consumed by parseTerrain. The real
+    // schema is still supplied by the executable dump, not a static override.
+    const auto tpl = json::parse(R"({"fileTypes":{"mapc":{"trn":{"14":"Terrain"}}},
+        "types":{"Terrain":{"fields":[{"name":"dims","kind":"dword2"},
+        {"name":"heightMapArray","kind":"array_ptr","element":"float"}]}}})");
+    for (size_t ptr : {4u, 8u}) {
+        const size_t root = 28, samples = root + 12 + ptr;
+        std::vector<uint8_t> b(samples + 16);
+        auto put = [&](size_t at, uint64_t val, size_t n = 4) {
+            for (size_t i = 0; i < n; ++i) b.at(at + i) = uint8_t(val >> (8*i));
+        };
+        std::memcpy(b.data(), "PF", 2);
+        put(2, ptr == 8 ? 5 : 1, 2); put(6, 12, 2);
+        std::memcpy(b.data() + 8, "mapctrn", 7); // trn followed by NUL
+        put(16, b.size() - 20); put(20, 14, 2); put(22, 16, 2);
+        put(root, 1); put(root + 4, 1); put(root + 8, 4);
+        put(root + 12, samples - (root + 12), ptr);
+        const float heights[] = {1.f, 2.f, 3.f, 4.f};
+        std::memcpy(b.data() + samples, heights, sizeof(heights));
+        const auto terrain = castlemist::model::Extractor(b, tpl).parseTerrain();
+        CHECK(terrain.present);
+        CHECK_EQ(terrain.dimX, 1u);
+        CHECK_EQ(terrain.dimY, 1u);
+        CHECK_EQ(terrain.heights.size(), 4u);
+        CHECK_EQ(terrain.heights.back(), 4.f);
+    }
+}

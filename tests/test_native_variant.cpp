@@ -177,10 +177,25 @@ CM_TEST(variant, a_truncated_field_reads_nothing_and_keeps_its_width) {
         Packfile pf(ptr);
         pf.variant(1, pf.to(pf.ahead));
         pf.bytes.resize(pf.after - 1);  // one byte short of the whole field
+        // Keep the PF envelope valid so this tests a truncated schema field,
+        // not rejection of an invalid outer chunk extent.
+        pf.put(Packfile::kChunk + 4, pf.bytes.size() - Packfile::kChunk - 8, 4);
         const auto fields = parse_fields(pf);
         CHECK_EQ(fields[0]->valueString, "(truncated)");
         CHECK_EQ(fields[0]->size, static_cast<size_t>(4 + ptr));
         CHECK(fields[0]->children.empty());
         CHECK_EQ(fields[1]->offset, pf.after);
     }
+}
+
+CM_TEST(variant, rejects_a_chunk_whose_declared_end_is_past_eof) {
+    Packfile pf(4);
+    pf.bytes.pop_back(); // leave the original declared chunk extent intact
+    BinaryParser parser;
+    ParsedNodePtr root;
+    std::string error;
+    CHECK(parser.parse(pf.bytes, make_template(), root, error));
+    CHECK(root != nullptr);
+    CHECK_EQ(root->children.size(), 1u); // only the valid PF header
+    CHECK_FALSE(error.empty());
 }

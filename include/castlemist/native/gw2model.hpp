@@ -1716,7 +1716,7 @@ private:
             if (!pfwire::read_chunk(bytes, pos, c)) break;
             pos = c.end;
             if (!c.payload_size()) continue;
-            std::string fourcc(reinterpret_cast<const char*>(d_ + c.offset), 4);
+            const std::string fourcc(pfwire::tag_name(bytes, c.offset));
             if (want == fourcc) {
                 if (typeKeyOut) *typeKeyOut = chunkType(fourcc, c.version);
                 if (verOut) *verOut = c.version;
