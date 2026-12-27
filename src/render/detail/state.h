@@ -417,7 +417,7 @@ inline float g_scene_radius = 1.0f;
 // which has to start above the actual ground. Kept separately for the fly view.
 inline Vec3 g_scene_lo{0, 0, 0};
 inline Vec3 g_scene_hi{0, 0, 0};
-inline bool g_layer_visible[LAYER_COUNT] = {true, true, false, false}; // prop+terrain on; collision+zone off
+inline bool g_layer_visible[LAYER_COUNT] = {true, true, false, false, true}; // props, terrain and homestead on
 // Map "focus" model: a prop the user picked from the map, shown in a small inset
 // preview overlaid on the scene surface (-1 = none). The inset shares the scene
 // orbit (g_rot), so dragging the map turns the picked model too.

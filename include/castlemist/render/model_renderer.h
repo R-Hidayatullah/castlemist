@@ -29,7 +29,7 @@ void clear_model();
 
 /// --- map / multi-model scene -----------------------------------------------
 /// Map content layers (each independently toggleable).
-enum SceneLayer { LAYER_PROP = 0, LAYER_TERRAIN = 1, LAYER_COLLISION = 2, LAYER_ZONE = 3, LAYER_COUNT = 4 };
+enum SceneLayer { LAYER_PROP = 0, LAYER_TERRAIN = 1, LAYER_COLLISION = 2, LAYER_ZONE = 3, LAYER_HOMESTEAD = kHomesteadPreviewLayer, LAYER_COUNT = 5 };
 
 /// One placed model instance: which model (index into the models vector) at a
 /// world position/rotation(Euler radians)/uniform scale, tagged with its layer.
@@ -47,6 +47,10 @@ struct SceneInstance {
 void set_scene(const std::vector<ModelPreview>& models, const std::vector<SceneInstance>& instances,
                const MapTerrainSurface* terrain = nullptr);
 bool terrain_streaming();
+bool terrain_uploaded();
+size_t scene_layer_count(int layer); // GPU-uploaded instance count, not just visible ones.
+bool frame_scene_layer(int layer);   // Focus both cameras on a layer without modifying placements.
+bool fly_ready();
 /// Appends more models + instances to the current scene (for lazily-added layers
 /// like zone models); instance.model is relative to the appended models list.
 void add_scene_models(const std::vector<ModelPreview>& models, const std::vector<SceneInstance>& instances);

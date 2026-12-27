@@ -335,7 +335,8 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
             // actually push a whole map at frame rate, and it is the one that
             // frames the scene sensibly. The textured/orbit modes stay one click
             // away on the toolbar.
-            g_app->model_mode = castlemist::render::RenderMode::MapFly;
+            g_app->model_mode = castlemist::render::fly_ready() ? castlemist::render::RenderMode::MapFly
+                                                               : castlemist::render::RenderMode::Full;
             castlemist::render::set_mode(g_app->model_mode);
             // Default layers: props + terrain on, zones + collision off.
             g_app->map_zone_loaded = false;
@@ -343,6 +344,8 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
             castlemist::render::set_layer_visible(castlemist::render::LAYER_TERRAIN, true);
             castlemist::render::set_layer_visible(castlemist::render::LAYER_ZONE, false);
             castlemist::render::set_layer_visible(castlemist::render::LAYER_COLLISION, false);
+            castlemist::render::set_layer_visible(castlemist::render::LAYER_HOMESTEAD, true);
+            SendMessageW(g_app->hwnd_layer_homestead, BM_SETCHECK, BST_CHECKED, 0);
             SendMessageW(g_app->hwnd_layer_prop, BM_SETCHECK, BST_CHECKED, 0);
             SendMessageW(g_app->hwnd_layer_terrain, BM_SETCHECK, BST_CHECKED, 0);
             SendMessageW(g_app->hwnd_layer_zone, BM_SETCHECK, BST_UNCHECKED, 0);

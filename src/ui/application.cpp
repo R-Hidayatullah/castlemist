@@ -80,6 +80,8 @@ void apply_command_line(HWND hwnd) {
                 // simply stays where it is.
                 if (argc == 5 && wcscmp(argv[3], L"--homestead") == 0)
                     on_entry_selected_homestead(static_cast<uint32_t>(base - 1), std::filesystem::path(argv[4]));
+                else if (argc > 3 && wcscmp(argv[3], L"--homestead") == 0)
+                    MessageBoxW(hwnd,L"Expected --homestead followed by one quoted .scene path.",L"Homestead preview",MB_ICONWARNING);
                 else
                     on_entry_selected(static_cast<uint32_t>(base - 1));
             }

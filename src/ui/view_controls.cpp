@@ -100,7 +100,7 @@ void ensure_map_game_materials() {
 bool fly_view_active() {
     return g_app != nullptr && !g_app->bgfx_view_active &&
            g_app->model_mode == castlemist::render::RenderMode::MapFly &&
-           castlemist::render::scene_shown();
+           castlemist::render::fly_ready() && castlemist::render::scene_shown();
 }
 
 // The fly camera integrates WASD over real time, so unlike every other view here
@@ -141,13 +141,17 @@ void update_fly_hud() {
                  L"WASD move  Q/E alt  drag look (free)  Z/C roll  L level  wheel speed",
                  pos[0], pos[1], pos[2], castlemist::render::fly_speed(),
                  castlemist::render::fly_view_distance(), visible, draws, ktris, ms);
-    SetWindowTextW(g_app->hwnd_fly_hud, buf);
+    wchar_t previous[320]{};
+    GetWindowTextW(g_app->hwnd_fly_hud,previous,320);
+    if (wcscmp(previous,buf)!=0) SetWindowTextW(g_app->hwnd_fly_hud, buf);
 }
 
 void set_model_mode(castlemist::render::RenderMode mode) {
     if (g_app == nullptr) {
         return;
     }
+    if (mode == castlemist::render::RenderMode::MapFly && !castlemist::render::fly_ready())
+        mode = castlemist::render::RenderMode::Full;
     g_app->model_mode = mode;
     // Full / Plain / Wireframe / Shader all belong to the Direct3D 11 renderer,
     // so picking one has to bring its surface back. Without this the mode did

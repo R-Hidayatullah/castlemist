@@ -18,12 +18,13 @@ struct MapTerrainSurface;
 /// @brief One placed prop in a map: which loaded model, and its world transform.
 ///
 /// @note GW2 is Z-up, so `rot[2]` is the yaw and `pos[2]` is the height.
+inline constexpr int kHomesteadPreviewLayer = 4;
 struct MapInstance {
     int model = 0;            ///< Index into MapScene::models.
     float pos[3] = {0, 0, 0}; ///< World position.
     float rot[3] = {0, 0, 0}; ///< Euler radians; `rot[2]` is yaw.
     float scale = 1.0f;       ///< Uniform scale.
-    int layer = 0;            ///< 0 prop, 1 terrain, 2 collision, 3 zone (matches `castlemist::render::SceneLayer`).
+    int layer = 0;            ///< 0 prop, 1 terrain, 2 collision, 3 zone, 4 homestead (matches `castlemist::render::SceneLayer`).
 };
 
 /// @brief A map's real environment light rig, from the `env` chunk's day presets.

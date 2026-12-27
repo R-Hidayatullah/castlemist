@@ -34,6 +34,46 @@ CM_TEST(terrain, shared_grid_border_and_zone_sampling) {
     CHECK_FALSE(extract::build_terrain_grid(t));
 }
 
+CM_TEST(terrain, comosus_64_tile_native_blocks_keep_32_tile_gpu_patches) {
+    model::Extractor::MapTerrain t;
+    t.present=t.hasRect=true;
+    t.dimX=832; t.dimY=704; t.vertsPerChunkSide=64;
+    t.rect[0]=-18432; t.rect[1]=-15360;
+    t.rect[2]=21504; t.rect[3]=18432;
+    for (int by=0;by<11;++by)
+        for (int bx=0;bx<13;++bx)
+            for (int y=-1;y<=65;++y)
+                for (int x=-1;x<=65;++x)
+                    t.heights.push_back(float(bx*64+x+1000*(by*64+y)));
+    CHECK_EQ(t.heights.size(),size_t(641927));
+    auto g=extract::build_terrain_grid(t);
+    CHECK(g);
+    CHECK_EQ(g->sourceChunkTiles,64u);
+    CHECK_EQ(g->width,833u); CHECK_EQ(g->height,705u);
+    CHECK_EQ(g->heights.size(),size_t(587265));
+    CHECK_EQ(g->chunks.size(),size_t(572));
+    CHECK_EQ(g->dx,48.f); CHECK_EQ(g->dy,48.f);
+    for (uint32_t y=0;y<g->height;++y)
+        for (uint32_t x=0;x<g->width;++x)
+            CHECK_EQ(g->heights[size_t(y)*g->width+x],float(x+1000*y));
+    float h=0;
+    CHECK(extract::sample_terrain_height(*g,-18432+63.5f*48,-15360+64.5f*48,h));
+    CHECK_EQ(h,64563.5f);
+    t.heights.pop_back();
+    CHECK_FALSE(extract::build_terrain_grid(t));
+}
+
+CM_TEST(terrain, native_control_page_subdivision) {
+    const TerrainPage page{3,.25f,.5f,.25f,.25f};
+    for (uint32_t y=0;y<2;++y)
+        for (uint32_t x=0;x<2;++x) {
+            const auto p=terrain_subpage(page,x,y,2);
+            CHECK_EQ(p.slice,3u);
+            CHECK_EQ(p.u,.25f+.125f*x); CHECK_EQ(p.v,.5f+.125f*y);
+            CHECK_EQ(p.du,.125f); CHECK_EQ(p.dv,.125f);
+        }
+}
+
 CM_TEST(terrain, packed_material_indices_and_bounded_references) {
     for (size_t ptr:{4u,8u}) {
         const size_t root=28, arr=4+ptr, m=100, tex=200, rec=320, idx=500;
@@ -75,6 +115,22 @@ CM_TEST(terrain, packed_material_indices_and_bounded_references) {
         CHECK_EQ(g.chunks.front().normals[0],1u);
         CHECK_EQ(g.chunks.front().repeats,4u);
         CHECK_EQ(g.chunks.front().blend.slice,0u);
+        // One 64-tile native material can cover four 32-tile GPU patches.
+        put(root,64); put(root+4,64); put(rec+1,5,1);
+        MapTerrainSurface big;
+        big.width=big.height=65; big.sourceChunkTiles=64;
+        for (uint32_t y=0;y<64;y+=32)
+            for (uint32_t x=0;x<64;x+=32) {
+                auto& patch=big.chunks.emplace_back(); patch.x=x; patch.y=y;
+            }
+        extract::bind_terrain_materials(big,b,dat);
+        CHECK_EQ(big.pimgFileId,2u);
+        CHECK_EQ(big.details.size(),size_t(1));
+        for (const auto& c:big.chunks) {
+            CHECK_EQ(c.colors[3],1u); CHECK_EQ(c.normals[0],1u);
+            CHECK_EQ(c.repeats,2.5f);
+        }
+        put(root,32); put(root+4,32); put(rec+1,4,1);
         put(16,idx-20); // index array now outside trn, still inside the file
         CHECK(bind().details.empty());
         put(16,UINT32_MAX);

@@ -15,24 +15,28 @@ std::shared_ptr<MapTerrainSurface> build_terrain_grid(const model::Extractor::Ma
     if (!t.present || n < 4 || n > 16u*1024*1024) return {};
     auto grid = std::make_shared<MapTerrainSurface>();
     auto& g = *grid;
-    const uint32_t cols = t.dimX / side, rows = t.dimY / side;
+    // TRN source chunks can be 32 or 64 tiles (Comosus Isle uses 64).
+    // Keep the existing 32-tile GPU LOD grid, regardless of archive chunk size.
+    const uint32_t native = t.vertsPerChunkSide ? t.vertsPerChunkSide : side;
+    const uint32_t cols = t.dimX / native, rows = t.dimY / native;
     const uint64_t blocks = uint64_t(cols) * rows;
     const uint32_t pitch = blocks ? uint32_t(std::sqrt(double(n / blocks))) : 0;
-    if (blocks && !(t.dimX % side) && !(t.dimY % side) && pitch >= side+1 &&
-        pitch <= side+3 && blocks*pitch*pitch == n) {
+    if ((native == 32 || native == 64) && blocks && !(t.dimX % native) && !(t.dimY % native) && pitch >= native+1 &&
+        pitch <= native+3 && blocks*pitch*pitch == n) {
         if (t.dimX >= 16384 || t.dimY >= 16384) return {};
-        // 35x35 stores one neighbour sample on either side of the 33 vertices.
-        // Take each shared edge once. Sample world-space derivatives across it.
-        const unsigned border = (pitch - side - 1) / 2;
+        g.sourceChunkTiles = native;
+        // 35x35 or 67x67 stores one neighbour sample on either side of
+        // the 33 or 65 vertices. Take shared edges once, exactly as before.
+        const unsigned border = (pitch - native - 1) / 2;
         g.width = t.dimX+1;
         g.height = t.dimY+1;
         g.heights.resize(size_t(g.width)*g.height);
         for (unsigned y=0; y<rows; ++y)
             for (unsigned x=0; x<cols; ++x) {
                 const float* block = t.heights.data() + (size_t(y)*cols+x)*pitch*pitch + border*(pitch+1);
-                for (unsigned j=0; j<side+(y+1==rows); ++j)
-                    std::copy_n(block+j*pitch, side+(x+1==cols),
-                                g.heights.data()+size_t(y*side+j)*g.width+x*side);
+                for (unsigned j=0; j<native+(y+1==rows); ++j)
+                    std::copy_n(block+j*pitch, native+(x+1==cols),
+                                g.heights.data()+size_t(y*native+j)*g.width+x*native);
             }
     } else {
         const auto size = uint32_t(std::sqrt(double(n)));
@@ -157,16 +161,29 @@ void bind_terrain_materials(MapTerrainSurface& g,const std::vector<uint8_t>& byt
         size_t tex,records;
         uint32_t nt=array(m+ptr+arr,texSize,tex);
         uint32_t count=array(m+ptr+2*arr,stride,records);
-        if (!nt || !count || count!=g.chunks.size()) return;
+        if (!nt || !count) return;
+        // Older maps have one material per 32-tile patch. A larger native
+        // block may instead share one material across its four GPU patches.
+        // Do not guess a layout when neither count matches.
+        const uint32_t native = g.sourceChunkTiles;
+        if (!native || native % MapTerrainSurface::tiles) return;
+        const uint32_t cols=(g.width-1)/native, rows=(g.height-1)/native;
+        const bool perNative = count!=g.chunks.size() &&
+            !( (g.width-1)%native || (g.height-1)%native ) &&
+            uint64_t(cols)*rows==count;
+        if (count!=g.chunks.size() && !perNative) return;
+        const uint32_t split=perNative ? native/MapTerrainSurface::tiles : 1;
         g.pimgFileId=file(m);
         g.path=dat.file_info.file_path;
         auto image=load_pages(dat,g.pimgFileId);
         Table pages{g.pages,{}}, details{g.details,{}};
         constexpr uint32_t color[]={809947586,816383929,822820272,829256615};
         constexpr uint32_t normal[]={869812410,1017848299,1165884188,1313920077};
-        for (uint32_t i=0;i<count;++i) {
+        for (size_t i=0;i<g.chunks.size();++i) {
             auto& c=g.chunks[i];
-            const size_t rec=records+i*stride;
+            const size_t materialIndex=perNative ? size_t(c.y/native)*cols+c.x/native : i;
+            if (materialIndex>=count) continue;
+            const size_t rec=records+materialIndex*stride;
             // Prefer the high material, falling back to the low material.
             size_t mat=rec+3;
             if (!file(mat)) mat+=matSize;
@@ -175,7 +192,7 @@ void bind_terrain_materials(MapTerrainSurface& g,const std::vector<uint8_t>& byt
             if (!n || n>64) continue;
             c.material=file(mat);
             auto tiling=r.u8(rec+1);
-            if (tiling) c.repeats=tiling;
+            c.repeats=float(tiling ? tiling : 8)/float(split);
             for (unsigned j=0;j<n;++j) {
                 uint32_t index=r.u32(indices+4*j);
                 if (index>=nt) continue;
@@ -185,6 +202,9 @@ void bind_terrain_materials(MapTerrainSurface& g,const std::vector<uint8_t>& byt
                     if (token!=806294242 && token!=805563772) continue;
                     auto& page=token==806294242 ? c.blend : c.modx;
                     page=page_at(image,r.u32(p+16+ptr),r.u32(p+8+ptr),r.u32(p+12+ptr),pages,dat);
+                    if (page.slice && split>1)
+                        page=terrain_subpage(page,(c.x/MapTerrainSurface::tiles)%split,
+                                                  (c.y/MapTerrainSurface::tiles)%split,split);
                 } else if (flags & 1) {
                     for (int k=0;k<4;++k) {
                         if (token==color[k]) c.colors[k]=details.add(dat,file(p+8));

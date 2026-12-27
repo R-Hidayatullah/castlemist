@@ -21,7 +21,7 @@ SamplerState repeatUV : register(s0);
 SamplerState clampUV : register(s1);
 
 struct Chunk {
-    uint4 tile : TEXCOORD0; // first x/y, repetitions, flags
+    uint4 tile : TEXCOORD0; // first x/y, float repetition bits, flags
     uint4 colors : TEXCOORD1;
     uint4 normals : TEXCOORD2;
     uint2 controls : TEXCOORD3;
@@ -53,7 +53,9 @@ Surface VSMain(Chunk c, uint id : SV_VertexID) {
     float2 unit = float2(local)/32;
     // Top projection uses the chunk's tiling. The z coordinate lets steep
     // faces use the same physical texture scale along their vertical axis.
-    o.uv = float3(unit,z/(32*spacing.x))*c.tile.z;
+    // Global tile coordinates keep the phase continuous when a native block
+    // with an odd repeat count is subdivided into two GPU patches per axis.
+    o.uv = float3(float2(p)/32,z/(32*spacing.x))*asfloat(c.tile.z);
     o.pageUV = float4(c.blendRect.xy+unit*c.blendRect.zw, c.modxRect.xy+unit*c.modxRect.zw);
     o.colors = c.colors;
     o.normals = c.normals;

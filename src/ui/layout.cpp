@@ -209,6 +209,11 @@ void layout_children(int client_w, int client_h) {
     ShowWindow(g_app->hwnd_audio_combo, audio_multi ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_audio_seek, show_audio ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_audio_time, show_audio ? SW_SHOW : SW_HIDE);
+    const bool show_homestead = show_map && (render::scene_layer_count(render::LAYER_HOMESTEAD)>0 ||
+        (se.map && se.map->homesteadPreview));
+    ShowWindow(g_app->hwnd_layer_homestead,show_homestead ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_frame_homestead,show_homestead ? SW_SHOW : SW_HIDE);
+    EnableWindow(g_app->hwnd_mode_fly,render::fly_ready());
     ShowWindow(g_app->hwnd_layer_prop, show_map ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_layer_zone, show_map ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_layer_coll, show_map ? SW_SHOW : SW_HIDE);
@@ -362,6 +367,10 @@ void layout_children(int client_w, int client_h) {
                 tb.push_back({g_app->hwnd_layer_terrain, kButtonW, kButtonH, 0});
                 tb.push_back({g_app->hwnd_layer_zone, kButtonW, kButtonH, 0});
                 tb.push_back({g_app->hwnd_layer_coll, kButtonW, kButtonH, 0});
+                if (show_homestead) {
+                    tb.push_back({g_app->hwnd_layer_homestead,100,kButtonH,0});
+                    tb.push_back({g_app->hwnd_frame_homestead,100,kButtonH,0});
+                }
                 if (!fly_view_active())
                     tb.push_back({g_app->hwnd_map_preview, kButtonW, kButtonH, 0});
             } else {

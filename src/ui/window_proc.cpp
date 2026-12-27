@@ -427,6 +427,9 @@ LRESULT CALLBACK ModelWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         BeginPaint(hwnd, &ps);
         castlemist::render::render();
         EndPaint(hwnd, &ps);
+        // The first HUD update happens before the first GPU draw. Refresh after
+        // rendering even when the camera stays still; zero was stale otherwise.
+        if (fly_view_active()) update_fly_hud();
         if (castlemist::render::terrain_streaming()) SetTimer(hwnd, 1, 16, nullptr);
         return 0;
     }
@@ -991,6 +994,12 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             CreateWindowExW(0, L"BUTTON", L"Terrain", WS_CHILD | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 0, 0, hwnd,
                              reinterpret_cast<HMENU>(ID_LAYER_TERRAIN), g_hinstance, nullptr);
         SendMessageW(g_app->hwnd_layer_terrain, BM_SETCHECK, BST_CHECKED, 0);
+        g_app->hwnd_layer_homestead =
+            CreateWindowExW(0,L"BUTTON",L"Homestead",WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHLIKE,0,0,0,0,hwnd,
+                             reinterpret_cast<HMENU>(ID_LAYER_HOMESTEAD),g_hinstance,nullptr);
+        g_app->hwnd_frame_homestead =
+            CreateWindowExW(0,L"BUTTON",L"Frame layout",WS_CHILD|BS_PUSHBUTTON,0,0,0,0,hwnd,
+                             reinterpret_cast<HMENU>(ID_FRAME_HOMESTEAD),g_hinstance,nullptr);
         // "Map": with a map and a model both loaded, which one owns the surface.
         g_app->hwnd_show_map =
             CreateWindowExW(0, L"BUTTON", L"Map", WS_CHILD | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 0, 0, hwnd,
@@ -1541,6 +1550,18 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
             return 0;
         }
+        case ID_LAYER_HOMESTEAD:
+            castlemist::render::set_layer_visible(castlemist::render::LAYER_HOMESTEAD,
+                SendMessageW(g_app->hwnd_layer_homestead,BM_GETCHECK,0,0)==BST_CHECKED);
+            InvalidateRect(g_app->hwnd_model,nullptr,FALSE);
+            return 0;
+        case ID_FRAME_HOMESTEAD:
+            if (castlemist::render::frame_scene_layer(castlemist::render::LAYER_HOMESTEAD)) {
+                SendMessageW(g_app->hwnd_layer_homestead,BM_SETCHECK,BST_CHECKED,0);
+                castlemist::render::set_layer_visible(castlemist::render::LAYER_HOMESTEAD,true);
+                InvalidateRect(g_app->hwnd_model,nullptr,FALSE);
+            }
+            return 0;
         case ID_LAYER_PROP:
             castlemist::render::set_layer_visible(castlemist::render::LAYER_PROP,
                                       SendMessageW(g_app->hwnd_layer_prop, BM_GETCHECK, 0, 0) == BST_CHECKED);

@@ -1,7 +1,9 @@
 #include "castlemist/extract/terrain.h"
 #include "castlemist/core/asset_type.h"
 #include "castlemist/ui/info_panel.h"
+#include "castlemist/render/model_renderer.h"
 
+#include <algorithm>
 #include <cwchar>
 #include <string>
 
@@ -350,6 +352,25 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
                             entry.decompressed.size());
 
     std::wstring text(buf, static_cast<size_t>(written > 0 ? written : 0));
+    if (entry.kind == PreviewKind::Map && entry.map) {
+        const auto& map=*entry.map;
+        text += L"\r\n--- Map preview diagnostics ---\r\n";
+        text += L"Terrain CPU: " + std::wstring(map.terrain ? L"built" : L"missing") + L"\r\n";
+        text += L"Terrain GPU: " + std::wstring(render::terrain_uploaded() ? L"uploaded" : L"missing") + L"\r\n";
+        if (map.terrain) {
+            text += L"Native height block: " + std::to_wstring(map.terrain->sourceChunkTiles) + L" tiles\r\n";
+            text += L"GPU terrain patches: " + std::to_wstring(map.terrain->chunks.size()) + L"\r\n";
+            const auto materialCount=std::count_if(map.terrain->chunks.begin(),map.terrain->chunks.end(),
+                [](const auto& c){return c.material!=0;});
+            text += L"Terrain material patches: " + std::to_wstring(materialCount) + L"/" +
+                    std::to_wstring(map.terrain->chunks.size()) + L"\r\n";
+        }
+        text += L"Fly path: " + std::wstring(render::fly_ready() ? L"available" : L"unavailable (Full fallback)") + L"\r\n";
+        if (map.homesteadPreview) {
+            text += L"Homestead: " + std::to_wstring(map.homesteadLoaded) + L"/" + std::to_wstring(map.homesteadDeclared) + L" CPU placements\r\n";
+            text += L"Homestead GPU instances: " + std::to_wstring(render::scene_layer_count(render::LAYER_HOMESTEAD)) + L"\r\n";
+        } else text += L"Homestead: no overlay loaded\r\n";
+    }
     if (auto refs = db::api_references(mft_index + 1); !refs.empty())
         text += L"\r\n=== API references ===\r\n" + refs;
     if (auto refs = db::archive_references(mft_index + 1); !refs.empty())

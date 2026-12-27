@@ -17,15 +17,26 @@ and 135797 uses 64-bit pointers. The v15 root has one additional trailing
 field. The dimensions count tiles. The `parm` rectangle covers XY and
 negative Z points toward the sky.
 
-The height array stores row-major chunks, each containing a row-major
-35 by 35 block for 32 by 32 cells. Three rows or columns repeat between
-neighbours. The preview treats one sample on each side as padding and
-retains the 33 vertices per axis that cover the chunk. Adjacent patches
+The height array stores row-major chunks. The original 32-tile maps use
+35 by 35 blocks; Comosus Isle (fileId 3718508 / baseId 215852) reports
+832 x 704 tiles, verticesPerChunkSide=64 and 641927 heights, exactly
+13 x 11 x 67 x 67. Decode 32- and 64-tile source blocks using their declared
+size and exact sample count. Three rows or columns repeat between neighbours.
+The preview treats one sample on each side as padding and retains the 33 or
+65 vertices per axis that cover the source chunk. Both layouts feed the same
+32-tile GPU LOD patches. Adjacent patches
 use the same height texel at every edge. Zone scatter samples that same
-grid. A 40 by 20 chunk map yields a 1281 by 641 heightfield. An unrecognised
-square array retains the flat-grid fallback.
+grid. A 40 by 20 chunk map yields a 1281 by 641 heightfield. Comosus Isle yields an 833 x 705 shared heightfield and 572 GPU patches.
+An unrecognised square array retains the flat-grid fallback.
 
-The material table contains one record per chunk. Each high material
+The material table on the original maps contains one record per chunk.
+For larger height blocks the preview accepts a table with one record per
+GPU patch or one record per native chunk if the dimensions and count agree.
+In the latter case it divides control UV rectangles and detail repeat counts
+among the GPU patches, retaining texture phase across their edges. This
+material mapping is a preview assumption pending a Comosus Isle capture;
+unknown record counts leave neutral ground rather than hiding the heightfield.
+Each high material
 references texture table indices. The preview also accepts a low material
 when the high reference is absent. Slots are identified by texture token.
 The color and normal slots name archive files. The two control slots

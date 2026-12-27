@@ -6,6 +6,7 @@
 #include "detail/terrain_shader.h"
 
 #include <d3dcompiler.h>
+#include <bit>
 #include <cstring>
 #include <memory>
 
@@ -235,7 +236,7 @@ struct Terrain {
         item.x=c.x; item.y=c.y;
         item.flags=(c.material==908243 || c.material==908244) ? 1 : 0;
         if (!constants.textured) return item;
-        item.repeats=c.repeats;
+        item.repeats=std::bit_cast<uint32_t>(c.repeats);
         for (int k=0;k<2;++k) {
             const auto& p=k ? c.modx : c.blend;
             item.pages[k]=textures[1].resolve(p.slice,k,1,jobs,path);
@@ -260,6 +261,7 @@ bool upload_terrain(const MapTerrainSurface& grid) {
     return true;
 }
 void clear_terrain() { terrain.reset(); }
+bool terrain_uploaded() { return bool(terrain); }
 bool terrain_streaming() { return scene_shown() && terrain && terrain->busy; }
 
 TerrainStats draw_terrain(const Mat4& vp,Vec3 eye,float focalPixels,float exposure,

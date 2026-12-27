@@ -313,6 +313,8 @@ void clear_fly_scene() {
     g_fly_models.clear();
     g_fly_insts.clear();
     g_fly_built = false;
+    g_fly_stat_visible = g_fly_stat_draws = g_fly_stat_tris = 0;
+    g_fly_stat_ms = 0;
 }
 
 /// @brief Prepares compact buffers + AO for `models`, appending at `base`.
@@ -370,7 +372,10 @@ void fly_frame_scene() {
     // map-sized ground plane), and using those here dropped the camera at the
     // props' own scale -- which on a map whose props cluster inside a 6k-unit
     // terrain plane starts you *underneath* the ground looking up.
-    Vec3 lo = g_scene_lo, hi = g_scene_hi;
+    fly_frame_bounds(g_scene_lo, g_scene_hi);
+}
+
+void fly_frame_bounds(Vec3 lo, Vec3 hi) {
     Vec3 c{(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
     float ex = hi.x - lo.x, ey = hi.y - lo.y, ez = hi.z - lo.z;
     float R = 0.5f * std::sqrt(ex * ex + ey * ey + ez * ez);

@@ -189,6 +189,8 @@ constexpr UINT_PTR ID_RESET_PARTS = 2142;
 constexpr UINT_PTR ID_ANIM_COMBO = 2050;
 constexpr UINT_PTR ID_ANIM_PLAY = 2051;
 constexpr UINT_PTR ID_EMOTES = 2143;
+constexpr UINT_PTR ID_LAYER_HOMESTEAD = 2144;
+constexpr UINT_PTR ID_FRAME_HOMESTEAD = 2145;
 constexpr UINT_PTR ID_LAYER_PROP = 2052;
 constexpr UINT_PTR ID_LAYER_ZONE = 2053;
 constexpr UINT_PTR ID_LAYER_COLL = 2054;
@@ -481,6 +483,8 @@ struct AppState {
     HWND hwnd_layer_zone = nullptr;
     HWND hwnd_layer_coll = nullptr;
     HWND hwnd_layer_terrain = nullptr;
+    HWND hwnd_layer_homestead = nullptr;
+    HWND hwnd_frame_homestead = nullptr;
     HWND hwnd_map_preview = nullptr; // map: toggle the picked-prop inset preview
     HWND hwnd_show_map = nullptr;    // "Map": surface shows the map, not the model
     bool map_zone_loaded = false; // whether the zone layer has been lazily loaded

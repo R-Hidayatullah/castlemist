@@ -64,6 +64,7 @@ inline const float kFlyLayerTint[LAYER_COUNT][3] = {
     {0.52f, 0.56f, 0.46f}, // LAYER_TERRAIN   -- muted green-grey ground
     {0.90f, 0.42f, 0.36f}, // LAYER_COLLISION -- red, deliberately loud
     {0.42f, 0.62f, 0.40f}, // LAYER_ZONE      -- foliage green
+    {0.85f, 0.70f, 0.46f}, // LAYER_HOMESTEAD -- warm gold, distinguish imported props
 };
 
 /// @brief One unique model, flattened for the fly view.
@@ -179,5 +180,6 @@ void clear_fly_scene();
 void render_fly();
 /// @brief Places the camera to view the whole scene, and picks a sane speed.
 void fly_frame_scene();
+void fly_frame_bounds(Vec3 lo, Vec3 hi);
 
 } // namespace castlemist::render

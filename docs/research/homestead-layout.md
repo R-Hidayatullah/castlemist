@@ -166,3 +166,14 @@ startup preview, not an interactive editor: reselecting the map or switching
 archives reloads the normal map without the overlay. It does not upload data to
 the game or modify Gw2.dat. The native mannequin and text payloads are not
 reconstructed. Visual parity must be tested on Windows with the real archive.
+
+### Viewing the imported layout
+
+The Homestead layer can be toggled independently of static map Props. Frame
+layout focuses both cameras on imported GPU instances. Full shows reconstructed
+textures; Fly uses simplified prop shading. When the instanced Fly path is
+unavailable the UI selects Full instead. Map preview diagnostics report CPU
+heightfield, GPU terrain upload, source block size, material binding coverage
+and imported CPU/GPU placement counts separately. The Fly HUD refreshes after
+the draw, including the first stationary frame. These diagnostics do not
+certify rotation or material fidelity against the live game.

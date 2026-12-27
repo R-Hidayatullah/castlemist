@@ -76,6 +76,7 @@ inline void append_homestead_instances(MapScene& scene, const HomesteadPreview& 
         if (it == slots.end()) continue;
         auto instance = p.instance;
         instance.model = it->second;
+        instance.layer = kHomesteadPreviewLayer;
         scene.instances.push_back(instance);
         ++scene.homesteadLoaded;
     }

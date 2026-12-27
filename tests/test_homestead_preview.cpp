@@ -23,6 +23,8 @@ CM_TEST(homestead, preview_preserves_existing_scene_and_transforms) {
     CHECK_EQ(s.instances.size(), size_t(3));
     CHECK_EQ(s.instances[0].layer, 2);
     CHECK_EQ(s.instances[1].model, 1);
+    CHECK_EQ(s.instances[1].layer, kHomesteadPreviewLayer);
+    CHECK_EQ(s.instances[2].layer, kHomesteadPreviewLayer);
     CHECK_EQ(s.instances[1].pos[2], -3.0f);
     CHECK_EQ(s.instances[1].rot[1], 0.2f);
     CHECK_EQ(s.instances[1].scale, 2.0f);

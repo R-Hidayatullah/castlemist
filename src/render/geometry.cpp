@@ -330,7 +330,7 @@ void set_scene(const std::vector<ModelPreview>& models, const std::vector<SceneI
             if (!std::isfinite(c)) continue;
             lo[k] = std::min(lo[k], c - r);
             hi[k] = std::max(hi[k], c + r);
-            if (in.layer == LAYER_PROP) {
+            if (in.layer == LAYER_PROP || in.layer == LAYER_HOMESTEAD) {
                 plo[k] = std::min(plo[k], c - r);
                 phi[k] = std::max(phi[k], c + r);
             }
@@ -395,6 +395,27 @@ void add_scene_models(const std::vector<ModelPreview>& models, const std::vector
 }
 
 bool scene_active() { return g_scene_mode; }
+bool fly_ready() { return g_fly_pipeline_ok && g_fly_built; }
+size_t scene_layer_count(int layer) {
+    return std::count_if(g_scene_insts.begin(),g_scene_insts.end(),[&](const auto& i){return i.layer==layer;});
+}
+bool frame_scene_layer(int layer) {
+    if (!g_scene_mode) return false;
+    Vec3 lo{1e30f,1e30f,1e30f}, hi{-1e30f,-1e30f,-1e30f};
+    for (const auto& i:g_scene_insts) {
+        if (i.layer!=layer || !(i.radius>0) || i.radius>200000.f) continue;
+        const float r=i.radius;
+        lo.x=std::min(lo.x,i.center.x-r); lo.y=std::min(lo.y,i.center.y-r); lo.z=std::min(lo.z,i.center.z-r);
+        hi.x=std::max(hi.x,i.center.x+r); hi.y=std::max(hi.y,i.center.y+r); hi.z=std::max(hi.z,i.center.z+r);
+    }
+    if (lo.x>hi.x) return false;
+    g_scene_center={(lo.x+hi.x)*.5f,(lo.y+hi.y)*.5f,(lo.z+hi.z)*.5f};
+    auto d=sub(hi,lo);
+    g_scene_radius=std::max(1.f,.5f*std::sqrt(dot(d,d)));
+    g_rot=identity(); g_dist=1.7f;
+    fly_frame_bounds(lo,hi);
+    return true;
+}
 
 // A map scene survives a model preview now, so the surface needs to be told
 // which of the two to draw. Switching back to the map is free: nothing is
