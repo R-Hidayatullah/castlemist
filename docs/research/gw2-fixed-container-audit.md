@@ -133,3 +133,37 @@ hard-coded 16-byte walkers. Schema JSON remains unchanged.
 - The 010 Editor asset-specific examples and generated packfile schemas are
   outside this patch. The corrected IDA type header separates the 12-byte chunk
   prefix from its optional extension; generated IDA annotation JSON is untouched.
+
+## Follow-up: directory free slots and checksums
+
+A retail DAT (version 151, MFT sequence 14368) reported 1,129,295 raw
+8-byte directory records including an all-zero record at index 1,021,594
+(DAT byte offset 0x14F35868D0). There were no other zero file IDs, zero
+or out-of-range targets, or nonzero reserved targets. The earlier reader
+counted this as a live mapping and a range error.
+
+Static verification against the same `Gw2-64(4).exe` reference:
+
+- `0x14157C6C6` tests file ID against zero, branching to assertion
+  `fileId != FILE_ID_UNUSED` at `0x14157C6D7`.
+- `0x14157C7C6` and `0x14157C7CA` write the two DWORDs with stride 8;
+  `0x14157C788`–`0x14157C7A1` pop a reusable directory slot.
+- `0x14157EA91` stores zero to the entire QWORD at `slot*8` when clearing
+  a mapping; interior cleared slots are added to the free list at
+  `0x14157EABD`–`0x14157EAC0`.
+- `0x141580A70`–`0x141580A9E` recognize zero file IDs and populate that
+  free list. `0x141580B40`–`0x141580B50` skip zero file IDs and nonpositive
+  targets when constructing live lookup entries.
+- `0x1415809F1`–`0x1415809FD` enforce directory size divisible by 8;
+  `0x141580A27` checks CRC32C over the full raw directory (including
+  empty slots), then `0x141580A40` tries the legacy IEEE CRC32 routine
+  (`0x140DC0220`, table `0x1420C80E0`) if CRC32C does not match.
+
+Castlemist now excludes zero file IDs and live mappings with zero or
+out-of-range target indices from both lookup indexes, preserving raw
+record counts and reporting unused slots separately. Checksum mismatches
+remain diagnostic, not fatal; the raw DAT is never modified. Nonzero
+reserved targets retain legacy fixture behavior; duplicate live IDs and
+allocation validity are not comprehensively audited here. The user's
+reported stored directory CRC is 391095477; its computed value has not
+been verified against their local DAT in this environment.

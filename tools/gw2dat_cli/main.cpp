@@ -280,6 +280,15 @@ void cmd_info(const Args& a) {
         {"mftReserved08Zero", c.mft_reserved08_zero},
         {"mftSelfRowMatches", c.mft_self_row_matches},
         {"directorySizeMultipleOf8", c.directory_size_multiple_of_8},
+        {"directoryCrcStored", c.directory_crc_stored},
+        {"directoryCrc32cComputed", c.directory_crc32c_computed},
+        {"directoryCrc32Computed", c.directory_crc32_computed},
+        {"directoryCrcMatches", c.directory_crc_matches},
+        {"directoryCrcAlgorithm", c.directory_crc_matches ?
+            (c.directory_crc_uses_legacy ? "crc32" : "crc32c") : "none"},
+        {"directoryRecordCount", c.directory_record_count},
+        {"directoryUnusedSlots", c.directory_unused_slots},
+        {"directoryUnusedNonzeroTargets", c.directory_unused_nonzero_targets},
         {"directoryTargetsOutOfRange", c.directory_targets_out_of_range}};
     j["mftOffset"] = dat.dat_header.mft_offset;
     j["mftSize"] = dat.dat_header.mft_size;

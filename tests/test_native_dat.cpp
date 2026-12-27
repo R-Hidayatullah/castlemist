@@ -222,3 +222,59 @@ CM_TEST(native_dat, metadata_checks_use_native_crc_ranges) {
     f.write(b); load_dat_file(dat,f.path.string());
     CHECK(!dat.metadata_checks.header_crc_matches);
 }
+
+CM_TEST(native_dat, directory_unused_slots_and_crc) {
+    auto b = StreamFixture{}.dat_bytes();
+    // Relocate the raw directory to EOF; exercise the same interior hole as
+    // the retail archive, plus malformed rows and the upper valid boundary.
+    const auto offset = b.size();
+    const std::pair<uint32_t, uint32_t> rows[] = {
+        {3126754, 16}, {0, 0}, {3126752, 22}, {0, 18},
+        {123, 0}, {456, 23}, {2778058, 16}
+    };
+    b.resize(offset + 8 * std::size(rows));
+    for (size_t i = 0; i < std::size(rows); ++i) {
+        le(b, offset + 8*i, rows[i].first);
+        le(b, offset + 8*i + 4, rows[i].second);
+    }
+    put_row(b, 2, offset, 8 * std::size(rows), 0, 3, 0, 0);
+    // Independently calculated checksums of the complete on-disk bytes.
+    constexpr uint32_t castagnoli = 0x7406fed8;
+    constexpr uint32_t ieee = 0xd577e6c9;
+    le(b, row_at(2)+20, castagnoli);
+    TempDat f; Gw2Dat dat;
+    f.write(b); load_dat_file(dat, f.path.string());
+    const auto& check = dat.metadata_checks;
+    CHECK(check.directory_crc_matches);
+    CHECK(!check.directory_crc_uses_legacy);
+    CHECK_EQ(check.directory_crc_stored, castagnoli);
+    CHECK_EQ(check.directory_crc32c_computed, castagnoli);
+    CHECK_EQ(check.directory_crc32_computed, ieee);
+    CHECK_EQ(check.directory_record_count, size_t(7));
+    CHECK_EQ(check.directory_unused_slots, size_t(2));
+    CHECK_EQ(check.directory_unused_nonzero_targets, size_t(1));
+    CHECK_EQ(check.directory_targets_out_of_range, size_t(2));
+    CHECK_EQ(dat.mft_file_id_data_list.size(), size_t(3));
+    CHECK_EQ(dat.mft_base_id_data_list.size(), size_t(2));
+    CHECK_EQ(get_by_base_id(dat, 3126752), 22u);
+    CHECK_EQ(get_by_base_id(dat, 3126754), 16u);
+    CHECK_EQ(get_by_base_id(dat, 0), 0u);
+    CHECK_EQ(get_by_base_id(dat, 123), 0u);
+    CHECK_EQ(get_by_base_id(dat, 456), 0u);
+    CHECK(get_by_file_id(dat, 0).empty());
+    CHECK(get_by_file_id(dat, 18).empty());
+    CHECK(get_by_file_id(dat, 16)==std::vector<uint32_t>({2778058,3126754}));
+
+    le(b, row_at(2)+20, ieee);
+    f.write(b); load_dat_file(dat, f.path.string());
+    CHECK(dat.metadata_checks.directory_crc_matches);
+    CHECK(dat.metadata_checks.directory_crc_uses_legacy);
+
+    // Corruption in an unused slot still affects the raw checksum.
+    b[offset+8+4] ^= 1;
+    f.write(b); load_dat_file(dat, f.path.string());
+    CHECK(!dat.metadata_checks.directory_crc_matches);
+    CHECK(!dat.metadata_checks.directory_crc_uses_legacy);
+    CHECK_EQ(dat.metadata_checks.directory_unused_slots, size_t(2));
+    CHECK_EQ(dat.mft_file_id_data_list.size(), size_t(3));
+}

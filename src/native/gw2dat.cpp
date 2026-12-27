@@ -101,6 +101,26 @@ void parse_mft_data(Gw2Dat& data_gw2) {
     }
 }
 
+// Archive3 directory load tries CRC32C first, then IEEE CRC32 for legacy
+// archives. This is a checksum over the entire raw directory allocation,
+// including unused slots; it is not the payload's per-block CRC framing.
+uint32_t directory_legacy_crc32(const uint8_t* bytes, size_t size) {
+    static const auto table = [] {
+        std::array<uint32_t, 256> result{};
+        for (uint32_t i = 0; i < result.size(); ++i) {
+            uint32_t crc = i;
+            for (int bit = 0; bit < 8; ++bit)
+                crc = (crc >> 1) ^ ((crc & 1u) ? 0xEDB88320u : 0u);
+            result[i] = crc;
+        }
+        return result;
+    }();
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < size; ++i)
+        crc = (crc >> 8) ^ table[(crc ^ bytes[i]) & 0xFFu];
+    return crc ^ 0xFFFFFFFFu;
+}
+
 void parse_mft_file_id_data(Gw2Dat& data_gw2) {
     if (MFT_ENTRY_INDEX_NUM >= data_gw2.mft_data_list.size()) {
         throw std::runtime_error("MFT_ENTRY_INDEX_NUM is out of bounds.");
@@ -109,21 +129,44 @@ void parse_mft_file_id_data(Gw2Dat& data_gw2) {
     const MftData& index_entry = data_gw2.mft_data_list[MFT_ENTRY_INDEX_NUM];
     if (!in_file(index_entry.offset, index_entry.size, data_gw2.file_info.file_size))
         throw std::runtime_error("MFT file ID table lies outside DAT.");
-    data_gw2.metadata_checks.directory_size_multiple_of_8 =
-        index_entry.size % sizeof(MftFileIdData) == 0;
-    const size_t num_entries = index_entry.size / sizeof(MftFileIdData);
-    data_gw2.mft_file_id_data_list.resize(num_entries);
+    auto& check = data_gw2.metadata_checks;
+    check.directory_size_multiple_of_8 = index_entry.size % sizeof(MftFileIdData) == 0;
+    check.directory_record_count = index_entry.size / sizeof(MftFileIdData);
+    check.directory_crc_stored = index_entry.crc;
 
     if (!data_gw2.dat_file.seekg(static_cast<std::streamoff>(index_entry.offset), std::ios::beg)) {
         throw std::runtime_error("Failed to seek to MFT file ID data offset.");
     }
+    // Checksum raw bytes before discarding unused slots or sorting records.
+    // Retain the existing diagnostic-only policy for malformed metadata.
+    std::vector<uint8_t> raw(index_entry.size);
+    if (!raw.empty() && !data_gw2.dat_file.read(reinterpret_cast<char*>(raw.data()), raw.size()))
+        throw std::runtime_error("Failed to read MFT file ID directory.");
+    check.directory_crc32c_computed = castlemist::cmp::crc32c(raw.data(), raw.size());
+    check.directory_crc32_computed = directory_legacy_crc32(raw.data(), raw.size());
+    check.directory_crc_uses_legacy = check.directory_crc32c_computed != check.directory_crc_stored &&
+                                      check.directory_crc32_computed == check.directory_crc_stored;
+    check.directory_crc_matches = check.directory_crc32c_computed == check.directory_crc_stored ||
+                                  check.directory_crc_uses_legacy;
 
-    for (size_t i = 0; i < num_entries; i++) {
-        read_from_file(data_gw2.dat_file, data_gw2.mft_file_id_data_list[i].file_id);
-        read_from_file(data_gw2.dat_file, data_gw2.mft_file_id_data_list[i].base_id);
-        const auto target = data_gw2.mft_file_id_data_list[i].base_id;
-        if (target == 0 || target > data_gw2.mft_data_list.size())
-            ++data_gw2.metadata_checks.directory_targets_out_of_range;
+    data_gw2.mft_file_id_data_list.reserve(check.directory_record_count);
+    for (size_t i = 0; i < check.directory_record_count; ++i) {
+        MftFileIdData entry{};
+        std::memcpy(&entry, raw.data() + i * sizeof(entry), sizeof(entry));
+        // FILE_ID_UNUSED == 0. Client's two directory-load passes put these
+        // slots on a free list and omit them from the active lookup index.
+        if (entry.file_id == 0) {
+            ++check.directory_unused_slots;
+            if (entry.base_id != 0) ++check.directory_unused_nonzero_targets;
+            continue;
+        }
+        // Invalid live mappings must not enter either lookup table. Preserve
+        // legacy/minimal fixtures with nonzero reserved targets for now.
+        if (entry.base_id == 0 || entry.base_id > data_gw2.mft_data_list.size()) {
+            ++check.directory_targets_out_of_range;
+            continue;
+        }
+        data_gw2.mft_file_id_data_list.push_back(entry);
     }
 
     std::sort(data_gw2.mft_file_id_data_list.begin(), data_gw2.mft_file_id_data_list.end(),

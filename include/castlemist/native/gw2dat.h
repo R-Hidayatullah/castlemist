@@ -117,6 +117,14 @@ struct ArchiveMetadataChecks {
     bool mft_reserved08_zero = false;
     bool mft_self_row_matches = false;
     bool directory_size_multiple_of_8 = false;
+    uint32_t directory_crc_stored = 0;
+    uint32_t directory_crc32c_computed = 0;
+    uint32_t directory_crc32_computed = 0;
+    bool directory_crc_matches = false;
+    bool directory_crc_uses_legacy = false;
+    size_t directory_record_count = 0;
+    size_t directory_unused_slots = 0;
+    size_t directory_unused_nonzero_targets = 0;
     size_t directory_targets_out_of_range = 0;
 };
 
