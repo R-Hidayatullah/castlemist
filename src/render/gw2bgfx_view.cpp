@@ -29,6 +29,11 @@ void clear_paper_doll_background() {}
 void reset_paper_doll_view() {}
 void refresh_paper_doll_surface() {}
 bool set_model(Gw2Dat&, uint32_t, std::string& error) { error = kUnavailable; return false; }
+bool set_map(const Gw2Dat&, const MapScene&, std::string& error) { error=kUnavailable; return false; }
+bool has_map() { return false; }
+void set_map_layer(int, bool) {}
+void frame_map_layer(int) {}
+void map_move(float,float,float,float) {}
 void clear_model() {}
 bool has_model() { return false; }
 CharacterMode character_mode() { return CharacterMode::Game; }
@@ -93,6 +98,11 @@ const std::string& last_status() { return kUnavailable; }
 #include <memory>
 #include <span>
 #include <tuple>
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <unordered_set>
+#include <limits>
 #include <vector>
 
 #include <bgfx/bgfx.h>
@@ -118,6 +128,9 @@ const std::string& last_status() { return kUnavailable; }
 #include "detail/equipment.h"
 #include "detail/cloth_geometry.h"
 #include "detail/character_preview.h"
+#include "detail/native_map_plan.h"
+#include "detail/math.h"
+#include "castlemist/extract/terrain.h"
 #include "detail/paper_doll_background.h"
 #include "detail/composite.h"
 
@@ -252,6 +265,8 @@ struct Draw {
     std::vector<BgfxBlobUniform> vsU, psU;
     std::vector<TextureBinding> textures;
     bool packedNormal = false;
+    bool sharedProgram = false;
+    std::vector<std::pair<bgfx::IndexBufferHandle,uint32_t>> lods;
     bgfx::TextureHandle diffuse = BGFX_INVALID_HANDLE, normal = BGFX_INVALID_HANDLE;
     bool visible = true;
     uint64_t visBone = 0;
@@ -343,6 +358,61 @@ struct Part {
     ~Part();
 };
 
+// The worker owns a separate read-only archive and never touches bgfx or UI state.
+// One prepared model at a time bounds the decoded CPU staging memory.
+struct PreparedTexture {
+    int width=0, height=0;
+    bool srgb=false;
+    uint8_t skip=0;
+    std::vector<uint8_t> dds;
+    std::vector<std::vector<uint8_t>> levels;
+    size_t bytes=0;
+};
+struct PreparedMapModel {
+    uint32_t fileId=0;
+    mdl::Model model;
+    std::vector<mdl::GeosetRaw> geosets;
+    std::map<uint32_t,std::shared_ptr<const AmatPackage>> amats;
+    std::map<uint32_t,PreparedTexture> textures;
+    size_t geometryBytes=0;
+    std::string error;
+};
+struct MapWork {
+    std::atomic<bool> cancelled{false};
+    std::mutex mutex;
+    std::unique_ptr<PreparedMapModel> ready;
+    Gw2Dat archive;
+    std::string path;
+    uint64_t fileSize=0;
+    uint32_t sequence=0,mftCrc=0,directoryCrc=0;
+    std::shared_ptr<const nlohmann::json> tpl;
+    // Used only by the worker. Shared ownership also covers eviction while a
+    // prepared result still refers to a package.
+    std::map<uint32_t,std::shared_ptr<const AmatPackage>> amats;
+    size_t amatBytes=0;
+};
+struct NativeMap {
+    detail::NativeMapPlan plan;
+    std::shared_ptr<MapWork> work;
+    std::map<uint32_t,std::unique_ptr<Part>> models;
+    std::map<uint32_t,bgfx::TextureHandle> textures;
+    std::map<std::tuple<uint32_t,uint32_t,uint32_t>,bgfx::ProgramHandle> programs;
+    struct Bounds { render::Vec3 centre{}; float radius=1; };
+    std::map<uint32_t,Bounds> bounds;
+    std::vector<render::Mat4> worlds;
+    std::shared_ptr<MapTerrainSurface> terrain;
+    MapEnvRig env;
+    bgfx::VertexBufferHandle groundVB=BGFX_INVALID_HANDLE;
+    bgfx::IndexBufferHandle groundIB=BGFX_INVALID_HANDLE;
+    uint32_t groundIndices=0;
+    uint32_t loading=0, lastFile=0;
+    size_t textureBytes=0, geometryBytes=0, skippedMeshes=0, textureMisses=0, meshBuffers=0;
+    size_t visible=0, draws=0, budgetModels=0, failedModels=0;
+    bool budgetHit=false;
+    float eye[3]{}, yaw=0, pitch=0, speed=3000, farPlane=150000;
+    std::string lastError;
+};
+
 struct State {
     bool inited = false;
     HWND hwnd = nullptr;
@@ -351,6 +421,7 @@ struct State {
     bool paperDollRefresh = false;
     std::unique_ptr<std::FILE, decltype(&std::fclose)> trace{nullptr, &std::fclose};
 
+    std::unique_ptr<NativeMap> map;
     std::unique_ptr<Part> body;
     std::map<Slot, std::unique_ptr<Part>> parts;
     std::vector<std::pair<Part*, Draw*>> ordered;
@@ -371,6 +442,7 @@ struct State {
     /// bgfx dedupes uniforms by name internally, but the host still needs a
     /// handle per name to call setUniform. Kept for the device's lifetime.
     std::map<std::string, bgfx::UniformHandle> uniforms;
+    std::map<std::string,uint8_t> uniformCounts;
 
     /// Bounding-sphere centre in the MODEL's own space, kept so the render-space
     /// centre can be re-derived whenever `base` changes. Storing only the mapped
@@ -457,7 +529,7 @@ std::vector<uint8_t> decomp(Gw2Dat& dat, uint32_t idx, size_t maxBytes = SIZE_MA
 
 bgfx::UniformHandle uniformFor(const BgfxBlobUniform& u) {
     auto it = g.uniforms.find(u.name);
-    if (it != g.uniforms.end()) return it->second;
+    if (it != g.uniforms.end() && g.uniformCounts[u.name]>=std::max<uint8_t>(1,u.num)) return it->second;
 
     bgfx::UniformType::Enum type = bgfx::UniformType::Vec4;
     if (u.isSampler())      type = bgfx::UniformType::Sampler;
@@ -465,7 +537,11 @@ bgfx::UniformHandle uniformFor(const BgfxBlobUniform& u) {
     else if (u.type() == 4) type = bgfx::UniformType::Mat4;
 
     bgfx::UniformHandle h = bgfx::createUniform(u.name.c_str(), type, std::max<uint8_t>(1, u.num));
-    g.uniforms[u.name] = h;
+    if (bgfx::isValid(h)) {
+        if (it!=g.uniforms.end() && bgfx::isValid(it->second)) bgfx::destroy(it->second);
+        g.uniforms[u.name] = h;
+        g.uniformCounts[u.name]=std::max<uint8_t>(1,u.num);
+    }
     return h;
 }
 
@@ -475,7 +551,8 @@ Part::~Part() {
     for (Draw& d : draws) {
         if (bgfx::isValid(d.vb)) bgfx::destroy(d.vb);
         if (bgfx::isValid(d.ib)) bgfx::destroy(d.ib);
-        if (bgfx::isValid(d.program)) bgfx::destroy(d.program);
+        if (!d.sharedProgram && bgfx::isValid(d.program)) bgfx::destroy(d.program);
+        for (auto [h,count] : d.lods) if (bgfx::isValid(h)) bgfx::destroy(h);
     }
     // Textures are shared between draws via the fileId cache, so they are freed
     // here rather than per draw. The 1x1 stand-ins are not in this map.
@@ -483,7 +560,23 @@ Part::~Part() {
         if (bgfx::isValid(kv.second) && kv.second.idx != g.texWhite.idx) bgfx::destroy(kv.second);
 }
 
+void clearMap() {
+    if (!g.map) return;
+    auto& m=*g.map;
+    if(m.work) m.work->cancelled=true;
+    m.models.clear(); // draws borrow map programs and textures
+    for (auto [key,h] : m.programs) if (bgfx::isValid(h)) bgfx::destroy(h);
+    for (auto [key,h] : m.textures) if (bgfx::isValid(h) && h.idx!=g.texWhite.idx) bgfx::destroy(h);
+    if (bgfx::isValid(m.groundVB)) bgfx::destroy(m.groundVB);
+    if (bgfx::isValid(m.groundIB)) bgfx::destroy(m.groundIB);
+    g.map.reset();
+    for(auto& [name,h]:g.uniforms) if(bgfx::isValid(h)) bgfx::destroy(h);
+    g.uniforms.clear(); g.uniformCounts.clear();
+    bgfx::setDebug(BGFX_DEBUG_NONE);
+}
+
 void destroyDraws() {
+    clearMap();
     g.race = -1;
     if (g.mode == CharacterMode::Wireframe) bgfx::setDebug(BGFX_DEBUG_NONE);
     g.mode = CharacterMode::Game;
@@ -668,7 +761,7 @@ void shutdown() {
     g.paperDollBackground.release();
     for (auto& kv : g.uniforms)
         if (bgfx::isValid(kv.second)) bgfx::destroy(kv.second);
-    g.uniforms.clear();
+    g.uniforms.clear(); g.uniformCounts.clear();
     if (bgfx::isValid(g.texWhite)) bgfx::destroy(g.texWhite);
     if (bgfx::isValid(g.texCube)) bgfx::destroy(g.texCube);
     if (bgfx::isValid(g.texFarDepth)) bgfx::destroy(g.texFarDepth);
@@ -729,7 +822,7 @@ void clear_model() {
 }
 
 bool has_model() { return g.body && (!g.body->draws.empty() || g.race >= 0); }
-bool uses_shader_time() { return g.timeDependent || (g.hasParticles && render::show_effects()); }
+bool uses_shader_time() { return g.map || g.timeDependent || (g.hasParticles && render::show_effects()); }
 
 void request_frame() {
     // The pinned build runs the renderer on the API thread.
@@ -739,6 +832,11 @@ void request_frame() {
 const std::vector<uint32_t>& captured_frame() { return g_callback.pixels; }
 
 void orbit(float d_yaw, float d_pitch) {
+    if (g.map) {
+        g.map->yaw += d_yaw;
+        g.map->pitch = std::clamp(g.map->pitch - d_pitch, -1.5f,1.5f);
+        return;
+    }
     // Compose the drag as a rotation applied AFTER the current orientation --
     // the same free trackball castlemist::render::orbit uses. No clamped axis
     // and no gimbal lock, so a drag means the same thing whichever way the
@@ -752,9 +850,13 @@ void orbit(float d_yaw, float d_pitch) {
     buildWorld();
 }
 
-void zoom(float factor) { g.distMul = std::clamp(g.distMul * factor, 0.2f, 20.0f); }
+void zoom(float factor) {
+    if (g.map) { g.map->speed=std::clamp(g.map->speed/factor, 100.f, 40000.f); return; }
+    g.distMul = std::clamp(g.distMul * factor, 0.2f, 20.0f);
+}
 
 void reset_view() {
+    if (g.map) { frame_map_layer(-1); return; }
     bx::mtxIdentity(g.rot);
     g.distMul = 3.0f;
     buildWorld();
@@ -865,7 +967,7 @@ bool hasDetailedGeometry(const std::vector<mdl::GeosetRaw>& geosets) {
 
 bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                 const std::vector<mdl::GeosetRaw>& geosets, const mdl::Skeleton& rig,
-                Part& part, std::string& error) {
+                Part& part, std::string& error, const PreparedMapModel* prepared = nullptr) {
     // boneBindings token64 -> skeleton index, via the engine's own bone-name
     // tokenizer. Built once for the model and shared by every geoset.
     std::unordered_map<uint64_t, int> tokMap;
@@ -874,6 +976,35 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
         tokMap[mdl::tokenizeBoneName(rig.bones[i].name)] = (int)i;
 
     auto loadTexture = [&](uint32_t fileId, bool diffuse) -> bgfx::TextureHandle {
+        if (prepared) {
+            auto& m=*g.map;
+            if (auto it=m.textures.find(fileId);it!=m.textures.end()) {
+                if (it->second.idx==g.texWhite.idx) ++part.missingTextures;
+                return it->second;
+            }
+            auto it=prepared->textures.find(fileId);
+            if (it==prepared->textures.end() || !it->second.bytes) {
+                ++part.missingTextures;
+                return g.texWhite;
+            }
+            const auto& t=it->second;
+            if (m.textures.size()>=detail::mapTextureLimit || t.bytes>detail::mapTextureBudget-m.textureBytes) {
+                ++part.missingTextures; m.budgetHit=true; return g.texWhite;
+            }
+            bgfx::TextureHandle h=BGFX_INVALID_HANDLE;
+            const uint64_t flags=kAssetSamplerFlags | (t.srgb ? BGFX_TEXTURE_SRGB : 0);
+            if (!t.dds.empty()) {
+                h=bgfx::createTexture(bgfx::copy(t.dds.data(),uint32_t(t.dds.size())),flags,t.skip);
+            } else if (!t.levels.empty()) {
+                h=uploadRgba(t.width,t.height,true,flags,[&](size_t level,int,int) {
+                    return level<t.levels.size()?t.levels[level]:std::vector<uint8_t>{};
+                });
+            }
+            if (!bgfx::isValid(h)) { h=g.texWhite; ++part.missingTextures; }
+            else m.textureBytes+=t.bytes;
+            m.textures.emplace(fileId,h);
+            return h;
+        }
         // A file can also occur in a mask or normal slot of another draw.
         const bool tint = diffuse && part.item.color != CLR_INVALID;
         const auto key = std::make_pair(fileId, tint);
@@ -949,7 +1080,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
     // Cloud materials have no static geoset. Reuse the original AMAT
     // selection and sampler bindings, then supply transient billboard vertices.
     std::vector<mdl::GeosetRaw> clouds;
-    if (!model.effects.clouds.empty() && part.effects.clouds.empty()) {
+    if (!prepared && !model.effects.clouds.empty() && part.effects.clouds.empty()) {
         ModelPreview fx;
         fx.joints.resize(rig.bones.size());
         for (size_t i = 0; i < rig.bones.size(); ++i)
@@ -977,6 +1108,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
     }
     const bool detailed = hasDetailedGeometry(geosets);
     for (size_t mesh = 0; mesh < geosets.size() + clouds.size(); ++mesh) {
+        if (prepared && g.map->meshBuffers+2>detail::mapBufferLimit) { ++skipped;g.map->budgetHit=true;continue; }
         const bool particle = mesh >= geosets.size();
         const auto& gs = particle ? clouds[mesh - geosets.size()] : geosets[mesh];
         if (detailed && gs.lodProxy) {
@@ -1003,6 +1135,11 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
             if (m.index == gs.materialIndex) { mat = &m; break; }
         if (!mat) { skip("material missing"); continue; }
 
+        const AmatPackage* package=nullptr;
+        if (prepared) {
+            auto ai=prepared->amats.find(mat->materialFile);
+            if (ai!=prepared->amats.end()) package=ai->second.get();
+        } else {
         auto ai = amatByMaterial.find(gs.materialIndex);
         if (ai == amatByMaterial.end()) {
             AmatPackage pkg;
@@ -1017,7 +1154,10 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
             }
             ai = amatByMaterial.emplace(gs.materialIndex, std::move(pkg)).first;
         }
-        const AmatPackage& pkg = ai->second;
+        package=&ai->second;
+        }
+        if (!package) { skip("material package unavailable"); continue; }
+        const AmatPackage& pkg = *package;
         if (!pkg.ok()) { skip(pkg.error.c_str()); continue; }
 
         const int tech = amatSelectTechnique(pkg, maxQuality);
@@ -1096,15 +1236,6 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
             skip("missing or incompatible DX11 shader pair");
             continue;
         }
-        bgfx::ShaderHandle vsh = bgfx::createShader(bgfx::copy(vsBin.data.data(), (uint32_t)vsBin.data.size()));
-        bgfx::ShaderHandle fsh = bgfx::createShader(bgfx::copy(psBin.data.data(), (uint32_t)psBin.data.size()));
-        if (!bgfx::isValid(vsh) || !bgfx::isValid(fsh)) {
-            if (bgfx::isValid(vsh)) bgfx::destroy(vsh);
-            if (bgfx::isValid(fsh)) bgfx::destroy(fsh);
-            skip("shader creation failed");
-            continue;
-        }
-
         Draw d;
         d.visBone = gs.visBone;
         d.packedNormal = (gs.fvf & (GR_FVF_TANGENT_FRAME | GR_FVF_NORMAL_COMPRESSED)) != 0;
@@ -1113,15 +1244,35 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
         d.sortOrder = mat->sortOrder;
         d.materialIndex = gs.materialIndex;
         d.target = mat->animationTarget();
-        d.program = bgfx::createProgram(vsh, fsh, true);
-        if (!bgfx::isValid(d.program)) { skip("program creation failed"); continue; }
+        const auto key=std::tuple{mat->materialFile,uint32_t(sel.vertexShaderIndex),uint32_t(sel.pixelShaderIndex)};
+        d.sharedProgram=prepared!=nullptr;
+        if (prepared) {
+            if (auto it=g.map->programs.find(key);it!=g.map->programs.end()) d.program=it->second;
+            else if (g.map->programs.size()>=detail::mapProgramLimit) {
+                g.map->budgetHit=true; skip("map program budget"); continue;
+            }
+        }
+        if (!bgfx::isValid(d.program)) {
+            bgfx::ShaderHandle vsh = bgfx::createShader(bgfx::copy(vsBin.data.data(), (uint32_t)vsBin.data.size()));
+            bgfx::ShaderHandle fsh = bgfx::createShader(bgfx::copy(psBin.data.data(), (uint32_t)psBin.data.size()));
+            if (!bgfx::isValid(vsh) || !bgfx::isValid(fsh)) {
+                if (bgfx::isValid(vsh)) bgfx::destroy(vsh);
+                if (bgfx::isValid(fsh)) bgfx::destroy(fsh);
+                skip("shader creation failed"); continue;
+            }
+            d.program=bgfx::createProgram(vsh,fsh,true);
+            if (!bgfx::isValid(d.program)) { skip("program creation failed"); continue; }
+            if (prepared) g.map->programs.emplace(key,d.program);
+        }
 
         d.vsU = parseBgfxBlobUniforms(vsBin.data);
         d.psU = parseBgfxBlobUniforms(psBin.data);
         pairConstantTokens(d.vsU, vsBin.constants);
         pairConstantTokens(d.psU, psBin.constants);
-        for (const auto& u : d.vsU) uniformFor(u);
-        for (const auto& u : d.psU) uniformFor(u);
+        bool uniformsOk=true;
+        for (const auto& u : d.vsU) uniformsOk &= bgfx::isValid(uniformFor(u));
+        for (const auto& u : d.psU) uniformsOk &= bgfx::isValid(uniformFor(u));
+        if (!uniformsOk) { if(!d.sharedProgram) bgfx::destroy(d.program); skip("uniform creation failed");continue; }
 
         const auto hasUniform = [&](const char* name) {
             return std::any_of(d.psU.begin(), d.psU.end(),
@@ -1241,7 +1392,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
         if (skinned && !d.skinned) {
             trace("  no skinned variant for mesh %zu, selected variant %u\n", mesh, sel.variant);
             if (part.item.fileId && part.socket < 0) {
-                bgfx::destroy(d.program);
+                if (!d.sharedProgram) bgfx::destroy(d.program);
                 skip("skin requires grbones");
                 continue;
             }
@@ -1253,7 +1404,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
             // Refraction and masked planes need not blend or use slot 0.
             // Suppress only draws with missing material inputs.
             if (missingInput) {
-                bgfx::destroy(d.program);
+                if (!d.sharedProgram) bgfx::destroy(d.program);
                 skip("unresolved cloud texture");
                 continue;
             }
@@ -1269,13 +1420,23 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
         if (!bgfx::isValid(d.vb) || !bgfx::isValid(d.ib)) {
             if (bgfx::isValid(d.vb)) bgfx::destroy(d.vb);
             if (bgfx::isValid(d.ib)) bgfx::destroy(d.ib);
-            bgfx::destroy(d.program);
+            if (!d.sharedProgram) bgfx::destroy(d.program);
             skip("geometry buffer creation failed");
             continue;
         }
         if (d.skinned) ++part.skinned;
         else if (rigidBone >= 0) ++part.rigid;
         d.indexCount = (uint32_t)gs.indices.size();
+        if (prepared) {
+            g.map->meshBuffers+=2;
+            for (const auto& indices : gs.lodIndices) {
+                if (indices.empty() || indices.size()>=gs.indices.size()) continue;
+                if (g.map->meshBuffers>=detail::mapBufferLimit) break;
+                auto h=bgfx::createIndexBuffer(bgfx::copy(indices.data(),uint32_t(indices.size()*2)));
+                if (bgfx::isValid(h)) { d.lods.emplace_back(h,uint32_t(indices.size())); ++g.map->meshBuffers; }
+            }
+            std::sort(d.lods.begin(),d.lods.end(),[](const auto& a,const auto& b){return a.second>b.second;});
+        }
         part.draws.push_back(std::move(d));
     }
 
@@ -1321,6 +1482,273 @@ void orderDraws() {
     });
 }
 } // namespace
+
+// Native map streaming: worker extracts/decompresses the next unique model,
+// AMAT packages and texture data; the UI thread owns all bgfx handles.
+namespace {
+PreparedTexture prepareMapTexture(Gw2Dat& dat,uint32_t id) {
+    PreparedTexture out;
+    auto source=extract::load_texture_source(dat,id,false);
+    size_t level=0;
+    const auto choose=[&](const auto& mips) {
+        while (level+1<mips.size() && std::max<int>(mips[level].width,mips[level].height)>detail::mapTextureEdge) ++level;
+    };
+    auto append=[&](std::vector<uint8_t> pixels,int w,int h) {
+        if (w<=0 || h<=0 || pixels.size()!=size_t(w)*h*4) throw std::runtime_error("invalid mip");
+        out.bytes+=pixels.size(); out.levels.push_back(std::move(pixels));
+    };
+    if (!source.dds.empty()) {
+        auto t=dds::parse_texture_2d(source.dds);
+        if (!t || t->mips.empty()) return {};
+        choose(t->mips); out.srgb=t->srgb;
+        if (t->block_compressed) {
+            // Preserve native DDS channel format and the authored mip tail.
+            // bgfx's skip parameter drops the larger levels on creation.
+            const auto& top=t->mips[level];
+            out.width=int(top.width); out.height=int(top.height);
+            if (out.width>4096 || out.height>4096 || source.dds.size()>32ull*1024*1024) return {};
+            out.skip=uint8_t(level);
+            out.bytes=source.dds.size()-top.offset; // conservative payload estimate
+            out.dds=std::move(source.dds); return out;
+        }
+        int w=int(t->mips[level].width),h=int(t->mips[level].height);
+        auto rgba=dds::rgba8_mip(source.dds,*t,level);
+        if (rgba.size()!=size_t(w)*h*4 || rgba.empty()) return {};
+        while (std::max(w,h)>detail::mapTextureEdge) { rgba=boxHalve(rgba,w,h); w=std::max(1,w/2); h=std::max(1,h/2); }
+        out.width=w; out.height=h; append(std::move(rgba),w,h);
+        for (size_t i=level+1;i<t->mips.size() && (w>1||h>1);++i) {
+            const auto& m=t->mips[i];
+            if (int(m.width)!=std::max(1,w/2) || int(m.height)!=std::max(1,h/2)) continue;
+            w=int(m.width); h=int(m.height); append(dds::rgba8_mip(source.dds,*t,i),w,h);
+        }
+    } else {
+        const auto& t=source.texture;
+        if (t.mips.empty()) return {};
+        choose(t.mips);
+        auto im=atex::decode(t,level);
+        int w=im.width,h=im.height;
+        if (w<=0 || h<=0 || im.rgba.size()!=size_t(w)*h*4) return {};
+        while (std::max(w,h)>detail::mapTextureEdge) { im.rgba=boxHalve(im.rgba,w,h); w=std::max(1,w/2); h=std::max(1,h/2); }
+        out.width=w; out.height=h; append(std::move(im.rgba),w,h);
+        for (size_t i=level+1;i<t.mips.size() && (w>1||h>1);++i) {
+            if (t.mips[i].width!=std::max(1,w/2) || t.mips[i].height!=std::max(1,h/2)) continue;
+            auto mip=atex::decode(t,i); w=mip.width; h=mip.height; append(std::move(mip.rgba),w,h);
+        }
+    }
+    int w=out.width,h=out.height;
+    for(size_t i=1;i<out.levels.size();++i) { w=std::max(1,w/2); h=std::max(1,h/2); }
+    while (w>1 || h>1) {
+        auto pixels=boxHalve(out.levels.back(),w,h); w=std::max(1,w/2); h=std::max(1,h/2); append(std::move(pixels),w,h);
+    }
+    return out;
+}
+
+void startMapJob(NativeMap& m,uint32_t id) {
+    auto work=m.work;
+    std::unordered_set<uint32_t> known;
+    for (const auto& [file,h]:m.textures) known.insert(file);
+    m.loading=id;
+    m.plan.jobs.at(id).status=detail::NativeMapJob::Status::Loading;
+    try {
+        std::thread([work,id,known=std::move(known)] {
+            auto p=std::make_unique<PreparedMapModel>(); p->fileId=id;
+            try {
+                if (work->archive.mft_data_list.empty()) {
+                    load_dat_file(work->archive,work->path);
+                    const auto& d=work->archive;
+                    if(d.file_info.file_size!=work->fileSize || d.mft_header.sequence!=work->sequence ||
+                       d.metadata_checks.mft_crc_computed!=work->mftCrc ||
+                       d.metadata_checks.directory_crc32c_computed!=work->directoryCrc) {
+                        work->archive=Gw2Dat{};
+                        throw std::runtime_error("archive changed; reopen DAT");
+                    }
+                }
+                auto& dat=work->archive; const auto& tpl=*work->tpl;
+                if (work->cancelled) return;
+                uint32_t base=get_by_base_id(dat,id);
+                if (!base || base>dat.mft_data_list.size()) throw std::runtime_error("model File ID unavailable");
+                auto bytes=decomp(dat,base-1,64ull*1024*1024);
+                mdl::Extractor ex(bytes,tpl);
+                p->model=ex.extract(); p->geosets=ex.extractGeosetsRaw();
+                if (p->geosets.empty()) throw std::runtime_error("no model geometry");
+                for (const auto& gs:p->geosets) {
+                    p->geometryBytes+=gs.vertexBytes.size()+gs.indices.size()*2;
+                    for (const auto& indices:gs.lodIndices) p->geometryBytes+=indices.size()*2;
+                }
+                if (p->geometryBytes>64ull*1024*1024) throw std::runtime_error("model staging geometry limit");
+                size_t staging=0,amatStaging=0;
+                for (const auto& mat:p->model.materials) {
+                    if (work->cancelled) return;
+                    if (mat.materialFile && !p->amats.contains(mat.materialFile)) {
+                        auto found=work->amats.find(mat.materialFile);
+                        if(found!=work->amats.end()) p->amats.emplace(mat.materialFile,found->second);
+                        else {
+                            auto pkg=std::make_shared<AmatPackage>();
+                            try {
+                                uint32_t b=get_by_base_id(dat,mat.materialFile);
+                                if (b && b<=dat.mft_data_list.size()) {
+                                    auto amat=decomp(dat,b-1,32ull*1024*1024);
+                                    if(amat.size()>64ull*1024*1024-amatStaging) throw std::runtime_error("AMAT staging budget");
+                                    amatStaging+=amat.size();
+                                    *pkg=convertAmat(mdl::Extractor(amat,tpl).extractAmatTree());
+                                    if(work->amats.size()>=64 || amat.size()>64ull*1024*1024-work->amatBytes) {
+                                        work->amats.clear();work->amatBytes=0;
+                                    }
+                                    work->amats.emplace(mat.materialFile,pkg);work->amatBytes+=amat.size();
+                                }
+                            } catch (const std::exception& e) { pkg->error=e.what(); }
+                            p->amats.emplace(mat.materialFile,std::move(pkg));
+                        }
+                    }
+                    for (const auto& tex:mat.textures) {
+                        if (work->cancelled) return;
+                        if (!tex.fileId || known.contains(tex.fileId) || p->textures.contains(tex.fileId)) continue;
+                        PreparedTexture t;
+                        try { t=prepareMapTexture(dat,tex.fileId); } catch (const std::exception&) {}
+                        size_t memory=t.dds.empty()?t.bytes:t.dds.size();
+                        if (memory>64ull*1024*1024-staging) t={}; else staging+=memory;
+                        p->textures.emplace(tex.fileId,std::move(t));
+                    }
+                }
+            } catch (const std::exception& e) { p->error=e.what(); }
+            if (!work->cancelled) { std::lock_guard lock(work->mutex); work->ready=std::move(p); }
+        }).detach();
+    } catch (const std::exception& e) {
+        m.plan.jobs.at(id).status=detail::NativeMapJob::Status::Failed;
+        m.loading=0; ++m.failedModels; m.lastError=e.what();
+    }
+}
+
+void pumpMap(NativeMap& m) {
+    // Consume at most one model per rendered frame. Texture decode, DAT reads
+    // and AMAT parse ran off-thread. A single huge GPU upload can still exceed
+    // a frame; the staging cap and small texture mips bound the worst case.
+    std::unique_ptr<PreparedMapModel> p;
+    { std::lock_guard lock(m.work->mutex); p=std::move(m.work->ready); }
+    if (p) {
+        using Status=detail::NativeMapJob::Status;
+        auto& j=m.plan.jobs.at(p->fileId); m.loading=0; m.lastFile=p->fileId;
+        if (!p->error.empty()) { j.status=Status::Failed; ++m.failedModels; m.lastError=p->error;
+            if(p->error=="archive changed; reopen DAT") m.work->cancelled=true;
+        }
+        else if (p->geometryBytes>detail::mapGeometryBudget-m.geometryBytes) {
+            j.status=Status::Budget; ++m.budgetModels; m.budgetHit=true;
+        } else {
+            auto part=std::make_unique<Part>();
+            part->visibility.rest=p->model.restVisibility();
+            std::string error;
+            bool ok=false;
+            try { ok=buildDraws(m.work->archive,*m.work->tpl,p->model,p->geosets,p->model.skeleton,*part,error,p.get()); }
+            catch (const std::exception& e) { error=e.what(); }
+            m.skippedMeshes+=part->skipped; m.textureMisses+=part->missingTextures;
+            if (ok) {
+                render::Vec3 lo{1e30f,1e30f,1e30f},hi{-1e30f,-1e30f,-1e30f};
+                for (const auto& gs:p->geosets) {
+                    lo.x=std::min(lo.x,gs.minB[0]); lo.y=std::min(lo.y,gs.minB[1]); lo.z=std::min(lo.z,gs.minB[2]);
+                    hi.x=std::max(hi.x,gs.maxB[0]); hi.y=std::max(hi.y,gs.maxB[1]); hi.z=std::max(hi.z,gs.maxB[2]);
+                }
+                auto d=render::sub(hi,lo);
+                NativeMap::Bounds b{{(lo.x+hi.x)*.5f,(lo.y+hi.y)*.5f,(lo.z+hi.z)*.5f},std::sqrt(render::dot(d,d))*.5f};
+                if (!std::isfinite(b.radius) || b.radius<1) b={{0,0,0},1};
+                m.bounds.emplace(p->fileId,b);
+                m.geometryBytes+=p->geometryBytes; m.models.emplace(p->fileId,std::move(part)); j.status=Status::Ready;
+            } else {
+                for(const auto& d:part->draws) m.meshBuffers-=2+d.lods.size();
+                ++m.failedModels; j.status=Status::Failed; m.lastError=error;
+            }
+        }
+    }
+    if (!m.loading && !m.work->cancelled) if (auto id=m.plan.next(m.eye)) startMapJob(m,id);
+}
+
+// Coarse untextured terrain uses the existing inspection shader. This is a
+// deliberately reconstructed ground pass, not a claim of native terrain AMAT.
+bool buildMapGround(NativeMap& m,std::string& error) {
+    if (!m.terrain) return false;
+    const auto& t=*m.terrain;
+    if (t.width<2 || t.height<2 || t.heights.size()!=size_t(t.width)*t.height) return false;
+    if (!g.preview.prepare(error)) return false;
+    const uint32_t step=std::max(1u,(std::max(t.width,t.height)+255u)/256u);
+    const uint32_t w=(t.width-1+step-1)/step+1,h=(t.height-1+step-1)/step+1;
+    struct Vertex { float pos[3],normal[3],uv[2]; uint8_t indices[4]; float weights[4]; };
+    std::vector<Vertex> vertices; vertices.reserve(size_t(w)*h);
+    auto height=[&](uint32_t x,uint32_t y){return t.heights[size_t(y)*t.width+x];};
+    for(uint32_t y=0;y<h;++y) for(uint32_t x=0;x<w;++x) {
+        uint32_t sx=std::min(x*step,t.width-1),sy=std::min(y*step,t.height-1);
+        uint32_t x0=sx?sx-1:sx,x1=std::min(sx+1,t.width-1),y0=sy?sy-1:sy,y1=std::min(sy+1,t.height-1);
+        auto n=render::norm({(height(x1,sy)-height(x0,sy))/(float(x1-x0)*t.dx),
+            (height(sx,y1)-height(sx,y0))/(float(y1-y0)*t.dy),-1});
+        vertices.push_back({{t.x0+sx*t.dx,t.y0+sy*t.dy,height(sx,sy)},{n.x,n.y,n.z},{0,0},{0,0,0,0},{1,0,0,0}});
+    }
+    std::vector<uint32_t> indices; indices.reserve(size_t(w-1)*(h-1)*6);
+    for(uint32_t y=0;y+1<h;++y) for(uint32_t x=0;x+1<w;++x) {
+        uint32_t a=y*w+x,b=a+1,c=a+w,d=c+1;
+        indices.insert(indices.end(),{a,c,b,b,c,d});
+    }
+    bgfx::VertexLayout layout;
+    layout.begin().add(bgfx::Attrib::Position,3,bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Normal,3,bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord0,2,bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Indices,4,bgfx::AttribType::Uint8,false,true)
+        .add(bgfx::Attrib::Weight,4,bgfx::AttribType::Float).end();
+    if (layout.getStride()!=sizeof(Vertex)) return false;
+    m.groundVB=bgfx::createVertexBuffer(bgfx::copy(vertices.data(),uint32_t(vertices.size()*sizeof(Vertex))),layout);
+    m.groundIB=bgfx::createIndexBuffer(bgfx::copy(indices.data(),uint32_t(indices.size()*4)),BGFX_BUFFER_INDEX32);
+    m.groundIndices=uint32_t(indices.size());
+    return bgfx::isValid(m.groundVB)&&bgfx::isValid(m.groundIB);
+}
+} // namespace
+
+bool has_map() { return bool(g.map); }
+void set_map_layer(int layer,bool visible) {
+    if (g.map && layer>=0 && layer<int(g.map->plan.layers.size())) g.map->plan.layers[layer]=visible;
+}
+void frame_map_layer(int layer) {
+    if (!g.map) return;
+    auto& m=*g.map;
+    float lo[3]={1e30f,1e30f,1e30f},hi[3]={-1e30f,-1e30f,-1e30f};
+    auto add=[&](const float p[3]) { for(int k=0;k<3;++k) {lo[k]=std::min(lo[k],p[k]);hi[k]=std::max(hi[k],p[k]);} };
+    if (layer<0 && m.terrain) {
+        const auto& t=*m.terrain;
+        float a[]={t.x0,t.y0,t.minZ},b[]={t.x0+(t.width-1)*t.dx,t.y0+(t.height-1)*t.dy,t.maxZ}; add(a);add(b);
+    } else for (const auto& p:m.plan.placements) if(layer<0||p.instance.layer==layer) add(p.instance.pos);
+    if (lo[0]>hi[0]) return;
+    float c[3];for(int k=0;k<3;++k)c[k]=(lo[k]+hi[k])*.5f;
+    float span=std::max({hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2],1000.f});
+    m.eye[0]=c[0]; m.eye[1]=c[1]-span*.75f; m.eye[2]=c[2]-span*.65f;
+    m.yaw=0; m.pitch=std::atan2(span*.65f,span*.75f); m.speed=std::clamp(span*.10f,500.f,10000.f);
+    m.farPlane=std::clamp(span*5.f,20000.f,500000.f);
+}
+void map_move(float forward,float right,float up,float seconds) {
+    if (!g.map) return;
+    auto& m=*g.map; float d=m.speed*std::clamp(seconds,0.f,.1f);
+    float sy=std::sin(m.yaw),cy=std::cos(m.yaw),cp=std::cos(m.pitch),sp=std::sin(m.pitch);
+    m.eye[0]+=d*(forward*sy*cp+right*cy);
+    m.eye[1]+=d*(forward*cy*cp-right*sy);
+    m.eye[2]+=d*(forward*sp-up);
+}
+
+bool set_map(const Gw2Dat& dat,const MapScene& scene,std::string& error) {
+    if(!g.inited) {error="bgfx is not initialised";return false;}
+    auto tpl=castlemist::tpl::get_or_auto_load();
+    if(!tpl) {error="Load the packfile template first";return false;}
+    if(scene.nativePlacements.empty()&&!scene.terrain) {error="No map placements or terrain";return false;}
+    destroyDraws(); clear_paper_doll_background();
+    g.forceTwoSided=false;
+    g.map=std::make_unique<NativeMap>(); auto& m=*g.map;
+    m.work=std::make_shared<MapWork>(); m.work->path=dat.file_info.file_path; m.work->tpl=std::move(tpl);
+    m.work->fileSize=dat.file_info.file_size; m.work->sequence=dat.mft_header.sequence;
+    m.work->mftCrc=dat.metadata_checks.mft_crc_computed; m.work->directoryCrc=dat.metadata_checks.directory_crc32c_computed;
+    m.terrain=scene.terrain; m.env=scene.env;
+    for(const auto& p:scene.nativePlacements) m.plan.add(p);
+    m.worlds.reserve(m.plan.placements.size());
+    for(const auto& p:m.plan.placements) m.worlds.push_back(render::sceneWorld(p.instance.pos,p.instance.rot,p.instance.scale));
+    frame_map_layer(-1);
+    if (!buildMapGround(m,error) && !error.empty()) m.lastError=error;
+    bgfx::setDebug(BGFX_DEBUG_TEXT);
+    g.status="Native map: reconstructed terrain, streaming original model shaders";
+    return true;
+}
 
 std::vector<std::wstring> character_races(Gw2Dat& dat) {
     g.catalog = extract::composite::catalog(dat);
@@ -1898,9 +2326,10 @@ void render() {
     }
     bgfx::setViewRect(kPreviewView, 0, 0, uint16_t(g.width), uint16_t(g.height));
     bgfx::touch(kPreviewView);
-    g.paperDollBackground.draw(kPreviewView);
+    if (!g.map) g.paperDollBackground.draw(kPreviewView);
+    if (g.map) pumpMap(*g.map);
 
-    if (g.ordered.empty()) { g.trace.reset(); finishFrame(); return; }
+    if (!g.map && g.ordered.empty()) { g.trace.reset(); finishFrame(); return; }
 
     const float width = float(g.width), height = float(g.height);
     // The screen-space UVs refer to this render viewport.
@@ -1918,17 +2347,24 @@ void render() {
     // castlemist::render does, and it is why the up vector can be a constant --
     // there is no pole for it to flip across.
     const float camDist = g.radius * g.distMul;
-    const float eye[3] = {g.centre[0], g.centre[1], g.centre[2] - camDist};
-    const float up[3] = {0.0f, 1.0f, 0.0f};
-
+    float eye[3] = {g.centre[0], g.centre[1], g.centre[2] - camDist};
+    float at[3]={g.centre[0],g.centre[1],g.centre[2]},up[3]={0,1,0};
+    if (g.map) {
+        const auto& m=*g.map; std::copy_n(m.eye,3,eye);
+        const float cp=std::cos(m.pitch);
+        at[0]=eye[0]+std::sin(m.yaw)*cp*100.f;
+        at[1]=eye[1]+std::cos(m.yaw)*cp*100.f;
+        at[2]=eye[2]+std::sin(m.pitch)*100.f;
+        up[1]=0;up[2]=-1;
+    }
     float view[16], proj[16], viewProj[16];
     bx::mtxLookAt(view, bx::Vec3(eye[0], eye[1], eye[2]),
-                  bx::Vec3(g.centre[0], g.centre[1], g.centre[2]), bx::Vec3(up[0], up[1], up[2]));
+                  bx::Vec3(at[0],at[1],at[2]), bx::Vec3(up[0], up[1], up[2]));
     // Near/far bracketed to the model so the depth buffer keeps its precision.
     // Generous on the far side: the trackball can swing a long model's far end
     // well past the centre, and clipping it looks like geometry going missing.
-    const float zn = std::max(camDist - g.radius * 2.0f, g.radius * 0.02f);
-    const float zf = camDist + g.radius * 6.0f;
+    const float zn = g.map ? 10.f : std::max(camDist - g.radius * 2.0f, g.radius * 0.02f);
+    const float zf = g.map ? g.map->farPlane : camDist + g.radius * 6.0f;
     if (g.usesFarDepth) {
         // The original depth-fade shaders decode the sampled red channel as
         // depth = sample * ScreenDims.w - ScreenDims.z. R32F preserves the
@@ -2026,23 +2462,82 @@ void render() {
         if (g.body) advanceParticles(*g.body, dt, phase);
         for (auto& [slot, part] : g.parts) advanceParticles(*part, dt, part->phase);
     }
-    const bool inspect = g.mode <= CharacterMode::Wireframe;
-    const bool captureScene = !inspect && std::any_of(g.ordered.begin(), g.ordered.end(), [](const auto& pair) {
+    const bool inspect = !g.map && g.mode <= CharacterMode::Wireframe;
+    const bool captureScene = !g.map && !inspect && std::any_of(g.ordered.begin(), g.ordered.end(), [](const auto& pair) {
         return pair.second->visible && pair.second->samplesScene;
     }) && prepareOpaqueScene();
+    // Keep the existing Game 1:1 draw path for both renderers. For a scene,
+    // each submission carries its own transform and a distance-selected LOD.
+    struct Submission { Part* part; Draw* draw; const float* world; float distance; float radius; };
+    std::vector<Submission> submissions;
+    if (g.map) {
+        auto& m=*g.map;
+        m.visible=m.draws=0;
+        if (m.plan.layers[1] && bgfx::isValid(m.groundVB) && bgfx::isValid(m.groundIB)) {
+            auto& preview=g.preview;
+            float identity[16]; bx::mtxIdentity(identity);
+            const float settings[4]={0,0,0,1};
+            bgfx::setUniform(preview.bones,identity,1);
+            bgfx::setUniform(preview.transform,viewProjT);
+            bgfx::setUniform(preview.settings,settings);
+            bgfx::setTexture(0,preview.albedo,g.texWhite);
+            bgfx::setTexture(1,preview.normal,g.texWhite);
+            bgfx::setVertexBuffer(0,m.groundVB);
+            bgfx::setIndexBuffer(m.groundIB,0,m.groundIndices);
+            bgfx::setState(BGFX_STATE_WRITE_RGB|BGFX_STATE_WRITE_A|BGFX_STATE_WRITE_Z|BGFX_STATE_DEPTH_TEST_LEQUAL);
+            bgfx::submit(kPreviewView,preview.program);
+        }
+        render::Mat4 vp; std::copy_n(viewProj,16,vp.m);
+        float planes[6][4]; render::frustum_planes(vp,planes);
+        for (size_t n=0;n<m.plan.placements.size();++n) {
+            const auto& p=m.plan.placements[n];
+            if (!m.plan.layers[p.instance.layer]) continue;
+            const auto it=m.models.find(p.fileId);
+            if (it==m.models.end()) continue;
+            const auto& bounds=m.bounds.at(p.fileId);
+            const auto centre=render::transformPoint(bounds.centre,m.worlds[n]);
+            const float radius=bounds.radius*std::abs(p.instance.scale);
+            const auto delta=render::sub(centre,{eye[0],eye[1],eye[2]});
+            const float distance=std::sqrt(render::dot(delta,delta));
+            if (!std::isfinite(radius) || !std::isfinite(distance) || distance-radius>zf) continue;
+            bool outside=false;
+            for(const auto& pl:planes) if(pl[0]*centre.x+pl[1]*centre.y+pl[2]*centre.z+pl[3]<-radius) {outside=true;break;}
+            if (outside || (distance>radius && radius/distance*height<.7f)) continue;
+            ++m.visible;
+            for (auto& d:it->second->draws)
+                if (!d.particles && !d.samplesScene)
+                    submissions.push_back({it->second.get(),&d,m.worlds[n].m,distance,radius});
+        }
+        const size_t limit=std::min<size_t>(detail::mapDrawLimit,bgfx::getCaps()->limits.maxDrawCalls>32?bgfx::getCaps()->limits.maxDrawCalls-32:0);
+        if (submissions.size()>limit) {
+            std::partial_sort(submissions.begin(),submissions.begin()+limit,submissions.end(),[](auto& a,auto& b){return a.distance<b.distance;});
+            submissions.resize(limit);
+        }
+        std::stable_sort(submissions.begin(),submissions.end(),[](const auto& a,const auto& b) {
+            const bool blendA=(a.draw->state&BGFX_STATE_BLEND_MASK)!=0,blendB=(b.draw->state&BGFX_STATE_BLEND_MASK)!=0;
+            if(blendA!=blendB) return !blendA;
+            if(blendA && a.distance!=b.distance) return a.distance>b.distance;
+            if(a.draw->sortLayer!=b.draw->sortLayer) return a.draw->sortLayer<b.draw->sortLayer;
+            return a.draw->sortOrder<b.draw->sortOrder;
+        });
+    } else {
+        submissions.reserve(g.ordered.size());
+        for (const auto& [part,draw]:g.ordered) submissions.push_back({part,draw,nullptr,0,1});
+    }
     std::vector<float> palette;
-    for (const auto& [part, draw] : g.ordered) {
+    for (const auto& submission : submissions) {
+        auto* part=submission.part; auto* draw=submission.draw;
         const Draw& d = *draw;
         if (!d.visible || (d.samplesScene && !captureScene)) continue;
         if (d.particles && (g.mode == CharacterMode::Plain || g.mode == CharacterMode::Wireframe)) continue;
         if (!d.particles && !part->overrides.shown(uint32_t(d.meshIndex), d.visBone, activeVisibility(*part), part == g.body.get() ? phase : part->phase))
             continue;
         const bool attached = part->socket >= 0;
-        const float* world = attached ? part->world : g.world;
+        const float* world = submission.world ? submission.world : attached ? part->world : g.world;
         const auto& pose = attached ? part->pose : g.pose;
         const auto& bones = attached ? part->bones :
                             part->skinBinds.empty() ? g.poseBones : part->skinBinds;
-        const bool animated = attached ? part->clip.valid : posed || !part->skinBinds.empty();
+        const bool animated = !g.map && (attached ? part->clip.valid : posed || !part->skinBinds.empty());
         auto surfaceMatrix = [&](int bone, float out[16]) {
             if (!animated || bone < 0 || bone >= int(pose.size())) {
                 std::memcpy(out, world, 16 * sizeof(float));
@@ -2105,6 +2600,7 @@ void render() {
             for (const auto& u : list) {
                 if (u.isSampler()) continue;
                 bgfx::UniformHandle h = uniformFor(u);
+                if (!bgfx::isValid(h)) continue;
                 if (u.name == "Projection") { bgfx::setUniform(h, projT); continue; }
                 if (u.name == "ViewProjection") { bgfx::setUniform(h, viewProjT); continue; }
                 if (u.name == "World")          { bgfx::setUniform(h, drawWorldT); continue; }
@@ -2174,6 +2670,14 @@ void render() {
                     // A standalone prop has no character backlight or its
                     // shadow buffer. Keep the authored blint gain intact.
                     if (g.race < 0 && u.name == "BacklightColor") value = {};
+                    if (g.map && g.map->env.present) {
+                        const auto& env=g.map->env;
+                        if(u.name=="shSun" || u.name=="shSunData") {
+                            for(int k=0;k<3;++k)value.v[k]=env.sunDir[k];
+                        } else if(u.name=="shSunColor") {
+                            for(int k=0;k<3;++k)value.v[k]=env.sunColor[k]*env.sunIntensity;
+                        }
+                    }
                     if (g.mode == CharacterMode::Shader) {
                         if (u.name == "shRed" || u.name == "shGreen" || u.name == "shBlue")
                             value = {{0, .13f, 0, .64f}};
@@ -2206,15 +2710,43 @@ void render() {
 
         if (!d.particles) {
             bgfx::setVertexBuffer(0, d.vb);
-            bgfx::setIndexBuffer(d.ib, 0, d.indexCount);
+            auto ib=d.ib; uint32_t count=d.indexCount;
+            if(g.map && !d.lods.empty()) {
+                const float pixels=submission.radius/std::max(1.f,submission.distance)*height;
+                size_t lod=pixels<12.f?d.lods.size():pixels<48.f?std::min<size_t>(2,d.lods.size()):pixels<120.f?1:0;
+                if(lod) {ib=d.lods[lod-1].first;count=d.lods[lod-1].second;}
+            }
+            bgfx::setIndexBuffer(ib,0,count);
         }
         bgfx::setState(state);
         // Reuse the complete draw, including its bone palette, in both views.
         if (captureScene && !d.samplesScene && !(state & BGFX_STATE_BLEND_MASK))
             bgfx::submit(kOpaqueView, d.program, 0, BGFX_DISCARD_NONE);
         bgfx::submit(kPreviewView, d.program, 0, BGFX_DISCARD_ALL);
+        if(g.map) ++g.map->draws;
     }
-
+    if(g.map) {
+        auto& m=*g.map;
+        const size_t ready=m.models.size();
+        size_t placed=0,pending=0;
+        for(const auto& [id,j]:m.plan.jobs) {
+            if(j.status==detail::NativeMapJob::Status::Ready) placed+=j.placements.size();
+            if(j.status==detail::NativeMapJob::Status::Pending) ++pending;
+        }
+        char message[384];
+        std::snprintf(message,sizeof(message),"Native map | models %zu/%zu | placements %zu/%zu | loading %u | last %u | failed %zu | budget skips %zu | missing texture bindings %zu",
+            ready,m.plan.jobs.size(),placed,m.plan.placements.size(),m.loading,m.lastFile,m.failedModels,m.budgetModels,m.textureMisses);
+        g.status=message;
+        bgfx::dbgTextClear();
+        bgfx::dbgTextPrintf(1,1,0x0f,"Native map: game prop shaders / reconstructed ground");
+        bgfx::dbgTextPrintf(1,2,0x0f,"Models %zu/%zu | placements %zu/%zu | pending %zu",ready,m.plan.jobs.size(),placed,m.plan.placements.size(),pending);
+        bgfx::dbgTextPrintf(1,3,0x0f,"Loading File ID %u | last %u | failed %zu | budget skips %zu",m.loading,m.lastFile,m.failedModels,m.budgetModels);
+        bgfx::dbgTextPrintf(1,4,0x0f,"GPU cache: %zu textures (~%zu MiB), %zu programs, ~%zu MiB geometry",m.textures.size(),m.textureBytes/(1024*1024),m.programs.size(),m.geometryBytes/(1024*1024));
+        bgfx::dbgTextPrintf(1,5,0x0f,"Visible %zu | submitted %zu draws | skipped meshes %zu | missing texture bindings %zu",m.visible,m.draws,m.skippedMeshes,m.textureMisses);
+        bgfx::dbgTextPrintf(1,6,0x0f,"%.0f %.0f %.0f | WASD Q/E fly, drag look, wheel speed %.0f",eye[0],eye[1],eye[2],m.speed);
+        if(m.budgetHit) bgfx::dbgTextPrintf(1,7,0x0e,"Resource budget reached: some assets reduced or omitted");
+        if(!m.lastError.empty()) bgfx::dbgTextPrintf(1,8,0x0c,"Last error: %.90s",m.lastError.c_str());
+    }
     finishFrame();
     g.trace.reset();
 }

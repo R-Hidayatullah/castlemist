@@ -2,8 +2,7 @@
 
 namespace castlemist::ui {
 
-// The independent bgfx surface is a single-model/character viewer. A loaded
-// map is not a bgfx model, even if a previous archive model is still cached.
+// Route map scenes to their own progressive loader, never to set_model().
 enum class GamePreviewTarget { None, MapScene, ArchiveModel, Character };
 
 constexpr GamePreviewTarget choose_game_preview_target(bool character,
@@ -17,6 +16,10 @@ constexpr GamePreviewTarget choose_game_preview_target(bool character,
 
 constexpr bool supports_bgfx(GamePreviewTarget target) {
     return target == GamePreviewTarget::ArchiveModel || target == GamePreviewTarget::Character;
+}
+
+constexpr bool supports_native_map(GamePreviewTarget target, bool current_map) {
+    return target == GamePreviewTarget::MapScene && current_map;
 }
 
 } // namespace castlemist::ui

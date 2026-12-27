@@ -6,6 +6,7 @@
 #include "castlemist/core/asset_type.h"
 #include "castlemist/core/packfile.h"
 #include "castlemist/core/text.h"
+#include "castlemist/render/gw2bgfx_view.h"
 
 #include <algorithm>
 #include <atomic>
@@ -38,6 +39,9 @@ bool load_dat_path(HWND hwnd, const wchar_t* path) {
 
         stop_video();
         close_character_dialog();
+        leave_archive_bgfx();
+        if (gw2bgfxview::has_map()) gw2bgfxview::clear_model();
+        g_app->bgfx_model_loaded=false;
         g_app->data_gw2 = std::move(fresh);
         g_app->current_entry = ExtractedEntry{};
         g_app->has_loaded_entry = false;

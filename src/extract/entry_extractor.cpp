@@ -35,7 +35,7 @@ namespace castlemist::extract {
 // `raw_bytes` was read off disk -- this is what makes it safe to run on a
 // background thread. `dat_path` is used to resolve model textures.
 ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t extra_bytes,
-                                    const std::string& dat_path, bool already_plain, uint32_t base_id, bool tiled_pimg) {
+                                    const std::string& dat_path, bool already_plain, uint32_t base_id, bool tiled_pimg, bool defer_map_models) {
     ExtractedEntry result;
     result.compressed = raw_bytes;
 
@@ -99,7 +99,7 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t ext
                     result.kind = PreviewKind::Map;
                     auto tpl = castlemist::tpl::get_or_auto_load();
                     if (tpl && !dat_path.empty()) {
-                        result.map = build_map_scene(result.decompressed, dat_path, *tpl);
+                        result.map = build_map_scene(result.decompressed, dat_path, *tpl, defer_map_models);
                     }
                     return result;
                 }
@@ -326,7 +326,7 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t ext
         result.kind = PreviewKind::Map;
         auto tpl = castlemist::tpl::get_or_auto_load();
         if (tpl && !dat_path.empty()) {
-            result.map = build_map_scene(result.decompressed, dat_path, *tpl);
+            result.map = build_map_scene(result.decompressed, dat_path, *tpl, defer_map_models);
         }
         return result;
     }
@@ -385,8 +385,8 @@ ExtractedEntry extract_entry_indexed(const std::string& file_path, const MftData
                                 mft_index + 1);
 }
 
-ExtractedEntry extract_entry_indexed_tiled(const std::string& path,const MftData& entry,uint32_t index) {
-    return decompress_raw_entry(read_entry_bytes(path,entry),entry.extra_bytes(),path,false,index+1,true);
+ExtractedEntry extract_entry_indexed_tiled(const std::string& path,const MftData& entry,uint32_t index, bool defer_map_models) {
+    return decompress_raw_entry(read_entry_bytes(path,entry),entry.extra_bytes(),path,false,index+1,true,defer_map_models);
 }
 
 ExtractedEntry extract_entry_tiled(Gw2Dat& dat,uint32_t index) {

@@ -116,11 +116,10 @@ void layout_children(int client_w, int client_h) {
     // camera and model untouched.
     const auto game_target = game_preview_target();
     const bool map_surface = show_model && game_target == GamePreviewTarget::MapScene;
+    const bool native_map = supports_native_map(game_target, map_entry);
     const bool show_game_button = g_app->hwnd_mode_gw2bgfx &&
-                                  (character || (show_model && supports_bgfx(game_target)));
-    // A map must never be covered by the single-model bgfx surface, including
-    // when a previous archive preview left the toggle checked.
-    if (map_surface && g_app->bgfx_view_active) {
+                                  (character || (show_model && (supports_bgfx(game_target)||native_map)));
+    if (map_surface && !native_map && g_app->bgfx_view_active) {
         leave_archive_bgfx();
         update_fly_timer();
     }
@@ -163,8 +162,10 @@ void layout_children(int client_w, int client_h) {
     SetWindowTextW(g_app->hwnd_mode_shader, map_surface ? L"Map shaders" : L"Shader");
     // "Fly" is a map-only view: it needs a scene to fly through.
     ShowWindow(g_app->hwnd_mode_fly, show_map ? SW_SHOW : SW_HIDE);
-    if (g_app->hwnd_mode_gw2bgfx != nullptr)
+    if (g_app->hwnd_mode_gw2bgfx != nullptr) {
+        SetWindowTextW(g_app->hwnd_mode_gw2bgfx,native_map ? L"Native map" : L"Game 1:1");
         ShowWindow(g_app->hwnd_mode_gw2bgfx, show_game_button ? SW_SHOW : SW_HIDE);
+    }
     ShowWindow(g_app->hwnd_model_reset, (show_model || character) ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_skel_toggle, (show_model && !show_map) ? SW_SHOW : SW_HIDE);
     bool show_anim = show_model && !show_map && castlemist::render::has_skeleton() &&
@@ -227,11 +228,11 @@ void layout_children(int client_w, int client_h) {
     EnableWindow(g_app->hwnd_mode_fly,render::fly_ready());
     ShowWindow(g_app->hwnd_layer_prop, show_map ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_layer_zone, show_map ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_app->hwnd_layer_coll, show_map ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_layer_coll, show_map && !(native_map&&use_bgfx) ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_layer_terrain, show_map ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_show_map, show_map ? SW_SHOW : SW_HIDE);
     // The inset preview belongs to the orbit map view; the fly view has no pick.
-    ShowWindow(g_app->hwnd_map_preview, (show_map && !fly_view_active()) ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_map_preview, (show_map && !fly_view_active() && !use_bgfx) ? SW_SHOW : SW_HIDE);
 
     if (tab == MiddleTab::Compressed) {
         MoveWindow(g_app->hwnd_hex_before, middle_x, content_y, middle_w, content_h, TRUE);
@@ -362,7 +363,7 @@ void layout_children(int client_w, int client_h) {
                 tb.push_back({g_app->hwnd_mode_shader, map_surface ? 92 : kButtonW, kButtonH, 0});
                 if (show_map) tb.push_back({g_app->hwnd_mode_fly, kButtonW, kButtonH, 0});
                 if (show_game_button)
-                    tb.push_back({g_app->hwnd_mode_gw2bgfx, 72, kButtonH, 0});
+                    tb.push_back({g_app->hwnd_mode_gw2bgfx, native_map ? 88 : 72, kButtonH, 0});
             }
             if (g_app->hwnd_character && !show_map && !content_mode)
                 tb.push_back({g_app->hwnd_character, 90, kButtonH, 0});

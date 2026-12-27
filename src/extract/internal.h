@@ -186,7 +186,7 @@ bool preview_asset_pack(ExtractedEntry& entry);
 
 /// @brief Load a map packfile's props, terrain and collision into one scene.
 std::shared_ptr<MapScene> build_map_scene(const std::vector<uint8_t>& map_bytes,
-                                          const std::string& dat_path, const nlohmann::json& tpl);
+                                          const std::string& dat_path, const nlohmann::json& tpl, bool deferModels = false);
 
 // -------------------------------------------------------------- PIMG atlases --
 // pimg_atlas.cpp
@@ -284,6 +284,6 @@ bool peek_is_bink_fileid(Gw2Dat& dat, uint32_t file_id);
 ///                         open, or it has no row for this id.
 ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t extra_bytes,
                                     const std::string& dat_path, bool already_plain = false,
-                                    uint32_t base_id = 0, bool tiled_pimg = false);
+                                    uint32_t base_id = 0, bool tiled_pimg = false, bool defer_map_models = false);
 
 } // namespace castlemist::extract

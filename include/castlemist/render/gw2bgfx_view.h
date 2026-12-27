@@ -28,6 +28,8 @@
 /// The model is loaded straight out of the archive by MFT index rather than
 /// from an already-built ModelPreview, deliberately: the whole point of the view
 /// is that nothing between the .dat and the draw call has been reinterpreted.
+struct MapScene;
+
 namespace castlemist::gw2bgfxview {
 
 /// @brief Whether this build has the bgfx surface compiled in.
@@ -59,6 +61,13 @@ void refresh_paper_doll_surface();
 /// @param mft_index Index into @p dat 's MFT list -- i.e. `baseId - 1`.
 /// @return false and fills @p error if the entry is not a usable model.
 bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error);
+
+/// Experimental progressive map view. Native prop shaders, reconstructed ground.
+bool set_map(const Gw2Dat& dat, const MapScene& scene, std::string& error);
+bool has_map();
+void set_map_layer(int layer, bool visible);
+void frame_map_layer(int layer);
+void map_move(float forward, float right, float up, float seconds);
 
 void clear_model();
 bool has_model();

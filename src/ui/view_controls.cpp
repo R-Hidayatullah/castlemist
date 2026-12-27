@@ -90,12 +90,14 @@ GamePreviewTarget game_preview_target() {
                        entry.kind == PreviewKind::Model && entry.model &&
                        row < g_app->data_gw2.mft_data_list.size();
     return choose_game_preview_target(g_app->character_preview,
-                                      !content && render::scene_shown(), model);
+                                      !content && (render::scene_shown() ||
+                                          (g_app->has_loaded_entry && entry.kind==PreviewKind::Map && entry.map && entry.map->deferredNativeModels)), model);
 }
 
 void leave_archive_bgfx() {
     if (!g_app || !g_app->bgfx_view_active) return;
     close_character_dialog();
+    if (gw2bgfxview::has_map()) { gw2bgfxview::clear_model(); g_app->bgfx_model_loaded=false; }
     g_app->bgfx_view_active = false;
     if (g_app->hwnd_mode_gw2bgfx)
         SendMessageW(g_app->hwnd_mode_gw2bgfx, BM_SETCHECK, BST_UNCHECKED, 0);
@@ -185,7 +187,7 @@ void set_model_mode(castlemist::render::RenderMode mode) {
     leave_archive_bgfx();
     // A retained map is not the active surface while previewing a model.
     const bool mapShader = mode == render::RenderMode::GameShader && render::scene_shown();
-    if (mapShader) ensure_map_game_materials();
+    if (mapShader && !(g_app->current_entry.map && g_app->current_entry.map->deferredNativeModels)) ensure_map_game_materials();
     // The fly view is a map view: selecting it brings the map back to the surface
     // even if a model preview had taken it.
     if (mode == castlemist::render::RenderMode::MapFly && castlemist::render::scene_active()) {
@@ -202,6 +204,8 @@ void set_model_mode(castlemist::render::RenderMode mode) {
         render::scene_game_ready() ? L"Map shaders: game prop shaders + reconstruction fallback."
                                    : L"Map shaders unavailable; using reconstructed materials.");
     else if (wasMapShader) SetWindowTextW(g_app->hwnd_status_label, L"Ready");
+    if (g_app->current_entry.map && g_app->current_entry.map->deferredNativeModels)
+        SetWindowTextW(g_app->hwnd_status_label,L"Legacy ground only: reopen without CASTLEMIST_NATIVE_MAP for full legacy preview.");
 }
 
 void reset_model_view() {

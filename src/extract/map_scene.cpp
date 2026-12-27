@@ -83,7 +83,7 @@ static std::vector<std::shared_ptr<ModelPreview>> load_static_props(
 // placement (prp2), load each unique prop model (deduped by fileId, capped), and
 // record one instance per placement with its world transform.
 std::shared_ptr<MapScene> build_map_scene(const std::vector<uint8_t>& map_bytes, const std::string& dat_path,
-                                          const nlohmann::json& tpl) {
+                                          const nlohmann::json& tpl, bool deferModels) {
     std::vector<castlemist::model::Extractor::MapProp> props;
     castlemist::model::Extractor::MapTerrain terr;
     castlemist::model::Extractor::MapCollision coll;
@@ -115,6 +115,18 @@ std::shared_ptr<MapScene> build_map_scene(const std::vector<uint8_t>& map_bytes,
         for (int k = 0; k < 3; ++k) { r.sunDir[k] = envLight.sunDir[k]; r.sunColor[k] = envLight.sunColor[k]; r.fillColor[k] = envLight.fillColor[k]; }
     }
 
+    scene->deferredNativeModels = deferModels;
+    scene->nativePlacements.reserve(props.size());
+    for (const auto& p : props) {
+        MapFilePlacement n;
+        n.fileId = p.fileId;
+        std::copy_n(p.pos, 3, n.instance.pos);
+        std::copy_n(p.rot, 3, n.instance.rot);
+        n.instance.scale = p.scale;
+        if (n.fileId) scene->nativePlacements.push_back(n);
+    }
+
+    if (!deferModels) {
     // 1) De-duplicate the prop models -> a list of unique fileIds to load (capped).
     constexpr size_t kMaxModels = 600;
     std::vector<uint32_t> uniqueIds;
@@ -158,6 +170,8 @@ std::shared_ptr<MapScene> build_map_scene(const std::vector<uint8_t>& map_bytes,
         scene->instances.push_back(in);
     }
 
+    }
+
     // Terrain has its own GPU grid. Never flatten it into prop geometry or bake
     // a second copy for the free camera.
     scene->terrain = build_terrain_grid(terr);
@@ -165,9 +179,26 @@ std::shared_ptr<MapScene> build_map_scene(const std::vector<uint8_t>& map_bytes,
         auto& grid = *scene->terrain;
         grid.hasWater = coll.hasWater && std::isfinite(coll.waterZ);
         grid.waterZ = grid.hasWater ? coll.waterZ : 0;
-        bind_terrain_materials(grid, map_bytes, dat);
+        if (!deferModels) bind_terrain_materials(grid, map_bytes, dat);
     }
-    if (auto cm = build_collision_model(coll)) {
+    // Native scene planning does not load zone meshes or textures. The layer
+    // starts hidden, so its models are only requested when enabled.
+    try {
+        auto zones = castlemist::model::Extractor(map_bytes, tpl).parseMapZones();
+        for (auto& z : zones) {
+            MapFilePlacement n;
+            n.fileId = z.fileId;
+            std::copy_n(z.pos, 3, n.instance.pos);
+            n.instance.scale = z.scale;
+            n.instance.layer = 3;
+            if (scene->terrain) {
+                float h = 0;
+                if (sample_terrain_height(*scene->terrain, z.pos[0], z.pos[1], h)) n.instance.pos[2] = h;
+            }
+            if (n.fileId) scene->nativePlacements.push_back(n);
+        }
+    } catch (const std::exception&) { /* optional zones */ }
+    if (!deferModels) if (auto cm = build_collision_model(coll)) {
         MapInstance in;
         in.model = static_cast<int>(scene->models.size());
         in.scale = 1.0f; in.layer = 2;
@@ -176,7 +207,7 @@ std::shared_ptr<MapScene> build_map_scene(const std::vector<uint8_t>& map_bytes,
         scene->instances.push_back(in);
     }
 
-    if (!scene->terrain && scene->instances.empty()) return nullptr;
+    if (!scene->terrain && scene->instances.empty() && scene->nativePlacements.empty()) return nullptr;
     return scene;
 }
 
@@ -266,6 +297,16 @@ void append_homestead_preview(MapScene& scene, const std::string& dat_path,
         if (get_by_base_id(dat, p.fileId) != p.baseId)
             throw std::runtime_error("Homestead model file/base mapping has changed: " + std::to_string(p.fileId));
         if (seen.insert(p.fileId).second) newIds.push_back(p.fileId);
+    }
+    for (const auto& p : preview.placements) {
+        auto instance = p.instance;
+        instance.layer = kHomesteadPreviewLayer;
+        scene.nativePlacements.push_back({p.fileId, instance});
+    }
+    if (scene.deferredNativeModels) {
+        // Still validate every reference, but do not decode the legacy copies.
+        append_homestead_instances(scene, preview);
+        return;
     }
     // Independent of the normal static-map cap; use the same model/material path.
     auto loaded = load_static_props(newIds, dat, *tpl);

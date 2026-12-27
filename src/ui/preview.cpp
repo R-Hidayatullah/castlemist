@@ -5,6 +5,7 @@
 
 #include "castlemist/core/text.h"
 #include "castlemist/extract/dye.h"
+#include "castlemist/render/gw2bgfx_view.h"
 
 #include <algorithm>
 #include <cwchar>
@@ -353,6 +354,10 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
             SendMessageW(g_app->hwnd_layer_zone, BM_SETCHECK, BST_UNCHECKED, 0);
             SendMessageW(g_app->hwnd_layer_coll, BM_SETCHECK, BST_UNCHECKED, 0);
             SendMessageW(g_app->hwnd_show_map, BM_SETCHECK, BST_CHECKED, 0);
+            if (ms.deferredNativeModels) {
+                g_app->bgfx_view_active = true;
+                SendMessageW(g_app->hwnd_mode_gw2bgfx, BM_SETCHECK, BST_CHECKED, 0);
+            }
             update_fly_timer();
         } else {
             castlemist::render::clear_model();
@@ -443,6 +448,8 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
     castlemist::info::show_entry_info(g_app->hwnd_info, g_app->data_gw2, mft_index, g_app->current_entry);
     set_export_enabled(true);
     relayout(); // swap in the surface that matches this entry's type
+    if (g_app->bgfx_view_active && g_app->hwnd_model_bgfx)
+        InvalidateRect(g_app->hwnd_model_bgfx, nullptr, FALSE);
     InvalidateRect(g_app->hwnd_preview, nullptr, FALSE);
     InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
 }
@@ -475,6 +482,11 @@ void on_entry_selected_homestead(uint32_t mft_index, std::filesystem::path manif
     snd::stop_effect();
     KillTimer(g_app->hwnd_main, TIMER_ANIM);
     close_character_dialog();
+    if (gw2bgfxview::has_map()) {
+        gw2bgfxview::clear_model();
+        leave_archive_bgfx();
+        g_app->bgfx_model_loaded = false;
+    }
     g_app->current_entry = ExtractedEntry{};
     g_app->has_loaded_entry = false;
     set_export_enabled(false);
@@ -493,12 +505,15 @@ void on_entry_selected_homestead(uint32_t mft_index, std::filesystem::path manif
     std::string file_path = g_app->data_gw2.file_info.file_path;
     MftData entry_copy = g_app->data_gw2.mft_data_list[mft_index];
     HWND hwnd_main = g_app->hwnd_main;
+    wchar_t nativeFlag[8]{};
+    const bool deferMap = gw2bgfxview::available() &&
+        GetEnvironmentVariableW(L"CASTLEMIST_NATIVE_MAP", nativeFlag, 8) == 1 && nativeFlag[0] == L'1';
 
     // Fully self-contained: touches no shared state (own file handle inside
     // extract_entry, copies of everything else), so it's safe to just detach
     // and let stale results be discarded by generation number when they
     // arrive -- no thread ever needs to be waited on or interrupted.
-    std::thread([hwnd_main, generation, mft_index, file_path = std::move(file_path), entry_copy, manifest = std::move(manifest)]() {
+    std::thread([hwnd_main, generation, mft_index, file_path = std::move(file_path), entry_copy, deferMap, manifest = std::move(manifest)]() {
         auto result = std::make_unique<ExtractResult>();
         result->generation = generation;
         result->mft_index = mft_index;
@@ -506,7 +521,7 @@ void on_entry_selected_homestead(uint32_t mft_index, std::filesystem::path manif
             // Indexed overload: lets decompress_raw_entry() consult the
             // gw2index DB (base_id = mft_index + 1) for this entry's real
             // type/container/chunks before falling back to byte-sniffing.
-            result->entry = extract_entry_indexed_tiled(file_path, entry_copy, mft_index);
+            result->entry = extract_entry_indexed_tiled(file_path, entry_copy, mft_index, deferMap);
             if (!manifest.empty()) {
                 if (result->entry.kind != PreviewKind::Map || !result->entry.map)
                     throw std::runtime_error("Homestead preview requires a decoded map scene");

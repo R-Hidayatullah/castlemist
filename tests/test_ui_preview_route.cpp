@@ -24,3 +24,9 @@ CM_TEST(preview_route, non_model_does_not_enable_bgfx) {
     CHECK(choose_game_preview_target(false, false, false) == GamePreviewTarget::None);
     CHECK(!supports_bgfx(GamePreviewTarget::None));
 }
+
+CM_TEST(preview_route, native_map_requires_current_map_not_cached_model) {
+    CHECK(supports_native_map(GamePreviewTarget::MapScene,true));
+    CHECK(!supports_native_map(GamePreviewTarget::MapScene,false));
+    CHECK(!supports_native_map(GamePreviewTarget::ArchiveModel,true));
+}

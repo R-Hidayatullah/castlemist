@@ -290,17 +290,32 @@ void sync_bgfx_view() {
     if (g_app == nullptr || !castlemist::gw2bgfxview::available()) return;
     if (!g_app->bgfx_view_active || g_app->hwnd_model_bgfx == nullptr) return;
     if (g_app->bgfx_model_loaded || g_app->character_preview) return;
-    if (game_preview_target() != GamePreviewTarget::ArchiveModel) return;
+    const auto target=game_preview_target();
+    const bool nativeMap=supports_native_map(target,g_app->current_entry.kind==PreviewKind::Map && bool(g_app->current_entry.map));
+    if (target != GamePreviewTarget::ArchiveModel && !nativeMap) return;
 
     if (!castlemist::gw2bgfxview::initialize(g_app->hwnd_model_bgfx)) {
         SetWindowTextW(g_app->hwnd_text_preview,
                        L"Game 1:1 view: bgfx could not initialise on this machine.");
         g_app->bgfx_model_loaded = true; // do not retry every paint
+        if (nativeMap) { leave_archive_bgfx(); relayout(); SetWindowTextW(g_app->hwnd_status_label,L"Native map bgfx init failed; legacy preview."); }
         return;
     }
     if (!g_app->has_loaded_entry) return;
 
     std::string error;
+    if(nativeMap) {
+        const auto& scene=*g_app->current_entry.map;
+        if(!gw2bgfxview::set_map(g_app->data_gw2,scene,error)) {
+            gw2bgfxview::clear_model(); leave_archive_bgfx(); relayout();
+            SetWindowTextW(g_app->hwnd_status_label,castlemist::core::from_ascii(error).c_str());
+        } else {
+            for (int layer : {0,1,3,4}) gw2bgfxview::set_map_layer(layer,render::layer_visible(layer));
+            g_app->bgfx_model_loaded=true;
+            SetWindowTextW(g_app->hwnd_status_label,L"Native map: model shaders stream while rendering; ground is reconstructed.");
+        }
+        return;
+    }
     // A content preview's clips belong to its referenced model, not the cntc row.
     const auto row = g_app->current_entry.kind == PreviewKind::Content && g_app->content_sub_loaded
                          ? g_app->content_sub_mft_index : g_app->current_mft_index;
@@ -323,6 +338,7 @@ void sync_bgfx_view() {
 /// between the archive and the pixels.
 LRESULT CALLBACK BgfxWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     constexpr UINT_PTR kPreviewClock = 1;
+    static ULONGLONG lastMapTick = 0;
     switch (msg) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
@@ -334,13 +350,22 @@ LRESULT CALLBACK BgfxWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         // character's clip, and of shaders that sample the Time uniform.
         if (castlemist::gw2bgfxview::uses_shader_time() ||
             (castlemist::gw2bgfxview::character_race() >= 0 && castlemist::gw2bgfxview::is_animating()))
-            SetTimer(hwnd, kPreviewClock, 16, nullptr);
-        else
+            SetTimer(hwnd, kPreviewClock, gw2bgfxview::has_map() ? 33 : 16, nullptr);
+        else {
+            lastMapTick = 0;
             KillTimer(hwnd, kPreviewClock);
+        }
         return 0;
     }
     case WM_TIMER: {
         if (wparam == kPreviewClock) {
+            const auto now = GetTickCount64();
+            const float elapsed = lastMapTick ? std::min(0.1f, float(now-lastMapTick)*0.001f) : .033f;
+            lastMapTick = now;
+            if (g_app && gw2bgfxview::has_map() && GetFocus()==hwnd && GetForegroundWindow()==g_app->hwnd_main) {
+                auto down=[](int key){return (GetAsyncKeyState(key)&0x8000)?1.f:0.f;};
+                gw2bgfxview::map_move(down('W')-down('S'),down('D')-down('A'),down('E')-down('Q'),elapsed);
+            }
             if (IsWindowVisible(hwnd)) InvalidateRect(hwnd, nullptr, FALSE);
             else KillTimer(hwnd, kPreviewClock);
         }
@@ -359,6 +384,7 @@ LRESULT CALLBACK BgfxWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         return 0;
     }
     case WM_LBUTTONDOWN:
+        if (gw2bgfxview::has_map()) SetFocus(hwnd);
         SetCapture(hwnd);
         if (g_app != nullptr) {
             g_app->bgfx_dragging = true;
@@ -395,6 +421,7 @@ LRESULT CALLBACK BgfxWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         if (g_app != nullptr) g_app->bgfx_dragging = false;
         return 0;
     case WM_RBUTTONDOWN:
+        if (gw2bgfxview::has_map()) return 0;
         // Right-click flips the model 180 deg about X. Characters' armour is
         // stored in a bind-pose space whose root rotation lives in a skeleton
         // this view does not read, so those arrive upside down; props do not.
@@ -1524,15 +1551,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             open_character_dialog(LOWORD(wparam) == ID_TOOLS_CHARACTER);
             return 0;
         case ID_MODE_GW2BGFX: {
-            // A stale command (keyboard/menu or a queued click) cannot switch
-            // a map to the model-only bgfx window. Use the map shader path.
             const auto target = game_preview_target();
-            if (target == GamePreviewTarget::MapScene) {
-                SendMessageW(g_app->hwnd_mode_gw2bgfx, BM_SETCHECK, BST_UNCHECKED, 0);
-                set_model_mode(render::RenderMode::GameShader);
-                return 0;
-            }
-            if (!supports_bgfx(target)) {
+            const bool nativeMap=supports_native_map(target,g_app->current_entry.kind==PreviewKind::Map && bool(g_app->current_entry.map));
+            if (!supports_bgfx(target) && !nativeMap) {
                 SendMessageW(g_app->hwnd_mode_gw2bgfx, BM_SETCHECK, BST_UNCHECKED, 0);
                 leave_archive_bgfx();
                 relayout();
@@ -1543,7 +1564,10 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             // toggling back lands exactly where it was left.
             g_app->bgfx_view_active =
                 SendMessageW(g_app->hwnd_mode_gw2bgfx, BM_GETCHECK, 0, 0) == BST_CHECKED;
-            if (!g_app->bgfx_view_active) close_character_dialog();
+            if (!g_app->bgfx_view_active) {
+                close_character_dialog();
+                if(gw2bgfxview::has_map()) {gw2bgfxview::clear_model();g_app->bgfx_model_loaded=false;}
+            } else if(nativeMap) g_app->bgfx_model_loaded=false;
             update_fly_timer();
             relayout();
             if (g_app->bgfx_view_active) {
@@ -1566,11 +1590,19 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             return 0;
         }
         case ID_LAYER_HOMESTEAD:
+            if(gw2bgfxview::has_map()) gw2bgfxview::set_map_layer(4,SendMessageW(g_app->hwnd_layer_homestead,BM_GETCHECK,0,0)==BST_CHECKED);
             castlemist::render::set_layer_visible(castlemist::render::LAYER_HOMESTEAD,
                 SendMessageW(g_app->hwnd_layer_homestead,BM_GETCHECK,0,0)==BST_CHECKED);
             InvalidateRect(g_app->hwnd_model,nullptr,FALSE);
             return 0;
         case ID_FRAME_HOMESTEAD:
+            if (gw2bgfxview::has_map()) {
+                gw2bgfxview::frame_map_layer(4);gw2bgfxview::set_map_layer(4,true);
+                castlemist::render::set_layer_visible(castlemist::render::LAYER_HOMESTEAD,true);
+                InvalidateRect(g_app->hwnd_model_bgfx,nullptr,FALSE);
+                SendMessageW(g_app->hwnd_layer_homestead,BM_SETCHECK,BST_CHECKED,0);
+                return 0;
+            }
             if (castlemist::render::frame_scene_layer(castlemist::render::LAYER_HOMESTEAD)) {
                 SendMessageW(g_app->hwnd_layer_homestead,BM_SETCHECK,BST_CHECKED,0);
                 castlemist::render::set_layer_visible(castlemist::render::LAYER_HOMESTEAD,true);
@@ -1578,6 +1610,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             }
             return 0;
         case ID_LAYER_PROP:
+            if(gw2bgfxview::has_map()) gw2bgfxview::set_map_layer(0,SendMessageW(g_app->hwnd_layer_prop,BM_GETCHECK,0,0)==BST_CHECKED);
             castlemist::render::set_layer_visible(castlemist::render::LAYER_PROP,
                                       SendMessageW(g_app->hwnd_layer_prop, BM_GETCHECK, 0, 0) == BST_CHECKED);
             InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
@@ -1588,6 +1621,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
             return 0;
         case ID_LAYER_TERRAIN:
+            if(gw2bgfxview::has_map()) gw2bgfxview::set_map_layer(1,SendMessageW(g_app->hwnd_layer_terrain,BM_GETCHECK,0,0)==BST_CHECKED);
             castlemist::render::set_layer_visible(castlemist::render::LAYER_TERRAIN,
                                       SendMessageW(g_app->hwnd_layer_terrain, BM_GETCHECK, 0, 0) == BST_CHECKED);
             InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
@@ -1597,7 +1631,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             // nothing is re-extracted or re-uploaded either way.
             bool on = SendMessageW(g_app->hwnd_show_map, BM_GETCHECK, 0, 0) == BST_CHECKED;
             castlemist::render::set_scene_shown(on);
-            if (castlemist::render::scene_shown()) leave_archive_bgfx();
+            if (castlemist::render::scene_shown() || gw2bgfxview::has_map()) leave_archive_bgfx();
             update_fly_timer();
             relayout();
             InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
@@ -1608,6 +1642,11 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             return 0;
         case ID_LAYER_ZONE: {
             bool on = SendMessageW(g_app->hwnd_layer_zone, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            if(gw2bgfxview::has_map()) {
+                gw2bgfxview::set_map_layer(3,on);
+                castlemist::render::set_layer_visible(castlemist::render::LAYER_ZONE,on);
+                return 0;
+            }
             // Lazily load the zone models the first time zones are enabled (keeps
             // the initial map load prop-only and fast).
             if (on && !g_app->map_zone_loaded && g_app->current_entry.map) {

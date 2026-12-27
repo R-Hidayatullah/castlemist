@@ -46,12 +46,21 @@ struct MapEnvRig {
     int   lightCount = 0;                       ///< Lights found in the chunk.
 };
 
+// Lightweight native-view placement list. File IDs are stable within the
+// loaded archive; no reconstructed meshes or textures are needed here.
+struct MapFilePlacement {
+    uint32_t fileId = 0;
+    MapInstance instance;
+};
+
 /// @brief A whole map's coordinated model set: unique models plus every placement.
 struct MapScene {
     std::shared_ptr<MapTerrainSurface> terrain; ///< Shared heightfield and per-chunk materials.
     std::vector<ModelPreview> models;     ///< Unique prop models, deduped by fileId.
     std::vector<uint32_t> modelFileIds;   ///< fileId of each `models[i]`, for lazy re-extraction.
     std::vector<MapInstance> instances;   ///< One per placed prop.
+    std::vector<MapFilePlacement> nativePlacements;
+    bool deferredNativeModels = false;
     uint32_t totalProps = 0;              ///< Props the map declared (may exceed instances).
     uint32_t loadedModels = 0;            ///< Models actually loaded.
     bool gameMaterialsLoaded = false;     ///< True once `models[]` carry game (DXBC) shaders.

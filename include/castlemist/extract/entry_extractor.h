@@ -177,7 +177,7 @@ ExtractedEntry extract_entry(const std::string& file_path, const MftData& entry)
 /// @param entry     A copy of the MFT record to extract.
 /// @param mft_index Zero-based MFT index (the UI's row number).
 ExtractedEntry extract_entry_indexed(const std::string& file_path, const MftData& entry, uint32_t mft_index);
-ExtractedEntry extract_entry_indexed_tiled(const std::string& file_path, const MftData& entry, uint32_t mft_index);
+ExtractedEntry extract_entry_indexed_tiled(const std::string& file_path, const MftData& entry, uint32_t mft_index, bool defer_map_models = false);
 
 /// @brief Identify and preview a file that is not inside a .dat.
 ///
