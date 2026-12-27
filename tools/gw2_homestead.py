@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Inspect, edit, and round-trip GW2 homestead layout v1 XML, offline."""
+from __future__ import annotations
+
+import argparse
+import base64
+import binascii
+from collections import Counter
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import json
+import math
+from pathlib import Path
+import re
+import sqlite3
+import struct
+import sys
+import xml.etree.ElementTree as ET
+
+MAX_BYTES = 16 * 1024 * 1024
+UINT = re.compile(r"[0-9]+\Z")
+RESOLVER_SQL = """
+SELECT DISTINCT f.file_id, f.base_id, a.role
+FROM api_assets a JOIN file_ids f USING(file_id)
+JOIN entries e USING(base_id)
+WHERE a.type = 30 AND a.data_id = ? AND e.container = 'MODL'
+AND EXISTS (SELECT 1 FROM chunks c WHERE c.base_id = e.base_id
+            AND c.fourcc = 'GEOM')
+ORDER BY f.base_id, f.file_id, a.role
+"""
+
+
+def read_text(path):
+    with Path(path).open('rb') as f:
+        data = f.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError('Input exceeds 16 MiB safety limit')
+    return data.decode('utf-8-sig')
+
+
+def parse_xml(text):
+    if re.search(r'<!\s*(?:DOCTYPE|ENTITY)\b', text, re.I):
+        raise ValueError('DTD/entity declarations are not supported')
+    return ET.fromstring(text)
+
+
+def uint(value, field):
+    if isinstance(value, bool) or not UINT.fullmatch(str(value)):
+        raise ValueError(f'{field}: expected an unsigned integer')
+    n = int(value)
+    if n > 0xffffffff:
+        raise ValueError(f'{field}: exceeds uint32')
+    return n
+
+
+def decimal(value, field):
+    if isinstance(value, bool) or not isinstance(value, (str, int, float, Decimal)):
+        raise ValueError(f'{field}: expected finite numeric value')
+    try:
+        n = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError(f'{field}: invalid numeric value') from exc
+    if not n.is_finite() or abs(n) > Decimal('3.4028234e38'):
+        raise ValueError(f'{field}: outside finite float32 range')
+    return n
+
+
+def number_text(value, field):
+    n = decimal(value, field)
+    # Preserve existing native decimal strings; new numeric JSON values use
+    # the native writer's six-decimal presentation.
+    return value if isinstance(value, str) and re.fullmatch(r'[+-]?\d+(?:\.\d+)?', value) else f'{n:.6f}'
+
+
+def vector(value, field):
+    v = value.split() if isinstance(value, str) else value
+    if not isinstance(v, (list, tuple)) or len(v) != 3:
+        raise ValueError(f'{field}: expected exactly three components')
+    return [number_text(x, field) for x in v]
+
+
+def decode(root):
+    if root.tag != 'Decorations' or root.get('version') != '1':
+        raise ValueError('Expected Decorations version="1"')
+    uint(root.get('mapId', '0'), 'mapId')
+    uint(root.get('type', '0'), 'type')
+    if root.text and root.text.strip():
+        raise ValueError('Unexpected non-whitespace text in Decorations')
+    result = {'attributes': dict(root.attrib), 'props': []}
+    for idx, elem in enumerate(root):
+        if elem.tag != 'prop':
+            raise ValueError(f'Unexpected root child {elem.tag!r}; refusing to lose data')
+        if (elem.text and elem.text.strip()) or (elem.tail and elem.tail.strip()):
+            raise ValueError(f'prop {idx}: unexpected free text')
+        a = elem.attrib
+        p = {'id': uint(a.get('id'), 'prop.id')}
+        if 'name' in a:
+            p['name'] = a['name']
+        p['pos'] = vector(a.get('pos'), 'pos')
+        p['rot'] = vector(a.get('rot'), 'rot')
+        if 'scl' in a:
+            p['scl'] = number_text(a['scl'], 'scl')
+        extra = {k: v for k, v in a.items() if k not in ('id', 'name', 'pos', 'rot', 'scl')}
+        if extra:
+            p['extraAttributes'] = extra
+        if len(elem):
+            # Do not interpret payload bytes or attributes until their native
+            # meanings are verified. Preserve nested element data instead.
+            p['childrenXml'] = []
+            for ch in elem:
+                if ch.tail and ch.tail.strip():
+                    raise ValueError(f'prop {idx}: unexpected text following nested element')
+                ch.tail = None  # formatting between elements is not payload data
+                p['childrenXml'].append(ET.tostring(ch, encoding='unicode'))
+        result['props'].append(p)
+    return result
+
+
+def attributes(obj, field):
+    if not isinstance(obj, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in obj.items()):
+        raise ValueError(f'{field}: expected string-to-string object')
+    # ElementTree does not validate attribute-name syntax when serializing.
+    if any(not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]*', k) for k in obj):
+        raise ValueError(f'{field}: unsupported attribute name')
+    return obj
+
+
+def encode(layout):
+    if not isinstance(layout, dict) or set(layout) != {'attributes', 'props'}:
+        raise ValueError('Expected JSON attributes and props fields')
+    a = attributes(layout['attributes'], 'attributes')
+    if a.get('version') != '1':
+        raise ValueError('Expected version 1')
+    uint(a.get('mapId', '0'), 'mapId')
+    uint(a.get('type', '0'), 'type')
+    root = ET.Element('Decorations', a)
+    if not isinstance(layout['props'], list):
+        raise ValueError('props must be an array')
+    for p in layout['props']:
+        if not isinstance(p, dict) or set(p) - {'id','name','pos','rot','scl','extraAttributes','childrenXml'}:
+            raise ValueError('Unknown or malformed prop JSON field')
+        a = {'id': str(uint(p.get('id'), 'prop.id'))}
+        if 'name' in p:
+            if not isinstance(p['name'], str):
+                raise ValueError('name must be text')
+            a['name'] = p['name']
+        for k in ('pos', 'rot'):
+            a[k] = ' '.join(vector(p.get(k), k))
+        if 'scl' in p:
+            a['scl'] = number_text(p['scl'], 'scl')
+        extra = attributes(p.get('extraAttributes', {}), 'extraAttributes')
+        if set(extra) & {'id','name','pos','rot','scl'}:
+            raise ValueError('extraAttributes overlaps standard fields')
+        a.update(extra)
+        node = ET.SubElement(root, 'prop', a)
+        children = p.get('childrenXml', [])
+        if not isinstance(children, list) or not all(isinstance(c, str) for c in children):
+            raise ValueError('childrenXml must be an array of XML strings')
+        for child in children:
+            node.append(parse_xml(child))
+    # Indent only outer records, not inside opaque payload elements.
+    root.text = '\n    ' if len(root) else None
+    for i, prop in enumerate(root):
+        prop.tail = '\n    ' if i+1 < len(root) else '\n'
+    text = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding='unicode', short_empty_elements=True) + '\n'
+    parse_xml(text)  # reject illegal XML characters before writing
+    return text
+
+
+def load(path):
+    return decode(parse_xml(read_text(path)))
+
+
+def dump_json(obj):
+    return json.dumps(obj, indent=2, ensure_ascii=False, allow_nan=False) + '\n'
+
+
+def save(path, text, source=None, force=False):
+    path = Path(path)
+    if source is not None and path.resolve() == Path(source).resolve():
+        raise ValueError('Choose a separate output path; refusing to overwrite input')
+    with path.open('w' if force else 'x', encoding='utf-8', newline='\n') as f:
+        f.write(text)
+
+
+def counts(layout):
+    return Counter(p['id'] for p in layout['props'])
+
+
+def summary(layout):
+    ps = layout['props']
+    n = counts(layout)
+    names = {}
+    for p in ps:
+        names.setdefault(p['id'], set()).add(p.get('name', ''))
+    top = [{'id': i, 'names': sorted(names[i]), 'count': c} for i,c in n.most_common()]
+    pos = [[float(v) for v in p['pos']] for p in ps]
+    rot = [[float(v) for v in p['rot']] for p in ps]
+    scales = [float(p.get('scl','1')) for p in ps]
+    # Allow float32 conversion and six-decimal rounding of the XML writer. These grids describe the
+    # observed exports, not a documented constraint of the import validator.
+    def offgrid(values, steps, origins):
+        return sum(abs(v - (o+round((v-o)/s)*s)) > 0.000001 for v,s,o in zip(values,steps,origins))
+    return {'attributes': layout['attributes'], 'placements': len(ps),
+            'uniqueDecorationIds': len(n), 'propsWithNestedXml': sum(bool(p.get('childrenXml')) for p in ps),
+            'payloadTypes': dict(Counter((e.get('pt', '?')+' / v'+e.get('v','?'))
+                for p in ps for x in p.get('childrenXml',[]) for e in [parse_xml(x)] if e.tag=='payload')),
+            'positionMin': [min(v) for v in zip(*pos)] if ps else None,
+            'positionMax': [max(v) for v in zip(*pos)] if ps else None,
+            'scaleMin': min(scales, default=None), 'scaleMax': max(scales, default=None),
+            'offObservedPositionGridComponents': sum(offgrid(v,[1/256]*3,[0]*3) for v in pos),
+            'offObservedRotationGridComponents': sum(offgrid(v,[math.tau/256,math.tau/256,math.tau/1024],[0]*3) for v in rot),
+            'offObservedScaleGrid': sum(offgrid([v],[11/252],[54/252]) or not (54/252-0.0000006 <= v <= 747/252+0.0000006) for v in scales),
+            'decorationCounts': top}
+
+
+def inspect_payloads(layout):
+    """Expose observed payload fields without assigning unverified semantics."""
+    rows = []
+    for i, p in enumerate(layout['props']):
+        for child in p.get('childrenXml', []):
+            e = parse_xml(child)
+            row = {'propIndex': i, 'id': p['id'], 'name': p.get('name', ''),
+                   'element': e.tag, 'attributes': dict(e.attrib), 'xml': child}
+            if e.tag == 'payload' and e.get('v') == '1' and len(e) == 0:
+                if e.get('pt') == '1':
+                    row['text'] = e.text or ''
+                elif e.get('pt') == '2':
+                    parts = (e.text or '').split(';')
+                    if len(parts) == 4:
+                        try:
+                            blocks = [base64.b64decode(x, validate=True) for x in parts[:3]]
+                            row['blockSizes'] = list(map(len, blocks))
+                            row['blockHex'] = [b.hex(' ') for b in blocks]
+                            row['animationToken'] = parts[3]
+                            if list(map(len, blocks)) == [45, 28, 56]:
+                                row['appearanceBytes'] = list(blocks[0])
+                                row['candidateSkinIds'] = list(struct.unpack('<7I', blocks[1]))
+                                dyes = struct.unpack('<28H', blocks[2])
+                                row['candidateDyeGroups'] = [list(dyes[j:j+4]) for j in range(0,28,4)]
+                        except (ValueError, binascii.Error):
+                            row['note'] = 'Unrecognized binary encoding; original XML retained.'
+            rows.append(row)
+    return {'payloadCount': len(rows), 'note': 'Skin/dye field interpretation and slot order are not client-verified; raw bytes are authoritative.', 'payloads': rows}
+
+
+def translate(layout, delta, snap=False):
+    d = [decimal(v, 'delta') for v in delta]
+    for p in layout['props']:
+        if p.get('childrenXml'):
+            raise ValueError('Layout contains opaque decoration payloads; cannot guarantee safe translation')
+    for p in layout['props']:
+        v = [decimal(x, 'pos')+dx for x,dx in zip(p['pos'],d)]
+        if snap:
+            v = [(x*256).to_integral_value(rounding=ROUND_HALF_UP)/256 for x in v]
+        p['pos'] = [f'{decimal(x,"pos"):.6f}' for x in v]
+    return layout
+
+
+def resolve(layout, dbpath):
+    if not Path(dbpath).is_file():
+        raise ValueError('Index database not found')
+    con = sqlite3.connect(Path(dbpath).resolve().as_uri()+'?mode=ro', uri=True)
+    try:
+        con.execute('PRAGMA query_only=ON')
+        n = counts(layout)
+        result = []
+        names = {p['id']:p.get('name','') for p in layout['props']}
+        for i, count in sorted(n.items()):
+            rows = con.execute(RESOLVER_SQL,(i,)).fetchall()
+            distinct = {r[1] for r in rows}
+            status = 'unique-base-candidate' if len(distinct)==1 else 'ambiguous' if distinct else 'unresolved'
+            result.append({'id':i,'name':names[i],'count':count,'status':status,
+                           'candidates':[{'fileId':r[0],'baseId':r[1],'role':r[2]} for r in rows]})
+        return {'uniqueDecorationIds':len(n),'statusCounts':dict(Counter(x['status'] for x in result)),
+                'note':'Candidates from content type 30/API asset index and MODL/GEOM. Not proof of exact model/variant selection.',
+                'decorations':result}
+    finally:
+        con.close()
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(description=__doc__)
+    sub=parser.add_subparsers(dest='command', required=True)
+    for name in ('inspect','decode','encode','translate','resolve','payloads'):
+        p=sub.add_parser(name)
+        p.add_argument('input', type=Path)
+        if name in ('decode','encode','translate'):
+            p.add_argument('--out',type=Path,required=True)
+            p.add_argument('--force',action='store_true',help='replace an existing output (never the input)')
+        else:
+            p.add_argument('--out',type=Path)
+        if name=='translate':
+            p.add_argument('--delta',nargs=3,required=True,metavar=('X','Y','Z'))
+            p.add_argument('--snap-position',action='store_true',help='snap new positions to the observed 1/256 grid')
+        elif name=='resolve':
+            p.add_argument('--index',type=Path,required=True)
+    args=parser.parse_args(argv)
+    try:
+        if args.command=='encode':
+            obj=json.loads(read_text(args.input))
+            save(args.out,encode(obj),args.input,args.force)
+        else:
+            layout=load(args.input)
+            if args.command=='decode':
+                save(args.out,dump_json(layout),args.input,args.force)
+            elif args.command=='translate':
+                save(args.out,encode(translate(layout,args.delta,args.snap_position)),args.input,args.force)
+            else:
+                result=(summary(layout) if args.command=='inspect' else
+                        inspect_payloads(layout) if args.command=='payloads' else resolve(layout,args.index))
+                text=dump_json(result)
+                if args.out:
+                    save(args.out,text,args.input)
+                else:
+                    print(text,end='')
+    except (OSError,ValueError,ET.ParseError,sqlite3.Error,InvalidOperation,OverflowError) as exc:
+        parser.exit(2,f'error: {exc}\n')
+    return 0
+
+
+if __name__=='__main__':
+    sys.exit(main())

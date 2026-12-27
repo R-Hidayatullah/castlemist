@@ -1,0 +1,111 @@
+# Homestead XML layout v1
+
+## Evidence
+
+Three user-supplied exports (Beach House WIP, Moonvale Cove, Rivendell) contain
+705, 2000 and 2000 props respectively, all for map 1596 (Comosus Isle),
+version 1, type 0. There are 449 distinct decoration IDs across the three
+files and consistent names. All 4705 transforms match the grids below within
+float32 conversion and six-decimal output rounding. These are observations,
+not a claim about accepted import limits or the network bit layout.
+
+```text
+position = integer / 256
+rotation[0,1] = integer * 2*pi/256 radians
+rotation[2]   = integer * 2*pi/1024 radians
+scale = (54 + 11*q)/252, q in [0,63]
+```
+
+The axis handedness, Euler composition order and conversion to renderer/world
+coordinates still require native transform research. Do not infer these from
+angle values alone. All 64 scale levels were observed. The count of 2000 in two
+samples does not independently establish the maximum allowed by the game.
+
+The December 25 executable `Gw2-64(4).exe`, SHA-256
+`15a948d0deab34418e65f762ce546ac3c2b696a0627a82be98e10fc50a963540`,
+contains these XML reader/writer references (image base `0x140000000`):
+
+| VA | Evidence |
+|---|---|
+| 0x141494C74 | writer root Decorations |
+| 0x141494C8F | version attribute, value 1 |
+| 0x141494CAD | mapId |
+| 0x141494CD8 | mapName |
+| 0x141494CF3 | type |
+| 0x141494D43 | prop |
+| 0x141494D8D | id |
+| 0x141494ED8 | name, when available |
+| 0x141494F66 | pos, formatted with `%f %f %f` |
+| 0x141494FD0 | rot, formatted with `%f %f %f` |
+| 0x14149500F | scl, formatted with `%f` |
+| 0x14149502C | optional payload element |
+| 0x1414947A3 | reader id |
+| 0x1414947B9 | reader pos |
+| 0x1414947D6 | reader rot |
+| 0x1414947F3 | reader scl; missing value defaults to float 1.0 |
+| 0x141494856 | decoration lookup by ID and layout type |
+| 0x1414948A3 | decoded in-memory record stride 0xF8 |
+| 0x1414948EB | position at decoded record +0x08 |
+| 0x1414948FB | rotation at +0x14 |
+| 0x141494908 | scale at +0x20 |
+| 0x141494910 | reads optional payload |
+| 0x141494938 | reads payload pt |
+| 0x141494965 | reads payload v |
+| 0x141494989 | payload text decoding call, capacity argument 0xC8 |
+
+The in-memory stride is not the serialized wire size. XML does not store
+server-side ownership or a model file ID. The writer resolves names optionally.
+
+## Decoration payloads
+
+There are 22 nested payloads in the samples: 9 type 1 (custom sign or grave
+marker text), 13 type 2 (armor display cases and mannequins), all version 1.
+Every type 2 sample has four semicolon-separated fields. The first three are
+Base64 blocks of 45, 28 and 56 bytes. The last is an animation token (12
+`statuerelax`, one `statueattack`). The 28-byte block can be viewed as seven
+little-endian uint32s and the 56-byte block as seven groups of four little-
+endian uint16s. They are strong skin-ID/dye-ID candidates, not yet verified
+against the game's field decoder or API catalog. The 45-byte appearance
+block remains opaque. Do not substitute a guessed wardrobe template format.
+
+## Offline tool
+
+Requires Python 3.10+; standard library only. No API key needed.
+
+```cmd
+python tools\gw2_homestead.py inspect "Rivendell.xml"
+python tools\gw2_homestead.py decode "Rivendell.xml" --out rivendell.json
+python tools\gw2_homestead.py encode rivendell.json --out rivendell-roundtrip.xml
+python tools\gw2_homestead.py payloads "Rivendell.xml" --out rivendell-payloads.json
+python tools\gw2_homestead.py resolve "Rivendell.xml" --index dumps\index\gw2_index.db --out rivendell-models.json
+python tools\gw2_homestead.py translate "Beach House Wip.xml" --delta 128 0 0 --snap-position --out moved.xml
+python tests\test_homestead_layout.py
+```
+
+The JSON preserves root attributes, placement order, IDs, names, native
+numeric text, optional attributes and nested element data, including all
+observed payload content. XML formatting/comments are not preserved byte for
+byte. Translation is restricted to payload-free layouts until payload
+transform dependencies are established. Snapping is optional and uses the
+observed position grid; no automatic claim of in-game placement validity.
+Original inputs are never overwritten. Exports must still be validated by a
+player with access to the homestead importer.
+
+The resolver reads the existing Castlemist SQLite index in read-only mode.
+It joins `api_assets.type=30` and `data_id=prop.id` through the `file_ids`
+table and restricts candidates to MODL with a GEOM chunk. It reports all
+candidate file/base IDs and distinguishes unresolved, unique-base-candidate,
+and ambiguous. A unique candidate is not proof of native variant selection;
+other models may be referenced indirectly. The API/CNTC index must have been
+built with homestead decoration definitions imported. The native serialized
+CNTC decoration type is 30 (see src/core/content_pack.cpp, name offset +144
+for the currently researched layout). This query does not modify the index.
+
+## Tests and limitations
+
+Seven standalone regression tests cover round-trip, optional scale, opaque
+payload preservation, character payload block inspection, malformed data,
+translation, candidate ambiguity, and output protection. All three real
+layouts passed semantic XML -> JSON -> XML round-trip, including all 22
+payloads. Retail index resolution and in-game import have not been tested.
+No C++ renderer changes, no dynamic packfile JSON changes, no DAT changes.
