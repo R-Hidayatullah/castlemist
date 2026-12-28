@@ -10,7 +10,7 @@ metadata:
 # Chat links, Token, CRC and hashing — symbol map
 
 Applied to `gw2decomp/Gw2-64.exe.i64` on 2026-08-16. Companion to
-[[gw2-cmp-img-symbol-map]]; same method (Perforce source-path anchors), same caveat
+[gw2-cmp-img-symbol-map](gw2-cmp-img-symbol-map.md); same method (Perforce source-path anchors), same caveat
 (**addresses are build-specific and rot silently**).
 
 Source-path anchors used:
@@ -65,7 +65,7 @@ directly** — there is no remapping, no switch, no per-type registration.
 byte and the payload field widths are verified; which of them is "wardrobe" versus
 "travel" template is *not*. 0x0E has a decoder but no encoder on the Base64 path, so it
 is probably produced through MsgConn instead — consistent with the "System 2" note in
-[[gw2-chat-links]].
+[gw2-chat-links](gw2-chat-links.md).
 
 The encoders were identified by reading the header byte each one writes as the first
 payload byte, then base64-encoding — not by matching against the wiki. The two
@@ -102,7 +102,7 @@ chat links use the wide ones because the client holds chat text as UTF-16.
 
 ## Token — there are TWO schemes, and neither is a hash
 
-This is the single most important correction here. [[gw2-uniform-hash]] documented the
+This is the single most important correction here. [gw2-uniform-hash](gw2-uniform-hash.md) documented the
 32-bit base-23 scheme; the binary has a **second, unrelated 64-bit scheme** in the same
 file. Confusing them will produce garbage.
 
@@ -130,7 +130,7 @@ different encoding and a much larger namespace than the base-23 one. `Token_Deco
 (`0x140E46BE0`) is the UTF-16 output variant.
 
 This is the `token64` carried by `ModelTextureDataV65` and `AmatSamplerConstantV1`.
-[[gw2-uniform-hash]] recorded that field as "per-texture asset id, NOT a role name" and
+[gw2-uniform-hash](gw2-uniform-hash.md) recorded that field as "per-texture asset id, NOT a role name" and
 left it there — **it is decodable after all**, just with this scheme rather than base-23.
 Worth re-testing those fields; not done here.
 
@@ -148,17 +148,17 @@ two polynomials are different — results are not interchangeable.**
 
 Murmur2A state is `{u32 hash, u32 size, u32 tail, u32 count}`; callers zero it, so the
 **seed is 0**. All 13 callers of the finalizer sit in the bgfx renderer range, matching
-[[gw2-uniform-hash]]: this one pair computes both the uniform-name hash and the DXBC
+[gw2-uniform-hash](gw2-uniform-hash.md): this one pair computes both the uniform-name hash and the DXBC
 shader content hash.
 
 **Do not reach for these when chasing a Token id.** Hashing a uniform name will never
 match a material token, because the token is packed text, not a digest. That dead end is
-already recorded in [[gw2-uniform-hash]]; the naming here makes it visible in the IDB.
+already recorded in [gw2-uniform-hash](gw2-uniform-hash.md); the naming here makes it visible in the IDB.
 
 ## Not done
 
 - Which template kind 0x0E / 0x0F / 0x10 each are.
-- The MsgConn "System 2" template codecs from [[gw2-chat-links]] were not touched.
+- The MsgConn "System 2" template codecs from [gw2-chat-links](gw2-chat-links.md) were not touched.
 - `Token_Decode64` has not been run against real `ModelTextureDataV65.token` values —
   the decode scheme is read off the binary, the *meaning* of the resulting strings is
   unverified.

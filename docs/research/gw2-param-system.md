@@ -8,7 +8,9 @@ metadata:
   modified: 2026-07-26T04:34:12.765Z
 ---
 
-GW2 command-line parameter system, `Code\Gw2\Game\Param\Param.cpp`, from Gw2-64-disabled-aslr.exe (base 0x140000000). Related: [[gw2-map-loader-gates]].
+# Client command-line parameters
+
+GW2 command-line parameter system, `Code\Gw2\Game\Param\Param.cpp`, from Gw2-64-disabled-aslr.exe (base 0x140000000). Related: [gw2-map-loader-gates](gw2-map-loader-gates.md).
 
 **Table:** `0x14213D030` .. `0x14213E248`, **194 entries, stride 24**: `+0 flags(dword)`, `+8 name(wchar_t*)`, `+16 id(dword)`. Parser = `sub_1410E3000`. Class = `flags & 0xFF00`.
 

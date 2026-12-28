@@ -71,9 +71,9 @@ Too large to inline in the script, so they live as real C headers that
 
 | file | covers |
 | --- | --- |
-| `tools/structs/gw2_ida_types.h` | `bgfx_VertexLayout` (18 attribs — see [[gw2-bgfx-vendored-version]]), `bgfx_Memory`, `bgfx_TextureInfo`, transient buffers, `GR_FVF`, `GrFvfVertexLayout`, `DdiTextureBgfx`, `DdiTextureLock`, `DDI_TEXTURE_*`, `ATEX_MAGIC`, `AtexHeader`, `AmatBgfxData`, `AmatTechnique`, `BgfxShader`, `GR_SHADER_QUALITY` |
+| `tools/structs/gw2_ida_types.h` | `bgfx_VertexLayout` (18 attribs — see [gw2-bgfx-vendored-version](gw2-bgfx-vendored-version.md)), `bgfx_Memory`, `bgfx_TextureInfo`, transient buffers, `GR_FVF`, `GrFvfVertexLayout`, `DdiTextureBgfx`, `DdiTextureLock`, `DDI_TEXTURE_*`, `ATEX_MAGIC`, `AtexHeader`, `AmatBgfxData`, `AmatTechnique`, `BgfxShader`, `GR_SHADER_QUALITY` |
 | `tools/structs/gw2_ida_types_granny.h` | 15 `granny_*` structs, all under `#pragma pack(1)`, plus `GrannyAttribToFvf` |
-| `tools/structs/gw2_ida_types_subsystems.h` | `ArchiveAllocEntry`, `ArchiveDescriptor`, `ARCHIVE_*`, `PackfileHeader`, `PackfileChunkHeader`, `PACKFILE_*`, `MODEL_LOAD_STAGE`, `SCN_CHATTER_LINE` — see [[gw2-archive-packfile-runtime]] |
+| `tools/structs/gw2_ida_types_subsystems.h` | `ArchiveAllocEntry`, `ArchiveDescriptor`, `ARCHIVE_*`, `PackfileHeader`, `PackfileChunkHeader`, `PACKFILE_*`, `MODEL_LOAD_STAGE`, `SCN_CHATTER_LINE` — see [gw2-archive-packfile-runtime](gw2-archive-packfile-runtime.md) |
 
 All three parse with zero errors through `ida_typeinf.parse_decls`. Every offset in them
 carries the address it was measured at, in a comment — they are meant to be read, not
@@ -95,22 +95,22 @@ case IMG_FILE_TYPE_DDS:
 API 128 — read out of the immediates at the banner call site, not just the SHA string.
 This matters because `bgfx-master` has 26 attribs where this build has 18, so a
 `VertexLayout` copied from master is silently wrong. Full write-up and three
-independent fingerprints in [[gw2-bgfx-vendored-version]].
+independent fingerprints in [gw2-bgfx-vendored-version](gw2-bgfx-vendored-version.md).
 
 **Texture upload is traced.** All 18 `BgfxTexture.cpp` functions named; entry point is
 `BgfxTexture_UploadLevels` (`0x140B15850`). The trap is that `DdiTexture` stores
-`GR_FORMAT` at `+0x0C` and `bgfx::TextureFormat` at `+0x10`. See [[gw2-texture-upload]].
+`GR_FORMAT` at `+0x0C` and `bgfx::TextureFormat` at `+0x10`. See [gw2-texture-upload](gw2-texture-upload.md).
 
 **`0x140D4DDF0` was misnamed.** Was `ModelGranny_SampleTrackGroup`; its asserts name
 `ModelAnimSubControlData.cpp`, so it is now
 `ModelAnimSubControl_BindUvTransformTracks`. Correction recorded in
-[[gw2-render-asset-pipeline]].
+[gw2-render-asset-pipeline](gw2-render-asset-pipeline.md).
 
 **Four more subsystems named (second pass, same day).** Archive3 (34) and
-Packfile (30) — see [[gw2-archive-packfile-runtime]], which also flags three
+Packfile (30) — see [gw2-archive-packfile-runtime](gw2-archive-packfile-runtime.md), which also flags three
 wrong field names in our own `MftData`. ModelFile's load-stage state machine
 (21). Video/Bink and the scene subtitle path (16) — see
-[[gw2-scene-video-subtitles]]. Map is the thin one: only `Map.cpp` and
+[gw2-scene-video-subtitles](gw2-scene-video-subtitles.md). Map is the thin one: only `Map.cpp` and
 `MapData.cpp` entry points (8 funcs); `Terrain`, `Zones`, `Prop` and
 `Environment` are enumerated but unnamed, and `EnvEnvironment.cpp` alone is
 31 functions.
@@ -118,7 +118,7 @@ wrong field names in our own `MftData`. ModelFile's load-stage state machine
 ## Two findings from the earlier pass
 
 **`ImgAtexCommon_DecodeRleBlocks` @ `0x140C213F0`** — the ATEX RLE constant-fill *decoder*,
-which [[gw2-cmp-img-symbol-map]] had listed as an open question. Identified from its
+which [gw2-cmp-img-symbol-map](gw2-cmp-img-symbol-map.md) had listed as an open question. Identified from its
 asserts, which name the fields outright: `rleCode < 0xff`, `(rleCode & RLE_COMMON_MASK) == 0`,
 `detail->rleLength <= detail->blockCount`. It is a far better place to study the
 constant-fill behaviour than `ImgAtex_Decode`, where the same logic is inlined and tangled

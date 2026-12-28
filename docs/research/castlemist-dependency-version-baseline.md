@@ -2,8 +2,8 @@
 
 ## Purpose
 
-This document records the exact Git commits currently checked out for Castlemist's
-vendored `bgfx`, `bx`, and `bimg` dependencies.
+The [v0.6.0 Windows build](../../external/README.md#optional-bgfx-renderer)
+used the `bgfx`, `bx` and `bimg` revisions below.
 
 The baseline is intended to provide a reproducible historical dependency set for
 the Guild Wars 2 (GW2) renderer reverse-engineering work. The `bgfx` checkout is
@@ -128,7 +128,7 @@ build or compatibility issues.
 
 ## Scope and caveats
 
-- This records the dependency state observed locally on 2026-12-13.
+- First recorded on 2026-12-13. All three checkout IDs were rechecked on 2026-12-28.
 - The BGFX API version and revision metadata were verified directly from the
   checked-out BGFX headers.
 - The full Git commit IDs and committer dates were read from each repository's

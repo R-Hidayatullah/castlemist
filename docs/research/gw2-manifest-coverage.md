@@ -1,5 +1,9 @@
 # MFST IDs and language pack coverage
 
+Start with the [browser walkthrough](../../README.md#browse-asset-manifests).
+For the on-disk records and stream relationships, see
+[asset manifests](gw2-asset-manifests.md).
+
 In the installation checked for build **211934**, 304 of 307 manifest
 groups resolved completely. All **109,278** unresolved records came from
 three full language groups. The archive contained every English sound

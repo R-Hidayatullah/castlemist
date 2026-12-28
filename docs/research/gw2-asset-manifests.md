@@ -1,5 +1,9 @@
 # Asset manifests and the portal loader
 
+See the [MFST Browser walkthrough](../../README.md#browse-asset-manifests)
+for group selection and [language coverage](gw2-manifest-coverage.md) for
+ID lookups and missing files.
+
 These notes come from static inspection of the installed `Gw2-64.exe`
 (43,203,976 bytes, PE timestamp 1797545871, preferred base `0x140000000`)
 and read-only comparisons with the Local.dat manifests for build **211934**

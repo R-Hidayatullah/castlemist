@@ -4,17 +4,45 @@
 
 [![GitHub Discussions](https://img.shields.io/badge/Discussions-Join%20the%20community-238636?logo=github)](https://github.com/R-Hidayatullah/castlemist/discussions)
 
-An explorer for the Guild Wars 2 `.dat` archive: browse the MFT, decode the
-formats inside it, and preview textures, models, maps, audio and video without
-launching the game.
+Explore the Guild Wars 2 `.dat` archive without launching the game. Browse
+its file table, inspect decoded assets and preview textures, models, maps,
+audio and video.
 
 Win32 + Direct3D 11, C++20, built with MinGW-w64.
 
-![castlemist previewing a model from Gw2.dat](docs/assets/screenshot-model.png)
+## Get started on Windows
 
-A MODL entry with its materials resolved: submesh texture strip on the right
-(diffuse, normal and the rest, each with its format, mip count and the fileId it
-came from), LOD and full/reduced texture selectors, and the transform gizmo.
+1. [Download v0.6.0](https://github.com/R-Hidayatullah/castlemist/releases/tag/v0.6.0).
+   Choose the standalone `win64.exe` for the browser or extract `win64.zip`
+   for the app, command-line tools and Python helpers.
+2. For models, maps and the character editor, extract the **data pack** into
+   the same folder. Check that `dumps/packfile/gw2_packfile.json` sits under
+   the folder containing the executable.
+3. Choose **File > Open .dat** and select your own `Gw2.dat`. Use
+   **File > Build Index DB from .dat** to create `dumps/index/gw2_index.db`.
+   Wait for indexing to finish before using the NPC Browser or Game Update Tracker.
+
+**Upgrading from v0.5.0?** Keep your `dumps` folder. The supplied template
+is unchanged, so you can keep the v0.5.0 data pack. Back up any custom
+template before replacing it. Select your existing index as the build
+destination. The first refresh reprocesses entries using the
+new archive decoder. Reimport public data and regenerate any optional
+[name catalog](docs/research/asset-names.md) against the refreshed index.
+
+See the [setup guide](docs/generating-data.md), [documentation](docs/README.md)
+and [known issues](TODO.md). Command examples with `build\release\bin\`
+assume a source checkout. In the extracted ZIP use `.\` in its place.
+If you downloaded the standalone app, use its full filename in place of
+`castlemist.exe`.
+
+## Model previews
+
+![Striped Tri-horn in Game 1:1 with its material textures visible](docs/assets/screenshot-model.png)
+
+To try this view, search for `base:562477`, open **Preview** and choose
+**Game 1:1**. Enable **Textures** to see the diffuse and normal maps,
+their formats, mip counts and source file IDs. Here the selected model
+is the Striped Tri-horn. Base IDs can change after a game update.
 
 In the Preview toolbar, **Variant** lists the distinct combinations of
 visible parts defined by the model's animation clips. Labels combine the
@@ -34,8 +62,8 @@ play its skeletal, material, UV and particle tracks together. The
 [rendering notes](docs/research/bgfx-character.md) describe the offline
 lighting, unsupported effects and optional Direct3D frame tests.
 
-With the bgfx tools built, audit the archive against its current index
-and template from PowerShell. Adjust the game path for your installation.
+Use `gw2bgfx_audit` from the tools ZIP or a bgfx build to check the archive
+against its current index and template. Adjust the game path for your installation.
 
 ```powershell
 .\build\release\bin\gw2bgfx_audit.exe "C:\Games\Guild Wars 2\Gw2.dat" dumps/index/gw2_index.db dumps/packfile/gw2_packfile.json | Out-File -Encoding ascii build/model-audit.csv
@@ -44,8 +72,7 @@ and template from PowerShell. Adjust the game path for your installation.
 See the [checked-in audit and follow-up list](docs/research/audit/).
 Each row includes the one-based base ID and up to two file IDs in archive
 browser order. An empty file ID field means no alias exists for that slot.
-Version `-1` means the
-chunk is absent. The audit checks decoded clips and vector curves, direct
+Version `-1` means the chunk is absent. The audit checks decoded clips and vector curves, direct
 material and bank references, and three forward shader variants per AMAT.
 Exit code 1 indicates a failed check and 2 indicates a setup error.
 The `unmatched_*` columns flag tracks without a local target in the
@@ -54,24 +81,34 @@ default material permutation or emitter list. Those columns and
 
 ## What it previews
 
-| | |
+| Textures | PIMG atlases |
 | --- | --- |
-| ![](docs/assets/screenshot-texture.png) | ![](docs/assets/screenshot-pimg.png) |
-| **Textures** — ATEX/ATEP/ATEU/ATET and standalone DDS decoded to RGBA, with the alpha channel toggleable. | **PIMG atlases** — zoom and pan streamed pages, choose a layer and inspect each channel. |
-| ![](docs/assets/screenshot-strs.png) | ![](docs/assets/screenshot-content.png) |
-| **String tables** — raw UTF-16 records decode directly; packed ones are RC4-encrypted per stringId and are marked as such rather than shown as wrong text. | **Content datastores** — cntc records browsed by type, with each entry's assets and fields. |
+| ![Wolf texture with transparent edges on a checkerboard](docs/assets/screenshot-texture.png) | ![Streamed world map pages in the PIMG viewer](docs/assets/screenshot-pimg.png) |
+| Switch between **Composite**, **RGB** and **Alpha mask** on a texture such as `base:3253`. | Open `file:96178` to zoom and pan across the map. Choose a layer or inspect a single channel. |
+| **String tables** | **Content datastores** |
+| ![Decoded and locked records in a string table](docs/assets/screenshot-strs.png) | ![A skin record and its icon in the content browser](docs/assets/screenshot-content.png) |
+| Try `base:2930`. Plain UTF-16 records appear directly. Packed records stay locked until a matching key is available for the text ID. | Try `base:354147`. Pick a type, an entry and one of its assets to preview the model or icon. |
 
-**3D maps** open in Fly mode. Use WASD to move, Q/E to change altitude,
-drag to look around and scroll to change speed. The terrain appears first
-with neutral shading while visible PIMG pages and material textures load.
-Fly uses shaded, instanced props. Choose Full to see textured props in orbit.
-Choose **Map shaders** to load the game DXBC prop materials where supported;
-terrain and unsupported materials use the reconstructed renderer. The separate
-**Game 1:1** bgfx surface is only for individual archive models and characters,
-not mapc scenes.
-The Terrain switch controls the ground and water together. See the
-[terrain notes](docs/research/gw2-terrain-heightmap.md) for supported layouts,
-measurements and visual approximations.
+### Map previews
+
+![Terrain and props in Fly mode on map base ID 355223](docs/assets/screenshot-map.png)
+
+Maps open in **Fly** when available. Use WASD to move, Q/E to change
+altitude, drag to look around and scroll to change speed. Neutral terrain
+fills in as the visible PIMG control pages and material textures arrive.
+The **Terrain** switch controls ground and water together.
+
+| View | What to look for |
+| --- | --- |
+| **Fly** | Simplified, shaded props and terrain with distance-based detail |
+| **Full** | Textured props with an orbit camera |
+| **Map shaders** | Game DXBC materials on supported props, with reconstructed terrain and fallback materials |
+| **Native map** | Progressive bgfx rendering with shared resources and game shaders for props. The ground is reconstructed. Check the viewport counters for skipped resources. |
+
+The bgfx button reads **Game 1:1** on models and characters. See
+[map loading](docs/research/gw2-map-scene.md) and
+[terrain layouts](docs/research/gw2-terrain-heightmap.md) for the differences
+between the map views.
 
 ### Homestead templates
 
@@ -106,9 +143,17 @@ Verified layouts for specific versions are built in for use without a template.
 | Containers `cmaC`, `prlt`, `mMet` | Model paths and collision file IDs, portal start points and exits, or map IDs and types. Large listings stop at about one million characters. |
 | Content **Anim only** | A standalone MODL clip's name, duration, frame rate and track groups, or the counts in an animation bank. |
 | Containers `anic`, `emoc` | Animation variants, step and trigger counts, durations, emote model IDs and timing. |
-| Container `AFNT` and type `glyphs` | Bitmap font dimensions and glyph file IDs by range. Open a glyph file to see its atlas. Large atlases are reduced to fit 4096 pixels per side. |
+| Container `AFNT` and type `glyphs` | Select **Font preview** to [render sample text](docs/research/gw2-afnt.md) with archive glyphs. Open a glyph file to see its atlas. |
 | Types `ttf`, `woff`, `eot`, `swf` | TrueType and WOFF table names and sizes, Embedded OpenType names, or Flash version, compression and declared size. |
 | Types `pak`, `icu`, `v8` | Chromium resource IDs, sizes and aliases, ICU package names and sizes, or V8 snapshot headers. PAK resources stay compressed. |
+
+For a font example, open `base:18453` and choose **Font preview**.
+Switch between **Glyph atlas** and **Render text** to compare the bitmap
+glyphs with a line of sample text.
+
+| Glyph atlas | Rendered text |
+| --- | --- |
+| ![Basic Latin glyphs on an AFNT atlas page](docs/assets/screenshot-glyphs.png) | ![Sample lines rendered with the same archive font](docs/assets/screenshot-font.png) |
 
 Choose **File > Build Index DB from .dat** and select the existing database
 to refresh the **Type** filter. It now distinguishes WebP, Bink, MP3, Ogg,
@@ -149,8 +194,9 @@ File layouts and detection cues were checked against
 Every panel is driven by what the extractor detected, so an unrecognised entry
 falls back to a hex view rather than an error. The right-hand pane always shows
 the archive header, the raw MFT record, and -- when an index has been built --
-what `gw2index` recorded for that entry, including whether its compression flag
-told the truth.
+the detected type and decoded size recorded by `gw2index`. The archive's
+`extraBytes` field gives the auxiliary header length. The header determines
+the codec. See the [decoder controls and checks](docs/testing.md#selectable-dat-decoders).
 
 Use **Background...** in the texture toolbar to choose a checkerboard,
 black, white or a custom color. **Composite** shows the background through
@@ -191,8 +237,10 @@ Armor uses the skin's dye masks and race overrides. Mounts use the
 material's dye channels in **Shader** and **Game 1:1**. Missing color
 data leaves the original texture or material settings in place.
 
-With Python 3 and a release build, run the first command to import an existing
+With Python 3.10 or later, run the first command to import an existing
 dump or the second to download and import fresh data under `dumps/gw2_data`.
+From the tools ZIP, append `--indexer .\gw2index.exe` to either command.
+Use `--index` if your index is outside `dumps/index/gw2_index.db`.
 
 ```powershell
 python tools/gw2_api.py --dump ..\gw2-api-dump
@@ -206,6 +254,31 @@ atlas. The info panel lists the atlas file ID and star count.
 
 Format references from [spjinx/castlemist](https://github.com/spjinx/castlemist/tree/da867242f35c70522271b5973bb9dc6be37de4f6)
 include `parseStars`, `content_kind` and the PackContent root file ID.
+
+## Compare game updates
+
+Before patching, close the game and launcher and open the current archive
+and index. Choose **Tools > Game Update Tracker**, leave **Baseline file**
+empty, select **Capture / Compare** and save a `.cmupd` snapshot.
+After patching, refresh the index, select that snapshot as the baseline
+and capture again. Filter added, modified or removed objects, open a
+referenced file or copy an item, skin or outfit chat link. The
+[comparison guide](docs/game-update-tracker.md) explains what a change means
+and which references are included.
+
+## Look up NPCs, text and voices
+
+Open **Tools > NPC Browser** and select **Scan current DAT**. Try
+**Mordrem Husk** in the English text slot. Select a species to see its
+assets or enable cinematic GUID matches when scanning to list related scenes.
+A matching scene can contain lines from several speakers.
+
+![Mordrem species search with references for the selected NPC](docs/assets/screenshot-npc.png)
+
+Switch to **Text / Voice** to search by text ID, NPC text link or readable
+text. For a result with a voice ID, choose a bank slot, click **Find voice**
+and then **Play clip**. Bank and text slots can differ. See the
+[NPC guide](docs/research/gw2-npc-browser.md) for language and coverage limits.
 
 ## Browse asset manifests
 
@@ -221,6 +294,8 @@ for previews. You can also open an exported `.armf` or `.mfst` as a loose file.
    click a column header to sort and select a row to preview it.
 3. Select **Parent** or **Stream** below the records to inspect a linked texture.
    Missing files stay in the list. **Archive list** returns to normal browsing.
+
+![Global manifest filtered to asset 81639 with portal map and start records](docs/assets/screenshot-manifest.png)
 
 The opening summary shows language coverage in the active archive.
 **Not installed** marks a whole language pack that appears absent.
@@ -266,8 +341,10 @@ playable character to see it move with the character.
    Include items, skins and colors. The public dump contains no player characters.
 2. Use a [GW2 API key](https://account.arena.net/applications) with **account**,
    **characters** and **inventories** permissions. Run these commands from the
-   repository root and enter the key at the hidden prompt, or set
-   `GW2_API_KEY` in your local environment. Keep the key private.
+   repository root or the extracted tools ZIP. Enter the key at the hidden
+   prompt or set
+   `GW2_API_KEY` in your local environment. The helper also accepts `--api-key`,
+   which can leave the key in shell history. Keep the key and character file private.
 
    ```powershell
    python tools/gw2_api.py --list-characters
@@ -301,9 +378,12 @@ Choose **Tools > Character Creation...**. Open your `Gw2.dat` if prompted.
 The editor starts with a HumanFemale character in chain armor. Pick another
 rig and press **Build / reset** to switch. To equip an existing rigged model,
 open its MODL and click **Character...** in the Preview toolbar.
-The editor uses the **Game 1:1**
-bgfx surface and the archive's original AMAT shader binaries. It requires
-the pinned bgfx dependencies, a local archive and the packfile template.
+The editor uses the **Game 1:1** bgfx surface and the archive's AMAT
+shaders. Release binaries include bgfx. Source builds need the
+[renderer dependencies](external/README.md#optional-bgfx-renderer).
+Both need a local archive and the packfile template.
+
+![Hero Equipment with the wardrobe and default chain armor](docs/assets/screenshot-character.png)
 
 Choose a slot and type part of a name in **Wardrobe**. Check **All slots**
 to search across equipment types. Select a row or use **<** and **>** to
@@ -329,9 +409,8 @@ preview the Snow Garden Sword variants. Numeric skin IDs also work.
 The dialog's clip list controls a new character. The toolbar
 controls an existing model. Changing archive entries clears the assembly.
 
-The default character editor opens the
-[textured Hero Equipment panel](docs/research/gw2-hero-panel-rendering.md);
-the original controls remain available under Editor tools.
+The editor opens the [Hero Equipment panel](docs/research/gw2-hero-panel-rendering.md)
+by default. **Editor tools** opens the original controls.
 
 See [Character rendering](docs/research/bgfx-character.md) for the rig and
 texture lookup, frame tests and differences from in-game equipment preview.
@@ -343,20 +422,18 @@ picks its base palette from the accent's luminance, so a bright accent lands on
 a light base and a dark one on a dark base rather than leaving you to work out
 which is readable.
 
-> Two controls -- the search box and the tab strip -- still render light in dark
-> mode. They are common controls that ignore the brush from `WM_CTLCOLOR*` and
-> are not covered by Windows' `DarkMode_*` themes; fixing them properly means
-> owner-drawing both.
+The search field uses the selected palette. The Windows tab strip can still
+appear light in dark mode.
 
 ## Running it
 
-```bash
+```cmd
 castlemist.exe
 ```
 
 Or open an archive, and optionally an entry, straight away:
 
-```bash
+```cmd
 castlemist.exe "C:/Program Files (x86)/Steam/steamapps/common/Guild Wars 2/Gw2.dat" 2871
 ```
 
@@ -371,12 +448,12 @@ resolves to something unexpected.
 | ----------- | ------------------------------------------------------------------- |
 | `src/`      | the application, one directory per layer -- see below                |
 | `include/`  | public headers, always included as `castlemist/<layer>/<file>.h`      |
-| `tests/`    | unit tests, one file per layer, run with `ctest`                     |
+| `tests/`    | unit and integration tests grouped by layer, run with `ctest`                     |
 | `tools/`    | standalone dump / convert / probe utilities (indexer, dat CLI, shader and strs extractors, in-process hooks) |
 | `mcp/`      | Model Context Protocol servers exposing the dat, the index and RenderDoc captures to an agent |
 | `docs/`     | architecture, build and testing guides plus the reverse-engineering notes |
 | `dumps/`    | where the tools write their output -- untracked, generate your own    |
-| `external/` | third-party libraries -- untracked, see `external/README.md`          |
+| `external/` | third-party checkouts and [setup instructions](external/README.md)          |
 
 ## The stack
 
@@ -402,18 +479,12 @@ everything into a single self-contained executable.
 
 ## Building
 
-Needs MinGW-w64 (GCC 13+), CMake 3.21+, Ninja, and the libraries listed in
+Tested with MinGW-w64 (GCC 14), CMake 3.21+, Ninja and the libraries listed in
 [`external/README.md`](external/README.md).
 
-```bash
+```powershell
 cmake --preset debug
-```
-
-```bash
 cmake --build --preset debug
-```
-
-```bash
 ctest --preset debug
 ```
 

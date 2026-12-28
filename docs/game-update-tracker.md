@@ -48,14 +48,14 @@ feature does not make any live API requests or claim public availability.
 
 - Assets: fresh File ID table + used MFT rows (including linked streams). The
   stable key is File ID, not Base ID. Each stream contributes its ID, stored
-  size, CRC and extraBytes/codec field. Physical offset and Base ID changes
+  size, CRC and auxiliary header length (`extraBytes`). Physical offset and Base ID changes
   alone do not count. Two aliases for the same Base ID remain two File IDs.
   Metadata differences are **potential** payload changes: recompression can
   change metadata without altering decompressed bytes, CRC collisions are
   possible, and metadata may not describe every change. This is deliberately
   not a full payload-hashing pass over tens of GB of archive data.
 - The index is read-only and every current MFT row's offset, size, CRC and
-  compression flag must match its indexed row before its `cntc` classification
+  auxiliary header length must match its indexed row before its `cntc` classification
   is used. A mismatch/incomplete index fails capture instead of silently using
   stale rows. Trailing rows from an older, larger MFT are ignored. The File ID
   map is always read from the archive, not the index. Read/decode errors on used

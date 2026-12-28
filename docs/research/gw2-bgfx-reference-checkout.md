@@ -1,5 +1,8 @@
 # Guild Wars 2 bgfx Reference Checkout
 
+For the application build, follow the [tested dependency list](../../external/README.md#optional-bgfx-renderer).
+This note compares generated version metadata against the game binary.
+
 ## Purpose
 
 This note records the bgfx source checkout to use as the reference when
@@ -44,18 +47,12 @@ checkout commit in this case. The checked-out `HEAD` is
 
 The observed checkout produces this combination:
 
-  --------------------------------------------------------------------------------
-  Item                                Value
-  ----------------------------------- --------------------------------------------
-  Checked-out Git `HEAD`              `2529e1abc7fbc26a2fe5344d6f607055bfb63323`
-
-  `BGFX_REV_NUMBER` in                `8775`
-  `src/version.h`                     
-
-  `BGFX_REV_SHA1` in `src/version.h`  `a476c5b9a42d3779af59a0099d4d222fa8898d36`
-
-  `BGFX_API_VERSION`                  `128`
-  --------------------------------------------------------------------------------
+| Item | Value |
+| --- | --- |
+| Checked-out Git `HEAD` | `2529e1abc7fbc26a2fe5344d6f607055bfb63323` |
+| `BGFX_REV_NUMBER` in `src/version.h` | `8775` |
+| `BGFX_REV_SHA1` in `src/version.h` | `a476c5b9a42d3779af59a0099d4d222fa8898d36` |
+| `BGFX_API_VERSION` | `128` |
 
 `BGFX_REV_SHA1` is a value stored in the generated version header. It
 should not automatically be assumed to equal the current checkout's
@@ -107,23 +104,14 @@ derived from the currently checked-out `HEAD`.
 
 ## Comparison with the other observed checkout
 
-A second tested checkout produced different revision metadata:
+Two observed checkouts illustrate how the generated metadata varies.
 
-  -----------------------------------------------------------------------------------------------------------------
-  Item                    First checkout (recommended)                 Second checkout
-  ----------------------- -------------------------------------------- --------------------------------------------
-  Git `HEAD`              `2529e1abc7fbc26a2fe5344d6f607055bfb63323`   `a02d9b541bafc4c1d5b59509b234bc4223f73690`
-
-  `BGFX_REV_NUMBER`       `8775`                                       `8762`
-
-  `BGFX_REV_SHA1`         `a476c5b9a42d3779af59a0099d4d222fa8898d36`   `f37ffe9750e1e701f3cffecb9eea1c2ce076073e`
-
-  API version target      `128`                                        Not established by this comparison
-  -----------------------------------------------------------------------------------------------------------------
-
-For matching the GW2 binary described in this project, prefer the first
-checkout because it is the observed tree with revision 8775 and API
-version 128.
+| Item | Reference checkout | Second checkout |
+| --- | --- | --- |
+| Git `HEAD` | `2529e1abc7fbc26a2fe5344d6f607055bfb63323` | `a02d9b541bafc4c1d5b59509b234bc4223f73690` |
+| `BGFX_REV_NUMBER` | `8775` | `8762` |
+| `BGFX_REV_SHA1` | `a476c5b9a42d3779af59a0099d4d222fa8898d36` | `f37ffe9750e1e701f3cffecb9eea1c2ce076073e` |
+| API version | `128` | Unverified |
 
 ## GW2 reverse-engineering reference
 

@@ -22,7 +22,7 @@ The local DAT scan on 2026-12-26 found 23,692 definitions. Of those, 963 had raw
 
 ## Client evidence
 
-Static inspection of the previously uploaded `Gw2-64(4).exe`, MD5 `9386702d531c813ca99fceb5463286a5`, preferred image base 0x140000000. Addresses below are image VAs for this build only, not runtime pointers and not dependencies of the implementation.
+Static inspection of `Gw2-64(4).exe`, MD5 `9386702d531c813ca99fceb5463286a5`, preferred image base 0x140000000. Addresses below are image VAs for this build only, not runtime pointers and not dependencies of the implementation.
 
 | VA | Observed evidence |
 |---|---|
@@ -47,7 +47,7 @@ Static inspection of the previously uploaded `Gw2-64(4).exe`, MD5 `9386702d531c8
 
 `CINP/CSCN`: V34-36 only. ResourceData follows 8-byte sequence token and array_ptr. Species resource is the fifth array, V34 record = GUID16 + model token64 + variant token64, V35/36 add name token64 after GUID. These tokens are not File IDs. Fourth array is scene text resource: token64, index32, voiceId32, textEntry array. TextEntry = pointer to UTF16 + language byte. The scene index is not assumed to be a global text ID. The name token is not assumed to be a localized NPC name. Existing cinematic renderer handles timeline independently.
 
-`txtm` V0: stringsPerFile + language array; manifest table selects exact filename for textId/span; slot = textId%span. Conflicting manifests disable lookup rather than arbitrarily choosing one. `txtv` V0: 8-byte textId/voiceId pairs. Preserve multiple voices for a text. `ABIX/BIDX` V0: bank filenames grouped by raw language slot. Slot ordering not yet verified; don't assume bank slot matches text slot. `ABNK/BKCK` V0/1: two dwords then asndFile array; V2: four dwords then array. AsndFileData voiceId at +0, audioData array_ptr at +24 (V0/1) or +36 (V2); ASND standalone has same record shape. Match voice ID exactly, bound audio data to the chunk. Only inline audio is handled; no guessed voiceId-as-File-ID lookup, signature-scanning or external payload recovery. See also gw2-bink-video.md and gw2-text-pack.md.
+`txtm` V0: stringsPerFile + language array; manifest table selects exact filename for textId/span; slot = textId%span. Conflicting manifests disable lookup rather than arbitrarily choosing one. `txtv` V0: 8-byte textId/voiceId pairs. Preserve multiple voices for a text. `ABIX/BIDX` V0: bank filenames grouped by raw language slot. Slot ordering not yet verified; don't assume bank slot matches text slot. `ABNK/BKCK` V0/1: two dwords then asndFile array; V2: four dwords then array. AsndFileData voiceId at +0, audioData array_ptr at +24 (V0/1) or +36 (V2); ASND standalone has same record shape. Match voice ID exactly, bound audio data to the chunk. Only inline audio is handled; no guessed voiceId-as-File-ID lookup, signature-scanning or external payload recovery. See also [Bink playback](gw2-bink-video.md) and [text packs](gw2-text-pack.md).
 
 ## Limits and tests
 

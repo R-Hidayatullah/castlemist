@@ -1,7 +1,8 @@
 # Looking up assets without an API match
 
 Build a current Gw2.dat index first. Run these commands from the repository
-root with a fresh output path. An API import is optional.
+root with a fresh output path. An API import is optional. From the
+extracted tools ZIP, skip the build step and use `.\gw2names.exe`.
 
 ```powershell
 cmake --build build/release --target gw2names

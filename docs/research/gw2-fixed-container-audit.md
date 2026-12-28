@@ -127,9 +127,10 @@ hard-coded 16-byte walkers. Schema JSON remains unchanged.
   bounds/signature rejection still applies; the client repair path is not ported.
 - C++ focused synthetic tests: 17 PF/core tests and 7 native DAT tests passed
   on Linux. Includes variable-sized PF headers, skipped empty chunks, malformed
-  envelopes, native MFT CRC ranges and corrupt metadata. No actual retail
-  `Gw2.dat` or full Windows application build was available; runtime parity,
-  descriptor fixups and compression selection remain unproven.
+  envelopes, native MFT CRC ranges and corrupt metadata. The later
+  [Windows archive check](gw2-archive-extra-codec.md#windows-archive-check-for-v060)
+  verified the metadata CRCs on a retail archive. Full descriptor fixups
+  and equivalence to the client remain open.
 - The 010 Editor asset-specific examples and generated packfile schemas are
   outside this patch. The corrected IDA type header separates the 12-byte chunk
   prefix from its optional extension; generated IDA annotation JSON is untouched.

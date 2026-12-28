@@ -29,7 +29,7 @@ codedSpeakerName && codedText                                      (:317)
 
 `codedSpeakerName` and `codedText` are still **text-coded** at this point — they
 are `strs` references, not strings, and get resolved through the `TextDecode_*`
-pipeline ([[gw2-strs-decrypt]]). That is why nothing readable shows up in a
+pipeline ([gw2-strs-decrypt](gw2-strs-decrypt.md)). That is why nothing readable shows up in a
 memory search for the on-screen line.
 
 `CHATTER_LINE_TYPES` is **201**. The type selects a display duration through
@@ -72,7 +72,7 @@ else. `BinkAssetIo_Read` (`0x140D7B750`) carries a long alignment assert relatin
 `bio->CurBufUsed`, `binkFile->fileIoPos` and `binkFile->fileBuffPos` — Bink's own
 buffering sits on top of the asset reader's.
 
-This complements [[gw2-bink-video]], which covers the container and seek cost
+This complements [gw2-bink-video](gw2-bink-video.md), which covers the container and seek cost
 from the file side.
 
 ## Named functions
@@ -102,4 +102,4 @@ from the file side.
 - `CinCliLc.cpp` / `CinCliLcActions.cpp` (12 + 11 funcs) — the client-side
   cinematic action dispatch, untouched.
 
-See also: [[gw2-bink-video]], [[gw2-strs-decrypt]], [[gw2-text-pack]].
+See also: [gw2-bink-video](gw2-bink-video.md), [gw2-strs-decrypt](gw2-strs-decrypt.md), [gw2-text-pack](gw2-text-pack.md).

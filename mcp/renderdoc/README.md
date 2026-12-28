@@ -34,17 +34,22 @@ attach to a capture already open in the qrenderdoc GUI.
 
 ## Install
 
-Needs `mcp` in the host Python (same one that runs your other MCP servers) and a
-RenderDoc install. Register in `.mcp.json`:
+Install the [MCP dependencies](../README.md#setup) and RenderDoc.
+Merge the `renderdoc` entry under `mcpServers` in your local `.mcp.json`.
+Replace the paths with the locations on your machine.
 
 ```json
-"renderdoc": {
-  "type": "stdio",
-  "command": "python",
-  "args": ["C:\\Users\\...\\gw2app\\renderdoc-mcp\\server.py"],
-  "env": {
-    "RDMCP_QRENDERDOC": "C:\\Program Files\\RenderDoc\\qrenderdoc.exe",
-    "RDMCP_CAPTURE": "C:\\Users\\...\\gw2app\\sample1.rdc"
+{
+  "mcpServers": {
+    "renderdoc": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["C:\\path\\to\\castlemist\\mcp\\renderdoc\\server.py"],
+      "env": {
+        "RDMCP_QRENDERDOC": "C:\\Program Files\\RenderDoc\\qrenderdoc.exe",
+        "RDMCP_CAPTURE": "C:\\path\\to\\castlemist\\dumps\\captures\\sample1.rdc"
+      }
+    }
   }
 }
 ```

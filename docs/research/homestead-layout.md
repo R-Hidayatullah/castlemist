@@ -125,6 +125,7 @@ further investigation; the tool does not guess a model by name or assume a
 decoration ID is itself a File ID. The native serialized CNTC decoration
 record type is 30 (see src/core/content_pack.cpp, name offset +144 for the
 currently researched layout).
+
 ## Tests and limitations
 
 Standalone regression tests cover round-trip, optional scale, opaque
@@ -184,8 +185,9 @@ packfile JSON and an up-to-date index.
 
 Both paths reuse already loaded prop models and load missing decoration
 models independently of the 600-static-model cap. Geometry load failures are
-reflected in the displayed homestead placement counts. The base map still uses
-its existing cap and vegetation toggle. The overlay has a separate layer and
+reflected in the displayed homestead placement counts. The static base map
+retains its cap and vegetation toggle. [Native map](gw2-map-scene.md#static-and-progressive-rendering)
+schedules the imported layer alongside other placements under shared resource limits. The overlay has a separate layer and
 shares the map transform helper. The transform convention is provisional
 for homesteads. Reselecting the map or switching archives reloads the normal
 map without the overlay. This read-only preview does not upload data to

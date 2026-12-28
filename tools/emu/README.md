@@ -1,7 +1,11 @@
-# gw2emu — client-only GW2 server emulator (scaffold)
+# gw2emu — GW2 server emulator prototype
+
+> This experimental project is separate from the archive browser and is
+> excluded from the v0.6.0 downloads. For the supported viewer and tools,
+> see the [Windows setup instructions](../../README.md#get-started-on-windows).
 
 Goal: run the GW2 client against a **local emulator** with no connection to the
-real ArenaNet servers (no live traffic → nothing to ban). Approach chosen:
+real ArenaNet servers. Approach chosen:
 **patch the crypto out of the client** so the AuthSrv MsgConn channel is
 plaintext, then speak that plaintext protocol from a small static-linked C++
 server. Milestone ladder: reach the **login screen** offline first, then grow

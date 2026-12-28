@@ -9,7 +9,7 @@ metadata:
 
 # Animation banks
 
-[[gw2-skeleton]] decodes the `ANIM` chunk of *one* file and stops there. That is
+[gw2-skeleton](gw2-skeleton.md) decodes the `ANIM` chunk of *one* file and stops there. That is
 why a character loaded with a rig and nothing to play: **the clips are not in the
 model.** A geometry MODL ships its meshes, its bindings and usually a single
 static `zeropose`, and then *names the files* that hold its real locomotion.
@@ -18,8 +18,8 @@ The two halves are joined by one array, `ModelFileAnimationBank.imports`. This
 note is that array, the files it points at, and what the client does with both.
 
 Addresses are `Gw2-64.exe`, imagebase `0x140000000`, and were re-resolved
-against the live IDB while this note was written (see
-[[gw2-ida-source-path-anchors]] for why that matters).
+against the live IDB when this note was written. Addresses change between
+builds. See the [symbol map](gw2-cmp-img-symbol-map.md) for examples.
 
 ## Why some MODLs are "geometry only" and others "animation only"
 
@@ -124,7 +124,7 @@ Two consequences that cost time here:
   attaches that were never going to index a palette.
 
 The D3D preview path reached the same conclusion earlier from the other
-direction — see the rigid-attach entry in [[castlemist-app]], which fixes it by
+direction — see the rigid-attach entry in [castlemist-app](castlemist-app.md), which fixes it by
 writing `bidx[0]=rigidBone, bwt[0]=1`. The bgfx 1:1 surface cannot do that,
 because it uploads the archive's vertex bytes verbatim; it folds the matrix into
 the draw instead. Same rule, two implementations, and both surfaces now agree on
@@ -152,5 +152,5 @@ which pieces follow the rig.
 - Whether anything reads `modelReference` at runtime, or whether it is authoring
   metadata that V22+ dropped for that reason.
 
-See also: [[gw2-skeleton]], [[gw2-granny-64bit]], [[gw2-render-asset-pipeline]],
-[[castlemist-app]].
+See also: [gw2-skeleton](gw2-skeleton.md), [gw2-granny-64bit](gw2-granny-64bit.md), [gw2-render-asset-pipeline](gw2-render-asset-pipeline.md),
+[castlemist-app](castlemist-app.md).

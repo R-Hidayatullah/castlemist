@@ -8,6 +8,8 @@ metadata:
   modified: 2026-07-29T13:32:50.982Z
 ---
 
+# Diagnosing transparent model surfaces
+
 Two separate bugs, both diagnosed on model **771205** / **1925381**, both fixed.
 
 ## 1. The sortLayer gate stripped every blend (fixed earlier, 2026-07-29)
@@ -17,7 +19,7 @@ Two separate bugs, both diagnosed on model **771205** / **1925381**, both fixed.
 field — it is `sortOrder`** — so the gate was always false and every material drew
 opaque. The engine never consults it either: the draw path ORs
 `effectData->renderState` in unconditionally (sub_140BFAD20). Gate deleted; the
-effect's own bgfx word is authoritative. See [[gw2-amat-effect-selection]].
+effect's own bgfx word is authoritative. See [gw2-amat-effect-selection](gw2-amat-effect-selection.md).
 
 ## 2. "Everything looks see-through" (fixed 2026-07-29, verified by screenshot)
 

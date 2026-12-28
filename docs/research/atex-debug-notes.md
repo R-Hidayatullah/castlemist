@@ -1,4 +1,9 @@
-# GW2 ATEX/ATEP/ATEU decoder — debugging handoff
+# ATEX, ATEP and ATEU decoding experiments
+
+> **Historical investigation.** The proposed Huffman table correction
+> failed its sample test. [Later analysis](gw2_atex_fix.md) confirmed the
+> original run lengths. See the [current decoder](../../include/castlemist/native/gw2_atex_inflate.hpp)
+> before applying any of the hypotheses below.
 
 ## Context
 
@@ -7,7 +12,7 @@ ATEX-family texture containers (magics `ATEX`, `ATTX`, `ATEC`, `ATEP`, `ATEU`,
 `ATET`), ported from `Gw2-64.exe : sub_140B83040`. Supported block formats:
 DXT1/2/3/4/5, DXTA, DXTL, DXTN, 3DCX, BC5, BC7.
 
-Source files used for the RE work (paths as uploaded):
+The original investigation used these local files.
 - `gw2_atex.hpp` — the decoder itself
 - `disassembly.txt`, `pseudocode.txt` — IDA output for the relevant game binary
 - `decompressed_242312.atep`, `decompressed_2871.atex`, `decompressed_27.ateu` —
@@ -20,7 +25,7 @@ with different degrees of correctness — `.atep` files in particular came out
 with wrong colors / blotchy garbage in large regions. Question: does each
 container type need its own decode path?
 
-## What's confirmed (verified against real samples, not just theory)
+## Observations and early hypotheses
 
 ### 1. Container magic *does* carry an extra flag, but it's probably not the bug
 
@@ -54,7 +59,7 @@ untested speculation**, not a confirmed fix. Initial numeric testing on the
 partial-alpha regions from 51.5 → 73.7 and reduced near-black pixel count, which
 is *suggestive* but not conclusive, especially in light of finding #2 below.
 
-### 2. The real bug is very likely in the RLE constant-fill decoder, not the container flag
+### 2. Early evidence pointing to the RLE constant-fill decoder
 
 Per-mip `flags` byte (read from the mip header, independent of container magic)
 controls whether the "constant-fill" RLE compression pass runs:
@@ -79,7 +84,7 @@ conversation it was speculated that the blotch pattern might be a legitimate
 smoke/particle-effect texture — that reasoning doesn't hold once we know the
 source is a map.)
 
-### 3. The `huff_tables()` port is confirmed wrong, but the fix attempt failed verification
+### 3. The proposed `huff_tables()` change failed verification
 
 The real table data (`byte_141C86390`, dumped in `pseudocode.txt` around line
 51050) is:
@@ -126,69 +131,12 @@ This means either:
 - there's a bit-reversal / different addressing scheme between the raw table
   bytes and how the game code actually indexes into them.
 
-**The `huff_tables()` fix was reverted** in the current `gw2_atex.hpp` — do not
-re-apply the naive block-of-4 fix without re-deriving the correct bit-order.
+The proposed block-of-four change was reverted. The working decoder
+uses run lengths 1, 18 or `17 - top6bits` according to the prefix.
 
-## What's needed to actually resolve this
+## Follow-up
 
-Pull wider excerpts of `pseudocode.txt` around these four call sites (the
-actual run-length/bit-consumption logic, not just the table reference):
-
-```
-~line 48260–48290   (first: v85 = byte_141C86390[2*(v67>>58)])
-~line 48470–48480
-~line 48670–48690
-~line 49140–49150
-```
-
-Get roughly 60-80 lines before and after each to see:
-1. How `v67` (the bit-shift register) is built/refilled — this determines the
-   actual bit order/endianness the `BitReader` needs to replicate.
-2. What happens to the looked-up byte immediately after (is it split into
-   nibbles? shifted? used as a direct index?) — this will settle the
-   `(val,len)` vs `(len,val)` ordering question definitively.
-3. Whether there's a bit-reversal step applied to the raw 6-bit window before
-   indexing the table (would explain why the "corrected" table looked right
-   in isolation but tested worse in practice).
-
-Once that's nailed down, re-run the same test harness
-(`test_decode.cpp` in this same output set) against
-`decompressed_242312.atep` and check:
-- Block-boundary vs within-block alpha variation (should be close, not 2x+ apart)
-- Whether the decoded image actually looks like map content (terrain/roads)
-  rather than noise
-
-## Files to bring into Claude Code
-
-- `gw2_atex.hpp` — current state, with `container_flags` added and the
-  Premult hypothesis wired in, but `huff_tables()` reverted to the
-  known-wrong-but-at-least-self-consistent original.
-- `test_decode.cpp` — decodes all three sample files, dumps raw RGBA +
-  metadata, prints `container_flags` and per-mip `flags`. Useful scaffold for
-  re-testing any table fix:
-  ```
-  g++ -std=c++20 -O2 test_decode.cpp -o test_decode && ./test_decode
-  ```
-  then convert `.rgba` dumps to PNG for viewing:
-  ```python
-  from PIL import Image
-  with open('atep_meta.txt') as f: w,h = map(int, f.read().split())
-  im = Image.frombytes('RGBA', (w,h), open('atep_raw.rgba','rb').read())
-  im.save('atep_raw.png')
-  ```
-- `disassembly.txt`, `pseudocode.txt` — original IDA output, needed for
-  further RE around the line ranges above.
-- The three sample files (`decompressed_242312.atep`, `decompressed_2871.atex`,
-  `decompressed_27.ateu`).
-
-## Open questions / things not yet investigated
-
-- What do `ATEC` and `ATET` container flags actually do downstream? No sample
-  files with those magics were available to test.
-- Whether the premultiplied-alpha handling for `ATEP` is real or coincidental
-  — can't be separated from the RLE bug until the RLE decode is fixed, since
-  the current `.atep` sample's "garbage" output makes any alpha-based
-  conclusion unreliable.
-- The per-mip `flags` bits 0x01/0x02/0x04/0x08 semantics in `inflate_mip()`
-  were ported from pseudocode but not independently re-verified bit-by-bit
-  against disassembly the way the huffman table was.
+The [updated fill and dictionary rules](gw2_atex_fix.md) describe the
+implemented passes. The [ATEP notes](gw2-atex-atep-decode.md) explain why
+packed channels can resemble incorrect colors. The [roadmap](../../TODO.md)
+tracks additional samples and alpha checks.

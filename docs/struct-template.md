@@ -1,7 +1,9 @@
 # Generating the struct template (`gw2_packfile.json`)
 
 castlemist needs this file to read 3D models, maps, materials and the structure
-tree. There are three ways to make it from your copy of `Gw2-64.exe`:
+tree. For a ready-made template, extract the [release data pack](https://github.com/R-Hidayatullah/castlemist/releases/tag/v0.6.0)
+beside the executable. There are three ways to generate a matching template
+from your own `Gw2-64.exe`.
 
 1. **`gw2dat_cli gen-template`**: no extra software, about a second.
 2. **Ghidra + PyGhidra** (free): `tools/structs/gen_gw2_json_ghidra.py`.
@@ -28,7 +30,8 @@ loading (they come up empty or as hex).
 ## 1 · `gw2dat_cli gen-template`
 
 Run this from the castlemist folder. Use `build\debug\bin` if you built the
-Debug preset.
+Debug preset. From the extracted Windows tools ZIP, use `.\gw2dat_cli.exe`
+instead of the path under `build`.
 
 ```powershell
 New-Item -ItemType Directory -Force .\dumps\packfile | Out-Null

@@ -1,11 +1,13 @@
 # Hero Equipment UI reconstruction (phase 1)
 
-> Historical phase-1 notes. The default editor presentation is now replaced by
-> [the textured phase-2 Hero panel](gw2-hero-panel-rendering.md).
+> These notes describe the first prototype. For the current editor, see
+> the [character creator](../../README.md#character-creator) and
+> [textured phase-2 Hero panel](gw2-hero-panel-rendering.md).
 
-This is a native, offline CastleMist character editor, not a hook into the GW2
-client. The original game constructs the equipment UI through native frames and
-layouts rather than storing a complete runnable panel in one PIMG or texture.
+Castlemist recreates the character editor offline. The game builds its
+equipment UI from native frames and layouts, so a single PIMG or texture
+cannot reproduce the full panel.
+
 The recovered art is only one input to a reconstruction.
 
 ## Use the prototype

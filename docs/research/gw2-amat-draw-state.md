@@ -10,8 +10,8 @@ metadata:
 # AMAT effect selection and draw state, re-anchored
 
 Applied to `gw2decomp/Gw2-64.exe.i64` on 2026-08-16. Supersedes the addresses in
-[[gw2-amat-effect-selection]] and the `shaderPassFlags` table in
-[[gw2-amat-shader-roles]]. Method as in [[gw2-render-asset-pipeline]]: resolve by
+[gw2-amat-effect-selection](gw2-amat-effect-selection.md) and the `shaderPassFlags` table in
+[gw2-amat-shader-roles](gw2-amat-shader-roles.md). Method as in [gw2-render-asset-pipeline](gw2-render-asset-pipeline.md): resolve by
 the Perforce path anchor, never by remembered address.
 
 Anchors used: `BgfxShader.cpp` @ `0x141D12310`, `BgfxDraw.cpp` @ `0x141C327A0`.
@@ -36,7 +36,7 @@ Anchors used: `BgfxShader.cpp` @ `0x141D12310`, `BgfxDraw.cpp` @ `0x141C327A0`.
 `BgfxShader_BuildPassEffects` folds them into the runtime effect's cull word:
 bit 0 → `CULL_CCW` (`0x2000000000`), bit 1 → `CULL_CW` (`0x1000000000`).
 `BgfxShader::m_flags` overrides them first (bit 2 → CCW, bit 3 → CW, bit 4 →
-none). [[gw2-amat-effect-selection]] read `0x1` as an opaque marker; it never
+none). [gw2-amat-effect-selection](gw2-amat-effect-selection.md) read `0x1` as an opaque marker; it never
 was one, which is part of why it "disagreed with shader content 48 times out
 of 80".
 
@@ -86,7 +86,7 @@ Two observations settle it, both from `gw2bgfx_probe` on jade-tech 291977:
 ```
 
 `0x914C6A8A883B1EE` is **opaque** and `0x51C59061370654` is **faded** — exactly
-the pair [[gw2-preview-render]] recorded the paper-doll widget writing through
+the pair [gw2-preview-render](gw2-preview-render.md) recorded the paper-doll widget writing through
 `SetMaterialConstant` when its fade is 1.0 and below 1.0. The same two tokens
 serve both jobs.
 
@@ -261,5 +261,5 @@ on disk, no GPU element), `0x02000000` (+4, none) and `0x10000000` (6 on disk
 against a 4-byte Normal slot). The live assert is the evidence they do not occur
 in shipped content. `grFvfStrideMatches` checks rather than assumes.
 
-See [[gw2-bgfx-vendored-version]], [[vertex-fvf]], [[gw2-uniform-hash]],
-[[gw2-render-asset-pipeline]].
+See [gw2-bgfx-vendored-version](gw2-bgfx-vendored-version.md), [vertex-fvf](vertex-fvf.md), [gw2-uniform-hash](gw2-uniform-hash.md),
+[gw2-render-asset-pipeline](gw2-render-asset-pipeline.md).

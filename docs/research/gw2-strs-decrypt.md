@@ -7,9 +7,11 @@ metadata:
   originSessionId: 6f515566-5d5a-4a00-b35a-d3b38336c11f
 ---
 
+# Packed string records
+
 > **Addresses here are from an older build and no longer resolve (checked 2026-08-16).**
 > Everything else in this note was re-verified against the current client and stands.
-> Current symbols: [[gw2-strs-crypt-symbol-map]] — `TextDecode_DecodeRecord` @ `0x1410DBA40`,
+> Current symbols: [gw2-strs-crypt-symbol-map](gw2-strs-crypt-symbol-map.md) — `TextDecode_DecodeRecord` @ `0x1410DBA40`,
 > `CptRc4_Crypt` @ `0x140DAB0F0`, `Cpt_ExpandKeyTo20` @ `0x140DAAE60`,
 > `TextKey_Insert` @ `0x1410D79A0`.
 >
@@ -61,4 +63,4 @@ Raw-utf16 records (baseChar==0 && rangeBits==16) are plaintext, need no key. Dec
 **Retail hook DLL (ASLR on, patch-resilient)**: gw2app/hook/ — signature-scans the two funcs (relative to GetModuleHandle(NULL) base), MinHook-hooks them, logs textId,key8 to textkeys_hook.csv. Sigs (each unique, verified 1 match):
 - sub_1410CBBB0 (insert, RCX=textId RDX=key8): `85 C9 0F 84 ?? ?? ?? ?? 48 89 74 24 20 89 4C 24 08 57 48 83 EC 20 48 8B F2 48 89 5C 24 38 8B F9 E8 ?? ?? ?? ?? 4C 8D 44 24 40 48 8D 54 24 30 48 8B 58 50 48 81 C3 00 02 00 00`
 - sub_1410D6A10 (bulk txtp, RDX=chunk {u8 count@2,u64 arr@3}, rec 12B {u32 id,u64 key@4}): `40 53 55 57 48 83 EC 20 48 8B EA E8 ?? ?? ?? ?? 0F B6 55 02 48 8B 48 50 03 91 04 02 00 00 48 8D 99 00 02 00 00 83 FA 08`
-If a patch recompiles these, re-derive sigs in IDA. See [[gw2mcp-server]] [[gw2index-tool]].
+If a patch recompiles these, re-derive sigs in IDA. See [gw2mcp-server](gw2mcp-server.md) [gw2index-tool](gw2index-tool.md).

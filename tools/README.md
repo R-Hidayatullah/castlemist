@@ -18,7 +18,13 @@ Switch the whole set off with `-DCASTLEMIST_BUILD_TOOLS=OFF`.
 | [`gw2names`](../docs/research/asset-names.md) | looks up English content names and model references offline |
 | `gw2dat_cli`  | extract / decompress / decode / re-compress single entries; JSON on stdout |
 | `gw2viewer`   | prototype model + texture viewer, hand-written HLSL |
-| `gw2gsviewer` | the same viewer, but driving the game's own DXBC shaders |
+| `gw2gsviewer` | prototype using the game's DXBC shaders |
+| `gw2bgfx_audit` | [model and material audit](../docs/research/audit/README.md) |
+| `gw2bgfx_probe`, `gw2bgfx_selftest`, `gw2bgfx_viewer` | bgfx diagnostics and standalone renderer |
+
+The `gw2bgfx_*` targets need the [pinned renderer libraries](../external/README.md#optional-bgfx-renderer).
+The Windows tools ZIP includes the audit tool. Build the other bgfx
+diagnostics from source.
 
 ### gw2index
 
@@ -31,24 +37,35 @@ fileId that resolves to it, the MFT header, the sniffed type and packfile
 container fourcc, the chunk list with the struct-template variant that applies,
 and three sizes -- on disk, after the CRC32 strip, after decompression.
 
-It also records *verified* compression truth. The dat contains entries flagged
-compressed that are not, so the indexer actually attempts the method-0
-decompress and stores the answer rather than trusting the flag.
+`comp_flag` stores the auxiliary header size. The header determines the
+codec. Check `error` and `actually_compressed` in the [index](../docs/research/gw2index-tool.md).
+Re-running skips matching fingerprints. `--full` forces a rescan.
 
-Resumable: a re-run skips entries whose `offset|size|crc|flag` fingerprint is
-unchanged, so re-indexing after a game patch costs seconds rather than a full
-pass. `--full` forces everything. Interrupting it is safe.
+After indexing, run each import separately against the same database.
+
+```powershell
+.\build\debug\bin\gw2index.exe --out dumps\index\gw2_index.db --local-dat "$env:APPDATA\Guild Wars 2\Local.dat"
+.\build\debug\bin\gw2index.exe --out dumps\index\gw2_index.db --api-dir dumps\gw2_data
+```
 
 ### gw2dat_cli
 
-```bash
-./build/debug/bin/gw2dat_cli.exe lookup --dat <Gw2.dat> --file-id 1247272
+```powershell
+.\build\debug\bin\gw2dat_cli.exe lookup --dat "C:\Games\Guild Wars 2\Gw2.dat" --file-id 1247272
 ```
 
-Subcommands: `info`, `list`, `lookup`, `resolve`, `extract`, `texture`,
-`parse`, `sniff`, `compress`, `decompress`, `encode-texture`. Output is JSON,
-which is what makes it the thing the MCP servers under [`mcp/`](../mcp) shell
-out to.
+| Task | Commands |
+| --- | --- |
+| Archive lookup | `info`, `list`, `lookup`, `resolve`, `streams`, `scanstreams` |
+| Inspect data | `extract`, `texture`, `parse`, `sniff`, `scanpf` |
+| Generate layouts | [gen-template](../docs/struct-template.md) |
+| Inspect models and maps | `model`, `skel`, `map`, `scancloth`, `scananim` |
+| Inspect materials | `amat`, `effscan`, `matcensus` |
+| Convert data | `compress`, `decompress`, `encode-texture` |
+
+See the [decoder options](../docs/testing.md#selectable-dat-decoders) and
+[stream examples](../docs/research/gw2-archive-packfile-runtime.md#stream-chain-reader-and-retail-verification).
+The [MCP servers](../mcp/README.md) consume the CLI's JSON output.
 
 ### The viewers
 
@@ -64,6 +81,9 @@ script says otherwise.
 
 | directory  | script | what it does |
 | ---------- | ------ | ------------ |
+| `tools/` | `gw2_api.py` | [import public data](../README.md#find-models-by-name) or [export a character](../README.md#load-an-equipped-gw2-character) |
+| `tools/` | `gw2_homestead.py` | [inspect, round-trip and resolve layout XML](../docs/research/homestead-layout.md#offline-tool) |
+| `tools/` | `inspect_archive_codecs.py` | inspect archive header lengths and sample codec records |
 | `structs/` | `dump_gw2_structs.py` | pulls the packfile chunk struct definitions out of the client via IDA |
 | `structs/` | `gen_gw2_json.py`     | turns that dump into `dumps/packfile/gw2_packfile.json` |
 | `structs/` | `gen_gw2_json_ghidra.py` | a port of it to Ghidra with PyGhidra, which also writes `variant` fields |
@@ -119,18 +139,20 @@ prefix when you add the name.
 
 The JSON is keyed by absolute address and therefore belongs to **one build**. After a
 client patch use `ida_apply_cmp_img_names.py`'s `rebuild_from_source_paths()` to
-re-anchor, then re-export. The two `.h` files are the exception: they are keyed by
+re-anchor, then re-export. The three `.h` files are the exception: they are keyed by
 field offset, not address, so they survive a patch as long as the structs do.
 
-## Probes: code that runs inside the game
+## Experimental tools
 
-These attach to a live client, so read what they do before running them.
+The Windows release excludes these projects. The archive browser runs
+independently of the game client. Some probes interact with a running
+client, while the comparison host runs in its own process.
 
 | directory | what it is |
 | --------- | ---------- |
 | `hook/`   | MinHook-based in-process probes: `gw2_maploader_probe.cpp` traces the map-loader state machine, `gw2_textkey_hook.cpp` captures string-table keys, `inject.cpp` is the loader |
 | `host/`   | `gw2host.cpp` hosts the client's own decode routines out of process, so our decoders can be diffed against the real ones |
-| `emu/`    | a client-only server emulator scaffold: patch the crypto out of the client, then speak the plaintext MsgConn protocol locally. See `emu/README.md` |
+| `emu/`    | Separate local server emulator prototype |
 
 Build the hook probes with MinHook from `external/`:
 

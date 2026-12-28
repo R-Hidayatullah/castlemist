@@ -1,10 +1,14 @@
-# ATEX Decoder Fix Specification — `gw2_atex.hpp`
+# BC7 constant fills — rejected proposal
 
-**Target file:** `gw2_atex.hpp`
-**Target function:** `inline void inflate_mip(...)` (per-mip inflate / fill-pass dispatcher)
-**Reference:** ArenaNet `ImgAtex_Decode()` (Gw2-64.exe `sub_140B83040`, IDA 9.0 RE)
+> **Superseded.** The [later decoder trace](gw2_atex_fix.md) showed that
+> BC7 participates in the `0x08` color fill. The proposed exclusion below
+> would change the bitstream consumption. The [current inflater](../../include/castlemist/native/gw2_atex_inflate.hpp)
+> includes BC7. The following argument is retained to explain the old bug.
 
-## 1. The bug
+The original proposal targeted `inflate_mip` in `gw2_atex.hpp` using
+`ImgAtex_Decode` at `0x140B83040` as its reference.
+
+## 1. Original hypothesis
 
 `inflate_mip()` decides which RLE constant-fill passes to run using a mix of
 `FORMAT_FLAGS[fmt_enum]` (memory-layout capability bits) and, in two of the
@@ -22,7 +26,7 @@ second 8-byte plane were a quantized 565 BC1 palette. It is not — it's an
 opaque chunk of raw BC7 bitstream (mode/partition/endpoints/indices) that
 must never be touched by BC1 constant-color reconstruction.
 
-## 2. Current code (the four fill passes)
+## 2. The four fill passes in the early decoder
 
 ```cpp
 // Pass 1 — BC-only constant fill (alpha-less formats)
@@ -77,7 +81,7 @@ have `encode_bc1_color()` output written into bytes that are actually part
 of the raw BC7 block payload (endpoints/partition/index bits), corrupting
 those blocks even though the Huffman bitstream itself decoded correctly.
 
-## 3. Required fix
+## 3. Rejected change
 
 Add an explicit BC7 exclusion to Pass 4 (and make the Pass 1 exclusion
 explicit rather than incidental). Introduce clearly named booleans near the
@@ -113,7 +117,7 @@ correct; BC7 really is a 2×8-byte / 16-byte block and must stay that way
 for the byte-aligned plane copy at the bottom of `inflate_mip()` to place
 the raw 16-byte BC7 payload correctly.
 
-## 4. Why plane layout stays shared but fill passes must not
+## 4. Assumptions behind the proposal
 
 `FORMAT_FLAGS` only encodes *physical* block shape (byte count, plane
 count) — it's how the Huffman bitmap sizing and the raw byte-aligned
@@ -146,26 +150,9 @@ the container and never synthesized.
 genuinely do carry BC1-shaped or channel-shaped constant-fill semantics in
 that plane, which is out of scope for this fix.)
 
-## 5. Verification checklist
+## 5. Outcome
 
-After applying the fix:
-
-- [ ] `FORMAT_FLAGS[32]` is still `0xB1` (unchanged).
-- [ ] Pass 1 and Pass 4 both skip when `fmt_enum == 32`.
-- [ ] Pass 2 and Pass 3 unchanged (already correctly gated).
-- [ ] Block size / plane-offset math for BC7 unchanged (`bpb == 16`,
-      `offA`/`offB` as before) — only the fill-pass *dispatch* changes,
-      not the layout.
-- [ ] A BC7 `.atex` mip with `flags & 0x08` set now decodes with its raw
-      16-byte blocks intact (byte-for-byte copy from the container),
-      instead of having `encode_bc1_color()` output written into plane B.
-- [ ] DXT1/2/3/4/5 mips decode identically to before (regression check —
-      this fix must be a no-op for every `fmt_enum` other than 32).
-
-## 6. Expected result
-
-BC7 mips no longer run the DXT/BC1 constant-color fill pass. Huffman
-bitmap reconstruction and the raw byte-aligned block copy are unchanged.
-BC7 output becomes byte-identical to ArenaNet's `ImgAtex_Decode()`, while
-`FORMAT_FLAGS` and the shared 2-plane/16-byte layout used by
-DXT2/3/4/5/BC7 remain exactly as in the original binary.
+The proposed raw-copy behavior for `0x08` was incorrect. For normal mips
+the inflater consumes the color run tokens for BC7, then reads the remaining
+planes. Flag `0x200` selects a separate dictionary decoder. Layout and
+dispatch are both covered in the [corrected notes](gw2_atex_fix.md).

@@ -1,10 +1,13 @@
-# GW2 game-shader (DXBC) pipeline — status & handoff
+# Direct3D shader experiments
 
-Goal: render GW2 models with the **game's own bgfx DXBC shaders** (not our
-reconstructed HLSL). Everything below is proven working; only the final viewer
-wiring remains.
+The early `gw2gsviewer` experiments below led to the **Shader** view.
+For the current renderer see [AMAT effect selection](../../docs/research/gw2-amat-effect-selection.md),
+[draw state](../../docs/research/gw2-amat-draw-state.md) and
+[character playback](../../docs/research/bgfx-character.md). The example
+asset positions and first-pass shader choices describe the original sample.
+Resolve references against your archive before comparing them.
 
-## The full traced chain (all verified)
+## Sample material and shader chain
 
 ```
 GEOM.submesh.materialIndex ──> MODL.permutations[].materials[idx]
@@ -23,16 +26,16 @@ Example (model 143917, material 0): filename fileId 14165 → texture baseId
 19897 → **AMAT at baseId 19896** (414 KB, 141 shaders). technique[0] selects
 **VS index 7, PS index 3**.
 
-## What works (tools in `gw2mcp/`)
+## Tools in this repository
 
-- `native/gw2dat_cli.exe amat --dat <Gw2.dat> --index <amatBaseId> --template templates/gw2_packfile.json --out-dir <dir>`
+- `build/release/bin/gw2dat_cli.exe amat --dat <Gw2.dat> --base-id <amatBaseId> --template dumps/packfile/gw2_packfile.json --out-dir <dir>`
   → prints shaderCount, selected vsIndex/psIndex, PS **sampler bindings**
   (`textureIndex → textureSlot` = the texture ROLE map), and dumps the selected
   VS/PS bgfx blobs to `<dir>/vs_N.bgfxsh`, `ps_N.bgfxsh`.
-- `tools/parse_bgfx_shaders.py <blob> <outdir>` → parses the bgfx VSH/FSH wrapper
+- `python tools/shaders/parse_bgfx_shaders.py <blob> <outdir>` → parses the bgfx VSH/FSH wrapper
   (magic, uniform table with names+regIndex, codeSize) and extracts raw **DXBC**
   to `.cso`.
-- `tools/test_shader.exe <cso>` → D3DReflect + `CreateVertex/PixelShader`.
+- `test_shader.exe <cso>` (build separately from [test_shader.cpp](test_shader.cpp)) → D3DReflect + `CreateVertex/PixelShader`.
   **Confirmed:** the game VS+PS load OK; VS input signature =
   POSITION,NORMAL,TANGENT,BITANGENT,TEXCOORD0,TEXCOORD1 = **our GVertex exactly**.
 
@@ -40,7 +43,7 @@ Uniforms the VS needs (fill cbuffer at `regIndex*16` bytes): `ViewProjection`
 (Mat4), `World` (Mat4), `WorldView` (Mat4), `CameraPosition`, `TexTransform0A/0B`
 (identity), plus `Fog*` / `WorldToShadow*` (can be 0 for a static preview).
 
-## DONE: game-shader renderer runs (`viewer/gw2gsviewer.cpp`)
+## Prototype renderer in [gw2gsviewer.cpp](../viewer/gw2gsviewer.cpp)
 
 `gw2gsviewer --dat <Gw2.dat> --template <json> --index 291982 --shot out.png`
 loads the model, finds its AMAT (baseId-1 of material.filename texture), picks
@@ -57,7 +60,7 @@ environment fed — expected. To get final color: supply a proper light setup (o
 pick a forward/unlit technique variant, or set up the G-buffer MRT + lighting
 pass). Geometry/shader-execution is proven; only the lighting context remains.
 
-## DONE: multi-submesh game shaders + key finding
+## Multi-submesh game shaders
 
 `gw2gsviewer` now renders **every submesh with its own material's game VS+PS**
 (model 291977: 9 submeshes, 6/6 materials built from their AMAT). Geometry all
@@ -96,7 +99,7 @@ correct color; the shaders themselves run correctly on all submeshes.
 
 For a correct-color image NOW, use the reconstruction renderer `gw2viewer`.
 
-## Remaining work (viewer integration)
+## Original viewer integration plan (historical)
 
 1. In `gw2viewer`, for each material: find the AMAT (baseId of `material.filename`
    texture − 1), run the `AmatSet` extraction (reuse `gw2model::Extractor::extractAmat`),
@@ -128,7 +131,7 @@ both `Create*Shader OK`.
   for both TEXCOORD0/1).
 - PS samplers: ss0→0, ss1→1, ss2→2, gSs14→14; uniforms include shSunColor +
   AlphaRef (light-based; likely closer to final color than the 143917 deferred PS).
-Start the viewer integration with THIS model — fewer shaders, no tangent, 4 samplers.
+This was the initial test case because it used four samplers and no tangent input.
 
 ## Known minor issues
 

@@ -9,11 +9,11 @@ metadata:
 
 # Texture upload
 
-Closes the open item in [[gw2-render-asset-pipeline]]: *"Texture upload was not traced.
+Closes the open item in [gw2-render-asset-pipeline](gw2-render-asset-pipeline.md): *"Texture upload was not traced.
 `BgfxTexture.cpp` was enumerated (18 functions) but no entry point was named."*
 
 All 18 are now named. The ATEX/DDS *decode* side stays where it was, in
-[[gw2-cmp-img-symbol-map]] — this note picks up where that one stops, at decoded
+[gw2-cmp-img-symbol-map](gw2-cmp-img-symbol-map.md) — this note picks up where that one stops, at decoded
 pixels in system memory.
 
 ## The chain
@@ -84,7 +84,7 @@ positions are certain but three of the names are not:
 | --- | --- | --- | --- |
 | 5 | `0x00000020` | `DDI_TEXTURE_SRGB` | disables mips in create |
 | 15 | `0x00008000` | *unnamed* | -> bgfx flags bit 44 |
-| 22 | `0x00400000` | `DDI_TEXTURE_LOCKED` | `(m_flags >> 22) & 1`, then `|= 0x400000` |
+| 22 | `0x00400000` | `DDI_TEXTURE_LOCKED` | `(m_flags >> 22) & 1`, then `\|= 0x400000` |
 | 23 | `0x00800000` | `DDI_TEXTURE_MSAA` | pulls sample count from config id 7 |
 | 25 | `0x02000000` | `DDI_TEXTURE_CREATE_FAILED` | set when bgfx returns `0xFFFF` |
 | 27 | `0x08000000` | *unnamed* | -> bgfx flags bit 46 |
@@ -154,7 +154,7 @@ Both preview paths use [the same source selector](../../src/extract/texture_sour
   one row *before* the mip chain. The loader checks container, format,
   dimensions and the presence of a single full level.
 - **`CTEX` decodes as `ATEX`.** The first byte is aliased (`0x43` -> `0x41`)
-  before parsing, consistent with [[gw2-atex-atep-decode]]'s finding that the
+  before parsing, consistent with [gw2-atex-atep-decode](gw2-atex-atep-decode.md)'s finding that the
   container magic is write-only.
 
 The three texture references on model 291977 that failed the ATEX
@@ -170,5 +170,5 @@ The preview reads their DDS headers and treats the unused X byte as opaque.
 - `GrTexturePool.cpp` (`0x1422F8450`) is unexplored, and `BgfxTexture_Destroy` warns
   *"Attempting to delete unknown texture"* against a pool this note never opened.
 
-See also: [[gw2-bgfx-vendored-version]], [[gw2-cmp-img-symbol-map]],
-[[gw2-atex-atep-decode]], [[gw2-render-asset-pipeline]].
+See also: [gw2-bgfx-vendored-version](gw2-bgfx-vendored-version.md), [gw2-cmp-img-symbol-map](gw2-cmp-img-symbol-map.md),
+[gw2-atex-atep-decode](gw2-atex-atep-decode.md), [gw2-render-asset-pipeline](gw2-render-asset-pipeline.md).

@@ -170,7 +170,10 @@ bones. Use the draw counts and trace to identify missing inputs. No matching
 in-game capture was available for a pixel comparison.
 
 To run the optional D3D11 frame test from the repository root in PowerShell,
-use a release build configured with `-DCASTLEMIST_BUILD_TESTS=ON`.
+use a [Release build with tests enabled](../building.md#configure-and-build).
+Set the paths to your own files. Omit `GW2_TEST_FRAME_PREFIX` and
+`CASTLEMIST_BGFX_TRACE` to run the assertions without saving frame dumps
+or a trace.
 
 ```powershell
 $env:GW2_TEST_BGFX_DAT = 'D:\Guild Wars 2\Gw2.dat'

@@ -1,38 +1,38 @@
 # Testing
 
-Two complementary layers: a unit suite that runs anywhere in under ten seconds,
-and headless `GW2_*` hooks in the application itself for the parts that need a
-GPU and a window.
+## Run the suites
 
-## The unit suite
+From a configured [Debug build](building.md), use CTest for the suite or
+run individual executables to see skipped cases and filter by test name.
 
-```bash
+```powershell
+cmake --build --preset debug
 ctest --preset debug
+.\build\debug\bin\cm_test_core.exe packfile
+.\build\debug\bin\cm_test_db.exe npc
+.\build\debug\bin\cm_test_extract.exe pimg
+python tests/test_homestead_layout.py
 ```
 
-```bash
-./build/debug/bin/cm_test_core.exe            # one suite directly
-```
-
-```bash
-./build/debug/bin/cm_test_core.exe packfile   # filter by "group.name" substring
-```
-
-One executable per layer, so a failure names the layer immediately and a
-`core` failure can never be caused by a Direct3D device that would not create.
+The last command runs the standalone XML round-trip and resolver tests.
+CTest runs the layer executables and registers additional CLI checks when
+the tools and Python interpreter are available. To test optimized static
+builds, follow the [Release instructions](building.md#configure-and-build).
 
 | Suite | Covers |
-|-------|--------|
-| `native` | Method 0 round trips, long Huffman codes, CRC framing/corruption, archive bounds, ATEX dimensions/planes, masked magic, partial mips and dictionary blocks |
-| `core` | `Bytes` bounds behaviour, packfile traversal, pointer width, text conversion, env hooks |
-| `format` | DDS header and pitch, chat-link decoding, strs framing |
-| `db` | The index SQL, on a fixture DB **and** on the real index |
-| `extract` | Signature sniffing, content classification, summary parsers, `parallel_for` |
-| `render` | Row-vector matrix convention, projection, quaternion pose maths |
-| `sim` | Cloth pinning, clamping, and that anchors never drift |
-| `media` | Audio/video probe and reject paths |
-| `ui` | Control-id uniqueness, timer and message ids, theme brush caching |
-| `dat` | End-to-end extraction against a real `Gw2.dat` |
+| --- | --- |
+| `native` | Archive3 metadata and streams, CRC framing, Method 0 decoders, ATEX, AMAT, poses and variants |
+| `core` | Byte bounds, packfiles, text, glyphs, NPC data and environment hooks |
+| `format` | DDS, chat links, STRS framing and structure template generation |
+| `db` | Index queries, update snapshots and NPC lookup |
+| `extract` | Classification, versioned layouts, summaries, PIMG pages, terrain and Homestead |
+| `render` | Pose math, characters, terrain and Native map loading priorities |
+| `sim` | Cloth pinning and constraints |
+| `media` | Audio formats and rejection paths |
+| `ui` | Layout, Hero Equipment, preview routing and manifest lookup |
+| `dat` | End-to-end extraction with a real archive |
+| `cli_*` | Template generation, character export, decoder options, texture and manifest indexing, asset types, names and Hero artwork IDs |
+| `gw2bgfx_selftest` | Shader selection and drawing checks when bgfx and tools are enabled |
 
 ### The framework
 
@@ -53,8 +53,9 @@ for a missing fixture. A skipped test is not a failure.
 
 ### Tests that need real data
 
-The `dat` suite and two `db` tests open real files and **skip** when they are
-absent, so the suite stays green on a machine without a game install.
+Several suites skip individual cases when local files are unavailable.
+Run `ctest --preset debug -V` to review those skips. Paths below assume a
+standard checkout. Use absolute paths for a separate build directory.
 
 | Variable | Default |
 |----------|---------|
@@ -62,19 +63,21 @@ absent, so the suite stays green on a machine without a game install.
 | `GW2_TEST_INDEX_DB` | `dumps/index/gw2_index.db` |
 | `GW2_TEST_TEMPLATE` | `dumps/packfile/gw2_packfile.json` |
 
-Both defaults are found by climbing from `build/<preset>/bin/` to the
-repository root, so a normal `ctest --preset debug` picks them up with no setup.
+The index and template are searched at relative paths. Some schema checks
+require `GW2_TEST_TEMPLATE` explicitly. The static build also enables the
+D3D11 WARP terrain check.
 
-The struct template generator's tests against a real executable are opt-in and
-have no default:
+Additional fixtures are opt-in.
 
 | Variable | What it enables |
 |----------|-----------------|
 | `GW2_TEST_EXE` | `template_generator.client_exe`: generate from the installed `Gw2-64.exe` and load the result |
 | `GW2_TEST_ORACLE_EXE`, `GW2_TEST_ORACLE_TEMPLATE` | `template_generator.ghidra_oracle`: an exe and the `gen_gw2_json_ghidra.py` output made from it must match |
+| `GW2_TEST_HOMESTEAD` and `GW2_TEST_API_INDEX` | [Homestead placement test](research/homestead-layout.md#direct-xml-preview) with an exported XML and matching index |
+| `GW2_TEST_BGFX_DAT` | Optional [rendering checks](research/bgfx-character.md) against your archive. Some also need `GW2_TEST_API_INDEX`. |
+| `GW2_TEST_FRAME_PREFIX` | Output prefix for optional frame captures |
 
-The curated entry ids they assert against are in
-`docs/research/curated-test-ids.txt`. They are
+The archive tests use [curated entry IDs](research/curated-test-ids.txt). They are
 **baseIds** (MFT index + 1), not fileIds — mixing the two up is the most common
 reason a "known good" id suddenly resolves to something else.
 
@@ -127,8 +130,10 @@ fc /b fast.bin checked.bin
 ```
 
 `--decoder fast|stream|reference|compare` defaults to `fast`;
-`--crc verify|skip` defaults to `verify`. These are separate from `--codec`,
-which selects raw/stored/Method0 interpretation of the archive row.
+`--crc verify|skip` defaults to `verify`. For archive extraction,
+`--codec native` uses the auxiliary header. The explicit alternatives are
+`legacy`, `raw`, `stored` and `method0`. See the [codec audit](research/gw2-archive-extra-codec.md)
+for loose dumps and variable headers.
 
 For native tests, run `cm_test_native.exe method0`. The selectable-decoder tests
 exercise clean data, CRC-only damage, long codes, collapsed alphabets, CRC block
@@ -136,15 +141,18 @@ boundaries, prefix reads and truncated streams. Header-only callers retain their
 verified defaults; recovery tools can explicitly pass `cmp::CrcPolicy::Ignore`.
 
 `atex::parse(data, size, true)` explicitly retains valid earlier mips and exposes `complete`/`error` if a later mip fails.
-The index fingerprint changes to `decode-v2`, so the next index build will
-refresh entries rather than retain metadata from the previous decoder.
+The current index fingerprint is `decode-v3`. Rebuild against the same
+database to refresh metadata from earlier decoders.
 
 ## Headless hooks
 
 Anything needing a device, a window or a sound card is verified by running the
 application with an environment variable set, then reading the dump it writes.
-The full table is on `castlemist::core::env` in `include/castlemist/core/env.h`; the ones
-used most:
+See [env.h](../include/castlemist/core/env.h) and the
+[application hooks](../src/ui/application.cpp). Set `GW2_DUMP_DIR` to an
+existing directory for test outputs. The default is the Windows temporary
+directory. `GW2_AUTOLOAD` takes a zero-based MFT index, while
+`GW2_PARSETEST` takes a comma-separated list of one-based base IDs.
 
 ```bash
 GW2_AUTOLOAD=291977 ./build/debug/bin/castlemist.exe
@@ -173,7 +181,7 @@ Lighting and tone-mapping knobs (`GW2_LIGHT`, `GW2_POSTEXP`, `GW2_POSTGAMMA`,
    than about the code. "Reading a 64-bit blob as 32-bit yields zero-length
    arrays instead of an error" is the reason that test exists.
 
-### Interactive PIMG (PGTB v3) tiles
+## Interactive PIMG (PGTB v3) tiles
 
 Open a PIMG from Gw2.dat. The interactive path parses metadata only, uses the
 already-loaded MFT, and streams separate page textures into the preview. The
@@ -210,14 +218,17 @@ stripped lists, solid colors, malformed input, native mip selection, alpha-aware
 resizing, tile geometry, viewport culling and generation cancellation. A real
 Windows/D3D11 smoke test is still needed to check shader drawing and timings.
 
-NPC browser regression groups: `build/debug/bin/cm_test_core.exe npc` and `build/debug/bin/cm_test_db.exe npc`. See [NPC browser research and smoke-test workflow](research/gw2-npc-browser.md).
+## Browser checks
 
-### Archive3 auxiliary-header verification
+Use the [NPC smoke test](research/gw2-npc-browser.md#limits-and-tests) to
+check language switching. For the [update tracker](game-update-tracker.md#tests),
+compare a saved capture with the unchanged archive before testing a game patch.
+
+## Archive3 auxiliary-header verification
 
 `python tools/inspect_archive_codecs.py --dat "%DAT%"` reports the MFT extraBytes
 histogram and actual record/method samples. `--all` reads all nonzero-extra
 headers, and `--base-id N` selects a specific ordinary entry. This is read-only
 and does not decompress or CRC-check assets. The native tests cover the
 0x8001/0x8002 records, variable headers, method selection, CRC framing, and
-malformed headers. The index fingerprint is `decode-v3`, so refresh derived
-index data after updating.
+malformed headers.

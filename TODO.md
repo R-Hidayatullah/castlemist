@@ -9,6 +9,27 @@ Items are not promises and have no deadline. Help is welcome in
 [Discussions](https://github.com/R-Hidayatullah/castlemist/discussions)
 (English or Bahasa Indonesia).
 
+## Shipped in v0.6.0
+
+- [x] Browse [MFST groups](README.md#browse-asset-manifests), distinguish asset,
+      file and base IDs, follow texture streams and report language coverage.
+- [x] Compare [archive snapshots](docs/game-update-tracker.md) and copy basic
+      item, skin and outfit links.
+- [x] Resolve localized species names and look up a text ID through the text
+      manifest in [NPC Browser](docs/research/gw2-npc-browser.md). Find and play
+      supported inline voice clips.
+- [x] Import [equipped characters](README.md#load-an-equipped-gw2-character),
+      browse Hero Equipment, play emotes and preview one supported skin infusion.
+- [x] Preview [Homestead XML](docs/research/homestead-layout.md) and isolate
+      the imported decorations from base map props.
+- [x] Stream PIMG pages, default to RGB for zero-alpha data such as base ID
+      284127, blend terrain materials and batch visible terrain by detail level.
+- [x] Stream props beyond the static preview's 600-model cap in **Native map**.
+- [x] Read Archive3 stream chains and auxiliary headers, verify directory CRCs
+      and expose [decoder controls](docs/testing.md#selectable-dat-decoders).
+- [x] Update the [file type](docs/research/filetypes.md) and
+      [external skeleton](docs/research/gw2-skeleton.md) notes.
+
 ## Open question: where do the `strs` passwords come from?
 
 Packed `strs` records are RC4-encrypted with an 8-byte key per `textId`.
@@ -27,26 +48,25 @@ Packed `strs` records are RC4-encrypted with an 8-byte key per `textId`.
 - [ ] Whether any keys can be recovered from the `.dat` alone
 - [ ] Whether captured keys stay the same across game patches (the notes say yes; recheck)
 
-## Known bugs and broken features
+## Known bugs and reproduction gaps
 
-Seen while using the app. Add the `baseId` of a failing entry to each item.
+For a failing entry, record the game build, base ID, file ID if available,
+preview mode and steps to reproduce. Base IDs can change across patches.
 
-**Fix first**
-- [ ] Some files crash the app when opened (baseId: )
-
-**Models and rendering**
-- [ ] Cloth does not work (data loads, but the result is not working) (baseId: )
-- [ ] Some models render too dark in Shader mode. Check the props on map baseId 182587.
-- [ ] Investigate missing effects using the [model audit](docs/research/audit/).
-- [ ] Some models have no name (baseId: )
-- [ ] Trigger model sound handlers in sync with animation events (manual cue playback works)
-- [ ] In-engine (3D) cinematics cannot be played (baseId: )
-- [x] Show PIMG data in RGB by default so zero alpha leaves the other
-      channels visible (terrain control image baseId 284127).
-- [ ] Collect a failing baseId for other PIMG preview issues.
-
-**Character creation**
-- [ ] UI looks wrong, for example the background image is not aligned
+- [ ] **Crashes on open.** Identify the first failing entry and isolate the
+      failing decoder or preview. No reproducible ID recorded yet.
+- [ ] **Cloth.** Compare a failing model with the simulated proxy. The solver
+      runs, but the visible mesh can deform incorrectly.
+- [ ] **Lighting.** Check dark props on map base ID 182587 in **Map shaders**.
+- [ ] **Missing effects.** Reproduce failures from the [model audit](docs/research/audit/).
+- [ ] **Names.** Collect models with no label after a current API import and
+      [offline catalog](docs/research/asset-names.md) scan.
+- [ ] **PIMG.** Collect a failing base ID, layer, page and channel for
+      remaining preview issues.
+- [ ] **Character editor.** Reproduce background misalignment with the window
+      dimensions and Windows display scale.
+- [ ] **Cinematics.** Identify a 3D scene for end-to-end playback. The viewer
+      can read scene metadata and play supported referenced Bink movies.
 
 ## Model playback research
 
@@ -71,7 +91,8 @@ and compare other models using the same chunk versions.
 ## UI/UX still to decode
 
 - [ ] Character lobby
-- [ ] Hero panel (native layout, compositor, verify provisional art)
+- [ ] Verify the [Hero panel](docs/research/gw2-hero-panel-rendering.md) layout,
+      provisional armor art, masks and blending against the game.
 - [ ] Chat
 - [ ] Other game screens (list them as they come up)
 
@@ -82,7 +103,6 @@ Small or well-defined work.
 **Strings**
 - [ ] Tell users in the UI how to load keys when a record is locked
 - [ ] Document and add a build target for the signature-scanning key hook (`tools/hook`)
-- [ ] Text browser: look up any `textId` through the TextPackManifest
 
 **Decoding checks**
 - [ ] Test `ATEC` and `ATET` with real samples
@@ -91,20 +111,20 @@ Small or well-defined work.
 
 **Chat links**
 - [ ] PvP game link format
-- [ ] Verify that `cntc` skin IDs match API skin IDs
+- [ ] Check generated chat links in the game after an update, including skin
+      IDs matched to the API. Record unavailable or unpublished IDs separately.
 
 **UI**
 - [ ] Dark mode for the tab strip (needs owner-drawing)
-- [ ] Check the search box in dark mode, then update the README note
+- [ ] Check search text, selection and placeholder contrast on supported Windows versions.
 
 **Audio**
-- [ ] Load bank sounds on selection, removing the 512-sound limit
+- [ ] Load AMSP sounds on selection to remove the 512-sample limit.
 
 **Docs**
-- [ ] Clean up research notes: remove finished TODOs and outdated statements
-      (for example, `filetypes.md` still points to a `txtp` chunk for keys, and
-      `gw2-skeleton.md` still lists external skeletons as TODO)
-- [ ] Separate "verified", "guess" and "unknown" in each note
+
+- [ ] Label remaining historical observations, working hypotheses and unknowns
+      in individual research notes. Keep the build and evidence with each claim.
 
 **Project**
 - [ ] GitHub Actions build and test using the `ci` preset
@@ -115,29 +135,31 @@ Small or well-defined work.
 Larger work that needs more reverse engineering.
 
 **Maps**
-- [x] Blend real terrain textures using MAPC materials and PIMG control pages.
-- [x] Cull terrain chunks, stream visible textures and batch by LOD.
-- [ ] Verify runtime UV transforms, reflection and specular response
-      against the game. See [terrain notes](docs/research/gw2-terrain-heightmap.md).
-- [ ] Stream the remaining props beyond the 600 unique model limit.
+- [ ] Verify terrain UV transforms, reflections and specular response against
+      the game. See the [terrain notes](docs/research/gw2-terrain-heightmap.md).
+- [ ] Handle Native map resource limits with eviction and higher-resolution
+      mip streaming. Track skipped models on large maps.
+- [ ] Verify Homestead placement rotations against the game. Preview custom
+      sign text, mannequins and decorations that rely entirely on particles.
 
 **Particles**
-- [ ] Draw the emitter's referenced mesh (particles already spawn on the model surface)
 - [ ] Verify cloud blends against in-game captures and render streaks and lightning
 
 **Rendering**
 - [ ] Get closer to in-game lighting, environment maps, glow and effects
-- [ ] Infusion effects and remaining dye/palette recoloring
-- [ ] Match one known weapon against the game (Aurene's Fang checklist)
+- [ ] Extend the single skin infusion preview to armor, auras and stacking.
+      Check remaining dye masks and palettes.
+- [ ] Match [Aurene’s Fang](docs/research/aurenes-fang-rendering.md) against the game.
 - [ ] Cloth: confirm how a coarse proxy drives the visible mesh
 
 **Content**
 - [ ] Map more `cntc` record fields (icon, model, name) for each content type
 
 **Sound and cinematics**
-- [ ] Find where the sound IDs used by AMSP script handlers resolve to
+- [ ] Resolve AMSP sound handler IDs and synchronize cues with animation
+      events. Direct samples already support manual playback.
 - [ ] Localized subtitles for in-engine cinematics with no inline text
-- [ ] Play one cinematic voice line end to end
+- [ ] Match an inline voice clip to the correct speaker and playback time in a scene.
 
 ## Reverse-engineering backlog
 

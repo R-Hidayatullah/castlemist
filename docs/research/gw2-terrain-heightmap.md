@@ -114,4 +114,4 @@ movement, window presentation and loading time are outside these timings.
 The `terrain` tests cover grid boundaries, malformed references, both pointer
 widths, LOD edges, PIMG bindings and a minified color check on D3D11 WARP.
 Run `cm_test_dat.exe terrain` with the archive and packfile template available
-to check the two terrain layouts and the Shader mode switch on 182587.
+to check the terrain layouts and the **Map shaders** switch on 182587.

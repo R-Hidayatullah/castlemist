@@ -1,5 +1,10 @@
 # Aurene's Fang skin dependencies and sound cues
 
+See the [rendering comparison](aurenes-fang-rendering.md) for the blade
+and translucent meshes. The [audio controls](../../README.md#model-sound-and-emotes)
+can play resolved cues individually. Draw and stow events do not trigger
+automatic playback.
+
 The skin record links the weapon model and its sound package independently. A preview that opens only the main model misses the draw and stow sounds, even if it loads every material and texture.
 
 ## From chat link to archive entries

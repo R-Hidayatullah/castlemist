@@ -1,5 +1,8 @@
 # Model archive audit
 
+The [playback guide](../../../README.md#checking-model-playback) shows how
+to reproduce the scan using `gw2bgfx_audit` from the v0.6.0 Windows tools ZIP.
+
 [Full audit](model-audit.csv) · [Earlier FX audit](fxaudit.csv) · [Files to investigate](model-followup.csv) · [Research tasks](../../../TODO.md#model-playback-research)
 
 This snapshot covers the indexed MODL and AMAT containers in a 90,016,236,040-byte

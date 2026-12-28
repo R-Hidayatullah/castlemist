@@ -8,7 +8,9 @@ metadata:
   modified: 2026-07-29T06:57:26.812Z
 ---
 
-> **Superseded in part by [[gw2-amat-draw-state]] (2026-08-16).** Every address
+# How AMAT selects shader effects
+
+> **Superseded in part by [gw2-amat-draw-state](gw2-amat-draw-state.md) (2026-08-16).** Every address
 > below has rotted; the re-anchored ones are in that note. Two findings here are
 > also wrong: `shaderPassFlags` bit 0 is the **cull mode**, not an opaque marker,
 > and the default token `183330` is accepted on **pass 0 only**. The token chain,
@@ -66,10 +68,10 @@ DEPTH_TEST_EQUAL (48) against the prepass depth; surface flag 0x200 => GREATER
 
 **`grltbf` (LightBuffer) literal**: `xmmword_14209D9A0` in
 ColorDeferredRenderPass = **(0.25, 4.0, 1/128, 128)** — confirms
-[[gw2-engine-uniform-values]].
+[gw2-engine-uniform-values](gw2-engine-uniform-values.md).
 
 `sub_140B76180` = `bgfx::Encoder::setState`; mask in the D3D11 blend-state
 builder `sub_140B744E0` is `0xFFFFFF00F` (write RGBA bits 0-3 + blend/equation
 bits 12-35), so write mask really is `state & 0xF`.
 
-See [[gw2-amat-shader-roles]], [[gw2-frame-pass-order]], [[castlemist-transparency-bug]].
+See [gw2-amat-shader-roles](gw2-amat-shader-roles.md), [gw2-frame-pass-order](gw2-frame-pass-order.md), [transparency-bug](transparency-bug.md).

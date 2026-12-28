@@ -98,7 +98,7 @@ chunks are dropped with a warning, not an error:
 Header flag bit 2 says the chunk's pointer fields are 8 bytes. When it is clear,
 `Packfile_ConvertPointerSize` (`0x140DE2990`) rewrites every pointer field 4 → 8
 on load; it asserts `sizeFrom` and `sizeTo` are each 4 or 8. This is the same
-32/64 split [[gw2-granny-64bit]] describes for granny blobs, handled here at the
+32/64 split [gw2-granny-64bit](gw2-granny-64bit.md) describes for granny blobs, handled here at the
 container level — which is why `Packfile_MatchTypes32`/`64`,
 `ConvertField32`/`64` and `MarkOffsets32`/`64` all exist in pairs.
 
@@ -134,8 +134,8 @@ Structs in `tools/structs/gw2_ida_types_subsystems.h`.
   maps a chunk fourcc + version to its reader, so it is the obvious next target
   for anyone extending `tools/structs/dump_gw2_structs.py`.
 
-See also: [[filetypes]], [[gw2index-tool]], [[gw2-granny-64bit]],
-[[gw2-ida-naming-coverage]].
+See also: [filetypes](filetypes.md), [gw2index-tool](gw2index-tool.md), [gw2-granny-64bit](gw2-granny-64bit.md),
+[gw2-ida-naming-coverage](gw2-ida-naming-coverage.md).
 
 ## Stream-chain reader and retail verification
 
@@ -179,15 +179,22 @@ links should be investigated rather than treating the scan as proof of client
 compatibility. The JSON includes each example's headBaseId, fileIds, stream IDs,
 native indices, offsets, sizes, raw extraBytes and CRCs.
 
-Use actual values from that JSON in place of HEAD and STREAM:
+On the v0.6.0 test archive (MFT sequence 14368), `scanstreams` found
+823,642 used rows, one nonzero stream ID and zero linked heads.
+The chain tests therefore still rely on synthetic fixtures. MFST texture
+relationships are [separate manifest records](gw2-asset-manifests.md).
+
+If a scan finds linked heads, substitute a head base ID and stream ID
+from the JSON for HEAD and STREAM below.
 
 ```bat
 build\debug\bin\gw2dat_cli.exe streams --dat "%DAT%" --base-id HEAD
 build\debug\bin\gw2dat_cli.exe extract --dat "%DAT%" --base-id HEAD --stream STREAM --codec raw --out stream.raw.bin
-build\debug\bin\gw2dat_cli.exe extract --dat "%DAT%" --base-id HEAD --stream STREAM --codec legacy --out stream.dec.bin
+build\debug\bin\gw2dat_cli.exe extract --dat "%DAT%" --base-id HEAD --stream STREAM --codec native --out stream.dec.bin
 ```
 
-Other modes are `stored` (verify and strip CRC32C framing without inflation)
+The default `native` mode interprets the auxiliary header. Other modes are
+`stored` (verify and strip CRC32C framing without inflation)
 and `method0` (verify framing and inflate using Method 0). `legacy` follows the
 old `compression_flag != 0` choice. `raw` returns exact on-disk bytes including
 any checksums, without CRC validation. If the chain layout is rejected, `list`

@@ -8,7 +8,9 @@ metadata:
   modified: 2026-07-29T04:30:13.861Z
 ---
 
-> **The heuristics below are a fallback, not the mechanism ([[gw2-amat-draw-state]],
+# Identifying AMAT shader passes
+
+> **The heuristics below are a fallback, not the mechanism ([gw2-amat-draw-state](gw2-amat-draw-state.md),
 > 2026-08-16).** The engine picks its effect by **token64** with a fixed remap
 > chain and a pass-0-only default — no content inspection at all. Detecting a
 > prepass by its `0.5` immediates or by the SH uniform block is still useful for
@@ -44,4 +46,4 @@ Two shader families exist per material and BOTH are legitimate:
   accumulation buffer at `gSs14`, uniforms `LightBuffer/StencilId/ScreenDims/gSs2/gSs12/gSs14`
 - **forward**: computes SH ambient + sun + shadow itself, uniforms include `gSs15` (shadow map)
 
-See [[gw2-frame-pass-order]], [[gw2-engine-uniform-values]], [[castlemist-app]].
+See [gw2-frame-pass-order](gw2-frame-pass-order.md), [gw2-engine-uniform-values](gw2-engine-uniform-values.md), [castlemist-app](castlemist-app.md).

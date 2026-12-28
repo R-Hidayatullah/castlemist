@@ -1,5 +1,5 @@
 > **Addresses here are from an older build and no longer resolve (checked 2026-08-16).**
-> The analysis was re-verified and holds. Current symbols: [[gw2-render-asset-pipeline]] —
+> The analysis was re-verified and holds. Current symbols: [gw2-render-asset-pipeline](gw2-render-asset-pipeline.md) —
 > `GrFvf_BuildVertexLayout` @ `0x140B9C310`, `s_kTexCoordRemap` @ `0x141C94420`,
 > `BgfxShaderD3D11_Create` @ `0x140B5E890`.
 >
@@ -290,8 +290,13 @@ ada di daftar itu dan TIDAK bisa ditentukan dari format gambar. Peran ditentukan
 
 ---
 
-## 7. TODO / langkah berikut
-- [ ] Struktur **geoset / mesh** di file `.modl` (Pack): lokasi field `fvf` + pointer vertex/index buffer + `vertexCount`.
+## 7. Status dan langkah berikut
+
+Pembaca `ModelMeshGeometryV1` sudah menangani format vertex, jumlah vertex,
+serta buffer vertex dan indeks. Lihat `parseGeom` di
+[gw2model.hpp](../../include/castlemist/native/gw2model.hpp).
+
+Yang masih perlu diperiksa:
 - [ ] Konfirmasi byte pasti bit 24/25/28/29 (varian terkompresi) via konverter spesifik.
 - [ ] Catatan Granny3D (`Granny FVF`, `0x141ede840`) & Havok (`hkVertexFormat`, `0x14233a598`) untuk cloth/physics.
 

@@ -10,8 +10,8 @@ metadata:
 # strs decrypt / encrypt — symbol map
 
 Applied to `gw2decomp/Gw2-64.exe.i64` on 2026-08-16. Confirms and re-anchors
-[[gw2-strs-decrypt]], whose addresses are from an older build. Same method as
-[[gw2-cmp-img-symbol-map]] and [[gw2-chatlink-token-hash-map]].
+[gw2-strs-decrypt](gw2-strs-decrypt.md), whose addresses are from an older build. Same method as
+[gw2-cmp-img-symbol-map](gw2-cmp-img-symbol-map.md) and [gw2-chatlink-token-hash-map](gw2-chatlink-token-hash-map.md).
 
 Source-path anchors: `0x1420A3DD0` `Arena\Services\Crypt\CptRc4.cpp`,
 `0x1421346C0` `Gw2\Engine\Text\TextDecode.cpp`, `0x142134E50` `…\TextParser.cpp`.
@@ -110,7 +110,7 @@ traced to the insert statically — but it ends in the same place.
 
 ## Both retail hook signatures still match
 
-The two byte signatures in [[gw2-strs-decrypt]] were tested against this build with
+The two byte signatures in [gw2-strs-decrypt](gw2-strs-decrypt.md) were tested against this build with
 `find_bytes`, and each returned **exactly one hit**:
 
 | signature from the note | resolves to |
@@ -124,7 +124,7 @@ where absolute addresses do not.
 
 ## Unchanged conclusion: keys cannot be computed
 
-Nothing here weakens the finding in [[gw2-strs-decrypt]] that the keys are not derivable.
+Nothing here weakens the finding in [gw2-strs-decrypt](gw2-strs-decrypt.md) that the keys are not derivable.
 Every path in the client only ever *reads* a key as data — `TextKey_Insert` from a message,
 `TextKey_LoadFromChunk` from a chunk, `TextParser_FindEmbeddedKey` from a parent string.
 There is no key-derivation function anywhere in the pipeline, because generation happens

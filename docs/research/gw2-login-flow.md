@@ -8,10 +8,12 @@ metadata:
   modified: 2026-07-22T10:06:32.002Z
 ---
 
-GW2 client login architecture, RE'd from Gw2-64-disable-aslr.exe (imagebase 0x140000000). Establishes why a client-only emulator can't just "log in" and where the real gates are. Related: [[gw2-net-crypto]] (AuthSrv transport crypto).
+# Client login flow
+
+GW2 client login architecture, RE'd from Gw2-64-disable-aslr.exe (imagebase 0x140000000). Establishes why a client-only emulator can't just "log in" and where the real gates are. Related: [gw2-net-crypto](gw2-net-crypto.md) (AuthSrv transport crypto).
 
 **Three sequential gates (all must be satisfied for a working login):**
-1. **STS (NCSoft Session Ticket Service) — credential validation.** The login form is a Coherent web/HTML view; email/password submit → `GameWeb::CBrowserBindings::BindStsRequest` (@str 0x141b7d9b0; assert "StsRequest without command" @0x141b7e878) → HTTPS call to NCSoft STS. **Credentials (e.g. test@test.com/test) are validated HERE, server-side — never checked locally in the client.** Returns a session ticket. This rides the pinned-cert HTTPS channel (StartCom root, see [[gw2-net-crypto]]).
+1. **STS (NCSoft Session Ticket Service) — credential validation.** The login form is a Coherent web/HTML view; email/password submit → `GameWeb::CBrowserBindings::BindStsRequest` (@str 0x141b7d9b0; assert "StsRequest without command" @0x141b7e878) → HTTPS call to NCSoft STS. **Credentials (e.g. test@test.com/test) are validated HERE, server-side — never checked locally in the client.** Returns a session ticket. This rides the pinned-cert HTTPS channel (StartCom root, see [gw2-net-crypto](gw2-net-crypto.md)).
 2. **Portal (NCPlatform) — account/user info.** `GcPortal.cpp` (huge Pl* subsystem: PlUser/PlChannel/PlGroup/PlManager...). Error path str "Error retriving user info from Portal: %u:%u:%u:%u" @0x14191f538 → handler **sub_140246C30**. Uses the STS ticket.
 3. **AuthSrv login transaction — plaintext MsgConn layer** (the one we can emulate). Login posted as async transaction obj (312B, vtable off_14191F5A8) by **sub_140246370**. Result handled by **sub_14023D350** ("Account login transaction result %u" @0x14191e990): **result u16 @struct+36 == 0 = SUCCESS**. Success path unpacks account GUID (struct+224, 20B → word_14266A120), session-key material, portal info, and the **character/world list** (struct+580 = 16*count entries, count @struct+576) into globals @0x14266Axxx, then dispatches the proceed-to-char-select event (sub_141061A00). result 1/1032 = other; result<=0x2A with bitmask 0x40004200080 = "Auth retry (%u)" via sub_140246370.
 

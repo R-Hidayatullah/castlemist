@@ -8,6 +8,8 @@ metadata:
   modified: 2026-07-29T04:30:41.618Z
 ---
 
+# Engine uniform values from a captured frame
+
 Measured from `sample1.rdc` (1344x756 frame). These are the engine-filled bgfx
 uniforms every material cbuffer expects; the component order is load-bearing.
 
@@ -42,4 +44,4 @@ uniforms every material cbuffer expects; the component order is load-bearing.
   the R32_FLOAT linear depth. Dynamic range comes from the 0.25/4.0 light-buffer
   range compression, not from an HDR pipeline.
 
-See [[gw2-amat-shader-roles]], [[gw2-frame-pass-order]], [[gw2-map-lighting]].
+See [gw2-amat-shader-roles](gw2-amat-shader-roles.md), [gw2-frame-pass-order](gw2-frame-pass-order.md), [gw2-map-lighting](gw2-map-lighting.md).

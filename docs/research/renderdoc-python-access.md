@@ -8,6 +8,8 @@ metadata:
   modified: 2026-07-28T22:54:45.105Z
 ---
 
+# Python access to RenderDoc captures
+
 **Use the local `renderdoc` MCP server first** — `gw2app/renderdoc-mcp/server.py`,
 registered in `.mcp.json`, defaults to `sample1.rdc`. It wraps everything below so
 you rarely need raw scripts: `rd_passes` (frame skeleton), `rd_pipeline`,

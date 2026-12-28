@@ -15,8 +15,8 @@ Applied to `gw2decomp/Gw2-64.exe.i64` on 2026-08-16 — 66 functions/globals ren
 
 ## Read this first: older notes have stale addresses
 
-**Every `sub_14…` address in [[gw2-atex-atep-decode]], [[gw2-method0-degenerate-huff]] and
-[[atex-debug-notes]] is from an earlier client build and does not resolve in the current
+**Every `sub_14…` address in [gw2-atex-atep-decode](gw2-atex-atep-decode.md), [gw2-method0-degenerate-huff](gw2-method0-degenerate-huff.md) and
+[atex-debug-notes](atex-debug-notes.md) is from an earlier client build and does not resolve in the current
 one.** They all land *inside* a function rather than at its entry, which makes them look
 plausible while being wrong. Two of them are actively misleading:
 
@@ -96,7 +96,7 @@ That displacement is expected, not a mis-analysis.
 
 ### The degenerate Huffman table, re-confirmed at source
 
-The patch described in [[gw2-method0-degenerate-huff]] is real and is right here in
+The patch described in [gw2-method0-degenerate-huff](gw2-method0-degenerate-huff.md) is real and is right here in
 `CmpHuff_BuildDecodeTable`:
 
 ```c
@@ -153,13 +153,13 @@ winner into `detail->proc`, and falls through to `"Unknown image file format"`:
 | `0x140B9A760` `ImgTiff_Probe` | `0x140B9A630` `ImgTiff_Decode` |
 | `0x140B9B150` `ImgTga_Probe` | `0x140B9AE50` `ImgTga_Decode` |
 
-[[gw2-atex-atep-decode]] says "7 image loaders" — that was a miscount, and it does not
+[gw2-atex-atep-decode](gw2-atex-atep-decode.md) says "7 image loaders" — that was a miscount, and it does not
 affect that note's conclusion. ATEX and DDS are dispatched by `ImgDecode_Run` *before*
 this chain, so they are not among the nine.
 
 ### GR_FORMAT enum, read off the encoder's switch
 
-Confirms the values in [[gw2-atex-atep-decode]] exactly:
+Confirms the values in [gw2-atex-atep-decode](gw2-atex-atep-decode.md) exactly:
 
 ```
 DXT1=22 DXT2=23 DXT3=24 DXT4=25 DXT5=26 DXTA=27
@@ -171,7 +171,7 @@ DXTL=28 DXTN=29 3DCX=30 BC5X=31 BC7X=32     (GR_FORMATS = 38)
 `ImgAtex_Decode` references all six container magics and every fourCC, but the per-magic
 tag (`ATEC=1 ATEP=2 ATEU=4 ATET=0x20`) it computes is stored at `decoder+0x4C` and never
 read anywhere in the pipeline. Nothing found in this pass contradicts
-[[gw2-atex-atep-decode]]: **ATEP decodes byte-identically to ATEX**, and there is no
+[gw2-atex-atep-decode](gw2-atex-atep-decode.md): **ATEP decodes byte-identically to ATEX**, and there is no
 container-driven pixel transform.
 
 The `0x10` per-mip flag is likewise confirmed as the terrain-border case:
@@ -254,7 +254,7 @@ All 64 entries reduce to a 3-code prefix set:
 | 16..31 | 2 | `10` | 17 |
 | 0..15 | 6 | `11nnnn` | 16, 15, 14, … 1 |
 
-Two consequences for [[atex-debug-notes]], whose analysis of this table can now be closed:
+Two consequences for [atex-debug-notes](atex-debug-notes.md), whose analysis of this table can now be closed:
 
 - The 6-bit values in **this** build are strictly descending 16→1, i.e. exactly
   `value = 16 - index`. That is what `gw2_atex.hpp`'s `huff_tables()` already does for
@@ -289,7 +289,7 @@ export fresh.
 
 - The decode-side counterparts of the four `ImgAtex_Enc_*` block passes were not isolated;
   `ImgAtex_Decode` inlines much of that work, which is most of why it is 9848 bytes.
-- The RLE constant-fill bit order questioned in [[atex-debug-notes]] was **not** re-derived
+- The RLE constant-fill bit order questioned in [atex-debug-notes](atex-debug-notes.md) was **not** re-derived
   here. Note that that file's premise is superseded — the blotchy output it chases was
   later traced to the preview pixel shader ignoring alpha, not to the decoder.
 - ~~`byte_141C86390` has no counterpart named in this pass~~ — **resolved**, it is
@@ -301,7 +301,7 @@ export fresh.
   `ImgAtexCommon_DecodeRleBlocks` @ `0x140C213F0` (ImgAtexCommon.cpp:103), identified from
   asserts naming `rleCode`, `RLE_COMMON_MASK` and `detail->rleLength`. It is a much better
   place to read that logic than `ImgAtex_Decode`, where it is inlined into the state
-  machine. See [[gw2-ida-naming-coverage]].
+  machine. See [gw2-ida-naming-coverage](gw2-ida-naming-coverage.md).
 - A real `ImgDecoder` struct would be the biggest remaining readability win — it would
   turn `*((_DWORD *)decoder + 17)` into `decoder->format` everywhere. The field offsets
   were extracted (they are in `ImgAtex_Decode`'s comment legend) but a few slots show

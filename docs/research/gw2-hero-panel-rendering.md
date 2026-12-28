@@ -1,15 +1,17 @@
 # Hero Equipment: textured reconstruction (phase 2)
 
-This patch replaces the default native character-editor presentation with a
-custom-painted Hero window. It is a local archive preview, not a game client
-hook or live account inventory. It retains the existing modeless editor as
-**Editor tools** for race, animation, dye, atlas and attachment controls.
+The [character editor](../../README.md#character-creator) opens in a
+custom-painted Hero window. It previews local assets and keeps the
+original dialog under **Editor tools** for race, animation, dye, atlas
+and attachment controls.
 
 ## Install and use
 
-Build the project with its existing Windows toolchain and pinned bgfx tree.
-Open the archive, import the API equipment metadata if needed, and choose
-Character... . The custom window opens by default; the left-hand icon grid is
+Use the Windows release with its data pack, or a build with the
+[bgfx dependencies](../../external/README.md#optional-bgfx-renderer).
+Open the archive, import the API equipment metadata if needed and choose
+**Tools > Character Creation**. For an existing rigged model, use
+**Character...** on the Preview toolbar. The left-hand icon grid is
 initially set to all available wardrobe rows. Click an equipment slot to filter
 for it. Click an item icon to preview it, or drag it to the matching slot.
 Scroll the icon grid or click its paging buttons/scroll track. The filter menu

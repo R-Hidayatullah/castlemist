@@ -8,6 +8,8 @@ metadata:
   modified: 2026-07-25T05:21:48.984Z
 ---
 
+# Pointer widths in Granny animation data
+
 GW2 MODL ANIM chunks embed a serialized `granny_animation` whose internal
 pointer width matches the **packfile's** width, not a fixed 32-bit. The packfile
 flag `pfv & 4` selects it (gw2model exposes it as `ptr_`: 4 or 8). Older content
@@ -27,7 +29,7 @@ The blob is **4-byte packed with p-byte pointers** (a 64-bit pointer sits at a
 Symptom when read as 32-bit but actually 64-bit: Duration reads the Name
 pointer's high dword (=0) → **"0.0s" / animation won't play**, and the track
 stride is wrong → 0 tracks bound → pose stays at bind / "berantakan". This was
-THE bug behind [[gw2-skeleton]]'s animation playback. Fixed 2026-07-12:
+THE bug behind [gw2-skeleton](gw2-skeleton.md)'s animation playback. Fixed 2026-07-12:
 `castlemist::granny::parse(b,n,ptrSize)` in granny_anim.hpp threads `ptr_` from gw2model.
 
 **Version discriminator (verified 2026-07-25):** the leaked full Granny 3D SDK
@@ -76,18 +78,10 @@ parent<i) and the skin palette = InverseWorld * AnimatedWorld (row-vector) -> bi
 resolves to identity. All verified faithful to Granny BuildWorldPoseNoCompositeLOD
 (granny_world_pose.cpp:271: linear iter reading WorldBuffer[ParentIndex], so Granny
 itself REQUIRES parent<child ordering) and NoParentBone==-1 (granny_skeleton.cpp:21).
-External skeleton ref (Skeleton.externalRef / fileReference) resolution IMPLEMENTED
-2026-07-25 in castlemist build_model_preview (entry_extractor.cpp): when a .modl has
-no inline rig but externalRef!=0, load_modl_bytes_by_fileid(dat, externalRef) ->
-Extractor(rigBytes, tpl).extract() -> use its skeleton.bones for the joints AND
-re-map every mesh.boneBindingSkelIndex via castlemist::model::tokenizeBoneName (gw2model's own
-resolveBoneBindings ran against the absent inline skeleton, so all -1 -> mesh would
-stay unskinned). Done up front (before the mesh loop) so both skin bindings and joints
-use the external rig. Full `ninja -C build` links castlemist.exe clean. Also fixed pre-existing build
-drift in castlemist/CMakeLists.txt (2026-07-25): added include dirs ../minieditor and
-../minieditor/external/glm-1.0.3 (for cloth_sim.h -> GrCloth.h -> glm) AND added
-../minieditor/GrCloth.cpp to the sources (cloth_sim.cpp calls gw2::GrCloth::init/update;
-it was declared-but-unlinked). GrCloth.cpp only needs GrCloth.h + glm.
+The [model preview](../../src/extract/model_preview.cpp) follows external
+skeleton references and remaps mesh bindings before building the joint list.
+See [external rigs](gw2-skeleton.md) for the lookup and its limits.
+
 Bone tracks are named identically to skeleton bones ("bone:COG"); matching is
 exact-string. Engine indexes bones by token64 (tokenizeBoneName == engine
 sub_140E3B5E0: 5-bit pack a-z/A-Z, 12 chars, 2-digit suffix in top nibble).

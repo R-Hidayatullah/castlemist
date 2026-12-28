@@ -15,13 +15,13 @@ knowledge assumed. Every name below is the name you will actually see in
 follow along by opening the Functions window and expanding **GW2 Decompression** or
 **GW2 Image decode**.
 
-The symbol tables, offsets and evidence are in [[gw2-cmp-img-symbol-map]]. This file is
+The symbol tables, offsets and evidence are in [gw2-cmp-img-symbol-map](gw2-cmp-img-symbol-map.md). This file is
 the story; that one is the reference.
 
 ## The two stages
 
-A texture in the game archive is squeezed twice over, so getting a picture out takes two
-separate passes:
+For an ATEX file compressed with Method 0, getting a picture out takes
+two passes. A stored file skips general-purpose decompression.
 
 ```
 bytes in Gw2.dat
@@ -43,9 +43,14 @@ in different folders.
 
 ### Where to start reading
 
-`Cmp_Decompress`. Every compressed entry in the archive goes through this one function.
-Its job is small: look at the first few bits, decide which of two algorithms was used,
-and hand off.
+The archive reader checks block CRCs and interprets the auxiliary records
+using the MFT row's `extraBytes`. For a stored payload it can return the
+unframed bytes directly. A compressed record also supplies the expected
+output length. See the [Archive3 codec notes](gw2-archive-extra-codec.md)
+for the streaming path.
+
+The client's generic `Cmp_Decompress` routine illustrates the choice of
+method once a compressed bitstream has been located.
 
 ```
 Cmp_Decompress
@@ -55,8 +60,10 @@ Cmp_Decompress
    +-- anything else --> print "corrupt data, Method = %d" and give up
 ```
 
-The method number is the top 4 bits of the very first 32-bit word. That is it — there is
-no header, no magic number, no length field.
+The method number is the top four bits of the bitstream's first 32-bit
+word, after the archive framing and auxiliary header. The castlemist
+archive decoder accepts Method 0. Method 1 requires a reference payload
+and has yet to be confirmed for ordinary archive entries.
 
 ### Method 0, the one you will actually meet
 
@@ -121,7 +128,7 @@ if (totalSymbolCount && !assignedCount) {
 Note **`totalSymbolCount - 1`**, the last symbol — not symbol 0. Using symbol 0 appears
 to work on some files and then quietly corrupts others, because the symbol you pick also
 decides how many extra bits get read next. Getting that wrong desynchronises the whole
-remaining stream. Full detail in [[gw2-method0-degenerate-huff]].
+remaining stream. Full detail in [gw2-method0-degenerate-huff](gw2-method0-degenerate-huff.md).
 
 ## Stage 2 — image decoding
 
@@ -186,7 +193,7 @@ step and no other container-driven transform, and adding one will corrupt your o
 **If an ATEP looks wrong, suspect your viewer, not the decoder.** This exact trap has
 been hit before: GW2 textures routinely store garbage colour in fully transparent
 pixels, so a viewer that shows RGB and ignores alpha will render psychedelic red and
-green blobs from a perfectly correct decode. See [[gw2-atex-atep-decode]].
+green blobs from a perfectly correct decode. See [gw2-atex-atep-decode](gw2-atex-atep-decode.md).
 
 ### What actually changes the pixels
 
@@ -205,7 +212,7 @@ Only two inputs:
    | --- | --- |
    | `0x1` `0x2` `0x4` `0x8` | switch on the run-length "constant fill" passes |
    | `0x10` | mirror the border blocks — terrain tiles only, see below |
-   | `0x200` | no block bitmap, this mip is stored raw |
+   | `0x200` | [dictionary runs and literal blocks](gw2_atex_fix.md) in place of the normal fill passes |
 
 The `0x10` case has its own function, `ImgAtex_MirrorTerrainBorders`, and it is a nice
 small one to read if you want to warm up on something tractable. Terrain tiles are

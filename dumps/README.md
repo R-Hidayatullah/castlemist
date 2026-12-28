@@ -1,17 +1,16 @@
 # dumps/
 
-Output directory for everything the tools under [`tools/`](../tools) extract
-from a local Guild Wars 2 installation. **Nothing in here is tracked in git** --
-only the directory layout and this file are. The contents are derived data:
-they belong to your copy of `Gw2.dat`, they run to hundreds of megabytes, and
-regenerating them is a single command.
-
-Point the tools at your own install and fill these in:
+This folder holds data generated from your local installation and optional
+API imports. Git tracks the directory layout and this guide. Keep private
+character exports and local databases out of commits.
 
 | directory   | contents                                            | produced by |
 | ----------- | --------------------------------------------------- | ----------- |
-| `index/`    | `gw2_index.db`, `local_index.db` -- the SQLite index of every MFT entry (baseId, fileIds, header, compression truth, sizes, chunk list) | `tools/gw2index` |
-| `packfile/` | `gw2_packfile.json` -- packfile chunk struct definitions recovered from the client | `tools/structs` |
+| `index/` | `gw2_index.db` with archive entries and optional imports | `gw2index` or the main browser |
+| `index/` | `gw2_names.db` with content names and model hints | `gw2names` |
+| `packfile/` | `gw2_packfile.json` with packfile layouts | Release data pack or `gw2dat_cli gen-template` |
+| `gw2_data/` | Public API dump | `tools/gw2_api.py --refresh` |
+| `binaries/` | Optional `bink2w64.dll` for movie playback | Local installation |
 | `shaders/`  | DXBC blobs and disassembly pulled out of AMAT entries and out of `Gw2-64.exe` | `tools/shaders` |
 | `strs/`     | decrypted string tables, `textkeys.csv`, `strs_textbase.csv` | `tools/strs` |
 | `textures/` | decoded ATEX/ATEP/ATEU/DDS exports                  | castlemist, `tools/gw2dat_cli` |
@@ -20,22 +19,14 @@ Point the tools at your own install and fill these in:
 
 ## Generating them
 
-Full instructions, including where each format's parser lives and how the
-results were validated, are in [`docs/generating-data.md`](../docs/generating-data.md).
-The short version:
+See [generating data](../docs/generating-data.md) for all setup options.
+From a configured source checkout with the data pack installed, run
 
-```bash
-cmake --build build/debug --target gw2index
-./build/debug/bin/gw2index.exe --dat "C:/Program Files (x86)/Steam/steamapps/common/Guild Wars 2/Gw2.dat" --out dumps/index/gw2_index.db
+```powershell
+cmake --build --preset debug --target gw2index
+.\build\debug\bin\gw2index.exe --dat "C:\Games\Guild Wars 2\Gw2.dat" --out dumps/index/gw2_index.db --template dumps/packfile/gw2_packfile.json
 ```
 
-castlemist itself reads `dumps/index/gw2_index.db` if it is there and works
-without it -- the index only makes searching by baseId and filtering by type
-fast.
-
-## Why none of this is committed
-
-`gw2_index.db` alone is ~227 MB and a single RenderDoc capture is 50-70 MB.
-They are also install-specific: a different game build produces a different
-MFT, so a committed index would be wrong for everyone but the person who
-committed it.
+Open the finished index with **File > Open Index DB**. Refresh it after a
+game update before using the NPC Browser or comparing snapshots. Regenerate
+any optional name catalog against the new archive.

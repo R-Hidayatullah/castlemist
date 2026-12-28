@@ -7,6 +7,8 @@ metadata:
   modified: 2026-07-31
 ---
 
+# The in-game model preview renderer
+
 RE'd in IDA (`Gw2-64-disabled-aslr.exe`, imagebase 0x140000000) via the `ida_mcp`
 HTTP server on 127.0.0.1:13337 (added to `.mcp.json` as server `ida`).
 
@@ -73,7 +75,7 @@ camera, SH light and colour target. Nothing from the map scene reaches it.
    (`shSun` = direction, `shSunColor` = `rgb·I`, `.w` = `I`). Only lights 2..n
    accumulate into the SH bands: `L1 += dir·0.488603·I·rgb`,
    `L0 += 0.28209499·I·rgb` → `shRed/shGreen/shBlue`
-   (see [[gw2-engine-uniform-values]]).
+   (see [gw2-engine-uniform-values](gw2-engine-uniform-values.md)).
 
    **The rig (identical in HdPaperDoll @0x141B10520, BtHeroPaperDoll
    @0x141AE3170, EmdPreview @0x141AFC260):**
@@ -95,7 +97,7 @@ camera, SH light and colour target. Nothing from the map scene reaches it.
 4. **The backlight is overridden with fixed values.** `sub_140AB13E0(token32,
    float4)` = `GrSetGlobalParam` — it writes into a token-keyed engine-param
    registry in `BgfxDdi.cpp` (`qword_1426A6100 + 1363456`). The keys are **base-23
-   Tokens**, not hashes — same `Token::Decode` as [[gw2-uniform-hash]]
+   Tokens**, not hashes — same `Token::Decode` as [gw2-uniform-hash](gw2-uniform-hash.md)
    (`(t − 0x30000000)`, ALPHA `abcdefghiklmnopvrstuwxy`), so every engine-param
    name is ≤7 lowercase chars and lives in a *different* namespace from the
    shader uniform names:
@@ -112,7 +114,7 @@ camera, SH light and colour target. Nothing from the map scene reaches it.
    writes the same `grbldir` token @0x140c41990 from `sin/cos` of two angles and
    scales a colour by an RGB triple at `[r12], [r12+4], [r12+8]` — i.e. from
    `PackMapEnvDataLightingV75.backlightColor/backlightIntensity`
-   ([[gw2-map-lighting]]). The AMAT uniform table exposes them to materials as
+   ([gw2-map-lighting](gw2-map-lighting.md)). The AMAT uniform table exposes them to materials as
    `BacklightColor` / `BacklightDirection` (present in AMAT 19896). So the preview
    does not merely ignore map lighting — it **actively replaces the map's backlight
    term** with a constant one. `CinModel.cpp` does the same for cinematics.
@@ -123,7 +125,7 @@ camera, SH light and colour target. Nothing from the map scene reaches it.
    root model *and every attached equipment sub-model*:
    - opaque (`this+664 == 1.0`): token `0x914C6A8A883B1EE`, value `(1,1,1,1)`
    - faded: token `0x51C59061370654`, value `(1,1,1,alpha)` — this token is the
-     2nd link of the AMAT effect fallback chain in [[gw2-amat-effect-selection]].
+     2nd link of the AMAT effect fallback chain in [gw2-amat-effect-selection](gw2-amat-effect-selection.md).
 6. Camera: `tanf(fov*0.5)` with fov @this+644, near @this+640, then
    `sub_140A9F4C0(0, {l,b,r,t})` = **off-centre projection** derived from the
    widget's screen rect, plus `sub_140AB1450(rect/uiScale)` = scissor. That is how
@@ -138,7 +140,7 @@ camera, SH light and colour target. Nothing from the map scene reaches it.
    `ColorDeferredRenderPass` (vtable `0x14209D8F8`, Execute `0x140d688b0`) is
    **not** in the list. So the preview uses the **forward** colour path, while the
    world uses deferred + the screen-space light buffer at t14
-   ([[gw2-frame-pass-order]]). `sub_140D67CD0()` gates render-graph vs a legacy
+   ([gw2-frame-pass-order](gw2-frame-pass-order.md)). `sub_140D67CD0()` gates render-graph vs a legacy
    `GrDev` path (`sub_140A6A140(camera, …, 0x2000/0x4000)`).
 8. `sub_140A6A140` blits the widget's render target into the UI, then
    `PopModelView` + `sub_140A6ACA0` restore state.
@@ -206,11 +208,11 @@ Yes — everything the preview needs is CPU-side and hardcoded:
 - The camera is fully parameterised on the widget: fov `this+644`, near
   `this+640`, distance/pan `this+648/652`, yaw/pitch feeding step 2.
 - The material shaders are unchanged — models still go through the normal AMAT
-  effect selection ([[gw2-amat-effect-selection]]); only the *pass* (forward) and
+  effect selection ([gw2-amat-effect-selection](gw2-amat-effect-selection.md)); only the *pass* (forward) and
   the *light source* (SH from the static rig) differ. So castlemist's existing
   GameShader path already renders what the preview renders, provided it feeds
   `shRed/shGreen/shBlue` from this rig instead of `MapEnvRig`
-  ([[gw2-map-lighting]] `clear_environment_rig()` case) — this table is a
+  ([gw2-map-lighting](gw2-map-lighting.md) `clear_environment_rig()` case) — this table is a
   ready-made, game-authentic default for the skin viewer.
 
 ## Which shaders — corroborated by the exe shader dump
@@ -229,14 +231,14 @@ instances (mode 0 / mode 1) and its two material-constant override tokens:
 
 Sampler counts vary (`gSs15` only → `+ss0` → `+ss0,ss1`), i.e. 0/1/2 material
 textures. This is the shader class whose inputs the paper-doll's `ShLight` fills,
-and it is the same set [[gw2-exe-shaders]] flagged as "the AUTHENTIC replacement
+and it is the same set [gw2-exe-shaders](gw2-exe-shaders.md) flagged as "the AUTHENTIC replacement
 for castlemist's hand-written `kLightHLSL`".
 
 ## VERIFIED against a capture (`dumps/captures/weaponpreview2.rdc`)
 
 Frame: 39 passes, 1335 draws, 1920x1080. The world runs its normal deferred path —
 **pass 20** (eid 8674-11473, 228 draws, RT 26778) has `cb0[0] = (0.25, 4.0, 1/128, 128)`
-= the `LightBuffer` constant, exactly as [[gw2-frame-pass-order]] describes.
+= the `LightBuffer` constant, exactly as [gw2-frame-pass-order](gw2-frame-pass-order.md) describes.
 
 **The preview character is pass 36** (eid 14603-15597, 89 draws, RT **20993** — a
 low resource id = widget-owned, created long before the 26xxx scene targets).
@@ -265,7 +267,7 @@ verbatim; `shRed/Green/Blue` are exactly lights 1, 2, 4, 5 accumulated. `cb0[7]`
 (`shSunData`) repeats the sun direction with `.w = −1`.
 
 **Map lighting is provably absent.** The map's rig is a warm sun `(1.0, 0.914, 0.753)`
-at intensity 1.3, direction `(0.707, 0, 0.707)` ([[gw2-map-lighting]]). The preview's
+at intensity 1.3, direction `(0.707, 0, 0.707)` ([gw2-map-lighting](gw2-map-lighting.md)). The preview's
 sun is cool `(0.951, 0.996, 1.05)` pointing `(−0.469, −0.606, −0.643)`. Different
 values, different pass, different render target.
 
@@ -274,8 +276,8 @@ material draws (eids 9476-10587, RT 26778), so that value alone does not identif
 preview draw — this map's own backlight is 1.5 too. The SH/sun values are the
 discriminator.
 
-Reproduce with `scratchpad/prev_zoom.py` (see [[renderdoc-python-access]] — pass no
+Reproduce with `scratchpad/prev_zoom.py` (see [renderdoc-python-access](renderdoc-python-access.md) — pass no
 extra argv).
 
-See [[gw2-frame-pass-order]], [[gw2-map-lighting]], [[gw2-engine-uniform-values]],
-[[gw2-amat-effect-selection]], [[castlemist-app]].
+See [gw2-frame-pass-order](gw2-frame-pass-order.md), [gw2-map-lighting](gw2-map-lighting.md), [gw2-engine-uniform-values](gw2-engine-uniform-values.md),
+[gw2-amat-effect-selection](gw2-amat-effect-selection.md), [castlemist-app](castlemist-app.md).

@@ -2,31 +2,29 @@
 
 ## Toolchain
 
-MinGW-w64 GCC 14 (UCRT, POSIX threads, SEH) with CMake 3.21+ and Ninja. The
-toolchain this is developed against lives at:
+The tested Windows x64 toolchain is MinGW-w64 GCC 14 with POSIX threads
+and SEH, CMake 3.21 or later and Ninja. Put the compiler, CMake and Ninja
+on `PATH`. Install the [required library sources](../external/README.md)
+before configuring. Include the pinned bgfx, bx and bimg checkouts for the
+character editor, **Game 1:1**, **Native map** and the bgfx tools.
 
-```
-C:\Users\<you>\Documents\codeblocks-25.03mingw-nosetup\MinGW\bin
-```
-
-MSVC is not supported. The build has never been configured for it, and the
-static-link path relies on GCC behaviour.
-
-> Use **Ninja**, not "MinGW Makefiles" -- the Makefile generator trips over
-> `sh.exe` when Git for Windows is on `PATH`. The presets already pick Ninja.
+The presets use Ninja. MSVC is unsupported.
 
 ## Configure and build
 
-```bash
+```powershell
 cmake --preset debug
-```
-
-```bash
 cmake --build --preset debug
+ctest --preset debug
 ```
 
-```bash
-ctest --preset debug
+To build and test the static configuration, explicitly enable tests.
+The default `release` preset disables them.
+
+```powershell
+cmake --preset release -DCASTLEMIST_BUILD_TESTS=ON
+cmake --build --preset release
+ctest --test-dir build/release --output-on-failure
 ```
 
 Everything runnable lands in `build/<preset>/bin/`: the executable, the layer
@@ -39,7 +37,7 @@ tree.
 | ---------------- | -------------- | ------ | ------------ |
 | `debug`          | Debug          | DLL    | one DLL per layer, fast relinks, tests on |
 | `relwithdebinfo` | RelWithDebInfo | DLL    | optimised with symbols, tests on |
-| `release`        | Release        | static | a single self-contained `castlemist.exe`, ~7.6 MB |
+| `release`        | Release        | static | self-contained `castlemist.exe` and separate tools |
 | `minsizerel`     | MinSizeRel     | static | the same, optimised for size |
 | `ci`             | RelWithDebInfo | static | warnings are errors, tests on |
 
@@ -86,7 +84,8 @@ gdb -batch -ex run build/debug/bin/castlemist.exe
 All of them come from `external/` and are declared in `cmake/Externals.cmake`,
 which fails at configure time by name if one is missing.
 [`external/README.md`](../external/README.md) lists what belongs there and
-where each library comes from -- the directory is not tracked in git.
+where each library comes from. Most checkouts are untracked. The Bink headers
+and JPEG configuration are included in the repository.
 
 Two of them are worth knowing about:
 
@@ -112,11 +111,13 @@ things you generate from your own install -- see
 | file | unlocks |
 | ---- | ------- |
 | `dumps/packfile/gw2_packfile.json`         | model, map and material extraction |
-| `dumps/index/gw2_index.db`                 | type/container columns and fast filtering |
+| `dumps/index/gw2_index.db` | type filters, NPC lookup and update snapshots |
+| `dumps/index/gw2_names.db` | optional offline names and Homestead mappings |
 | `dumps/strs/textkeys.csv`, `strs_textbase.csv` | decrypting packed string records |
 | `dumps/binaries/bink2w64.dll`              | cinematic playback |
 
 The search climbs from the executable's directory towards the repository root,
 so running out of `build/<preset>/bin/` finds them without any copying.
-`GW2_BINK_DLL`, `GW2_TEST_INDEX_DB` and `GW2_TEST_TEMPLATE` override
-individually.
+`GW2_BINK_DLL` overrides the Bink location. The `GW2_TEST_*` variables
+in [testing.md](testing.md) configure test fixtures. In the browser use
+**File > Open Index DB** or **File > Load Struct JSON** to select other files.

@@ -39,7 +39,24 @@ For TinyXML-2, run `cmake -P cmake/FetchTinyXML2.cmake` from the repository
 root or copy `tinyxml2.h`, `tinyxml2.cpp` and `LICENSE.txt` from the release
 into `external/tinyxml2-11.0.0/`. Normal builds work offline.
 
-## Used by the research tooling, not by the app
+## Optional bgfx renderer
+
+The CMake build enables bgfx when `external/bgfx/src` exists. Install all
+three trees for **Game 1:1**, **Native map**, the character editor and the
+bgfx tools. These are the checkouts used for the v0.6.0 Windows packages.
+
+| Directory | Tested Git revision |
+| --- | --- |
+| `bgfx/` | [2529e1ab](https://github.com/bkaradzic/bgfx/tree/2529e1abc7fbc26a2fe5344d6f607055bfb63323) |
+| `bx/` | [e7ede513](https://github.com/bkaradzic/bx/tree/e7ede513dc8b90386960587e348c73b241f7735d) |
+| `bimg/` | [2afa64c1](https://github.com/bkaradzic/bimg/tree/2afa64c14c1e3dd5d28412ee03bee0dfe7242f03) |
+
+[Bgfx.cmake](../cmake/Bgfx.cmake) checks vertex attributes and the shader
+binary format. Its diagnostic mentions `a476c5b9`, the SHA stored in the
+generated version header. The [checkout comparison](../docs/research/gw2-bgfx-reference-checkout.md)
+explains why it differs from the tested Git revision.
+
+## Research dependencies
 
 `Granny-3D-SDK-main/` (MODL animation reference), `MinHook_134_*` and
 `minhook-*` (the in-process probes under `tools/hook`), `FMOD/` (FSB audio

@@ -8,8 +8,10 @@ metadata:
   modified: 2026-07-28T22:40:58.675Z
 ---
 
+# Frame pass order in a Direct3D 11 capture
+
 Reverse-engineered from `sample1.rdc` (D3D11 capture, 550 actions, 161 shaders)
-replayed via `qrenderdoc.exe --python` (see [[renderdoc-python-access]]).
+replayed via `qrenderdoc.exe --python` (see [renderdoc-python-access](renderdoc-python-access.md)).
 
 **Frame pass order** (1344x756 internal, 1920x1080 output):
 
@@ -44,7 +46,7 @@ alpha-blended**:
 Measured material cbuffer (constant across shaders): `cb0[0] = (0.25, 4.0, 1/128, 128)`
 — 0.25 is the alpha-test ref, 4.0 multiplies the light buffer; `cb0[2].xy = (1/w, 1/h)`.
 
-**Applied to castlemist** (see [[castlemist-app]]): added the cutout to both `kModel`
+**Applied to castlemist** (see [castlemist-app](castlemist-app.md)): added the cutout to both `kModel`
 and `kNormalGBuffer`, gated by a CPU-side `hasCutout` flag (fraction of texels with
 a<64 in 0.005..0.95) — required, because plenty of opaque materials ship a diffuse
 whose alpha is uniformly 0 and would otherwise be erased. Verified against the six

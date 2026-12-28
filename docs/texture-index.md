@@ -1,21 +1,25 @@
 # ArenaNet texture indexing
 
-Run **File > Build Index DB** against the existing database or run gw2index with
-the same archive and output paths. The first incremental run backfills missing
-texture records. Subsequent runs skip matching entries, including recorded
-decode failures. Use --full to retry after a decoder change.
+Choose **File > Build Index DB from .dat** and select the existing
+database, or [rerun gw2index](generating-data.md#indexing-an-archive).
+Missing texture rows are backfilled. Subsequent runs skip matching
+entries, including recorded decode failures. Use `--full` to retry them.
 
-Join entries and texture_metadata on base_id. The container signature stays in
-entries.magic. format_id is the ArenaNet format enum. mip_count counts decoded
-levels starting at level zero. surface_bytes sums reconstructed block or raw
-surface sizes before RGBA conversion. No pixel or block data is stored.
-The indexer limits each texture to 67,108,864 pixels to bound allocations.
+Join `entries` and `texture_metadata` on `base_id`. The index stores
+metadata only. The indexer limits each texture to 67,108,864 pixels.
 
-complete = 1 means the inflater finished and produced at least one mip. The
-decoder stops at sub-block dimensions. This check does not validate pixel
-colors. A failed texture keeps completed levels and a separate error string.
-Archive read and compression errors stay in entries.error. The gw2index MCP
-idx_lookup result includes texture.mips when available.
+| Column | Meaning |
+| --- | --- |
+| `entries.magic` | Container signature |
+| `format_id` | ArenaNet format enum |
+| `mip_count` | Number of decoded levels starting at level zero |
+| `surface_bytes` | Total block or raw surface bytes before RGBA conversion |
+| `complete` | 1 when inflation finished with at least one mip. Pixel colors still need visual verification. |
+
+A failed texture keeps completed levels and a separate error string.
+Archive read and decoding errors stay in `entries.error`. The
+[gw2index MCP server](../mcp/README.md#gw2index) includes `texture.mips`
+in `idx_lookup` when available.
 
 ## Find terrain and dictionary levels
 

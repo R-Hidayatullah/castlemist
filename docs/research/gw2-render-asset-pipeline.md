@@ -9,9 +9,9 @@ metadata:
 
 # Render asset pipeline — shaders, FVF, models, animation
 
-Applied to `gw2decomp/Gw2-64.exe.i64` on 2026-08-16. Re-anchors [[vertex-fvf]] and
-[[gw2-exe-shaders]], whose addresses are from older builds. Method and caveats as in
-[[gw2-cmp-img-symbol-map]].
+Applied to `gw2decomp/Gw2-64.exe.i64` on 2026-08-16. Re-anchors [vertex-fvf](vertex-fvf.md) and
+[gw2-exe-shaders](gw2-exe-shaders.md), whose addresses are from older builds. Method and caveats as in
+[gw2-cmp-img-symbol-map](gw2-cmp-img-symbol-map.md).
 
 ## The two shader sources — confirmed at the branch
 
@@ -52,7 +52,7 @@ from the neighbouring assert at :1528.
 | `0x1402F3560` | `McMaterial_GetOrCreate` |
 | `0x1402F1D80` | `McMaterial_Create` |
 
-Note this is the *material* shader story. Per [[gw2-exe-shaders]] the exe also carries
+Note this is the *material* shader story. Per [gw2-exe-shaders](gw2-exe-shaders.md) the exe also carries
 ~1094 standalone **engine** shader blobs (depth/shadow, SH lighting, sky, deferred, post)
 plus 11 compute shaders, which are not reached through `McMaterial_*` at all. Those were
 not re-anchored in this pass.
@@ -84,7 +84,7 @@ Type enum: `0 Uint8, 1 Uint10, 2 Int16, 3 Half, 4 Float`.
 data. IDA had auto-typed it as the string `"\n"` because the first entry is 10; that is now
 fixed to a dword array.
 
-**`0x10000000` really is emitted as a Normal slot.** [[vertex-fvf]] flagged this as the odd
+**`0x10000000` really is emitted as a Normal slot.** [vertex-fvf](vertex-fvf.md) flagged this as the odd
 one (DDI stride 6 bytes, looks like 3×int16 position) and it holds in this build too: the
 GPU layout gets a 4×Uint8 Normal. So the on-disk field is decompressed before upload, and
 the two strides genuinely describe different things. For parsing a MODL use the DDI stride;
@@ -148,7 +148,7 @@ interleaved stream.
 
 `GrannyFvf_Register` overflows with *"Granny FVF Spare list to Small. Locate and increase
 MAX_GRANNY_VERTEX_FORMAT_TYPES…"* — Granny maintains a **separate** vertex-format table
-from GrFvf. Do not conflate the two when parsing; see also [[gw2-granny-64bit]] on the
+from GrFvf. Do not conflate the two when parsing; see also [gw2-granny-64bit](gw2-granny-64bit.md) on the
 32- vs 64-bit granny blob trap.
 
 > **Correction, 2026-08-16.** `0x140D4DDF0` was previously labelled
@@ -158,7 +158,7 @@ from GrFvf. Do not conflate the two when parsing; see also [[gw2-granny-64bit]] 
 > sampling a track group. Renamed. It is still worth reading — it is the cleanest place
 > in the binary to see granny struct packing, because it reads
 > `group->VectorTrackCount` at `+0x08` and `group->VectorTracks` at `+0x0C`, a QWORD
-> on a 4-aligned offset. That corroborates [[gw2-granny-64bit]] for the *runtime*
+> on a 4-aligned offset. That corroborates [gw2-granny-64bit](gw2-granny-64bit.md) for the *runtime*
 > structs, not just the file blob: declare granny types without `#pragma pack(1)` and
 > every field after the first int/pointer pair shifts.
 
@@ -214,9 +214,9 @@ Source-path anchors, for picking up where this stopped:
 
 - ~~**Texture upload was not traced.**~~ **Done 2026-08-16** — all 18 `BgfxTexture.cpp`
   functions are named and the decoded-pixels → GPU path is written up in
-  [[gw2-texture-upload]]. Entry point is `BgfxTexture_UploadLevels` (`0x140B15850`).
+  [gw2-texture-upload](gw2-texture-upload.md). Entry point is `BgfxTexture_UploadLevels` (`0x140B15850`).
 - The ~1094 standalone engine shader blobs and the 11 compute shaders were not re-anchored;
-  [[gw2-exe-shaders]] still has the extraction recipe but its addresses are stale.
+  [gw2-exe-shaders](gw2-exe-shaders.md) still has the extraction recipe but its addresses are stale.
 - `Model.cpp` (51 funcs) and `GrModel.cpp` (67 funcs) were enumerated only. The MODL chunk
   parse itself — where fvf, vertex buffer and index buffer are read out of the packfile —
   is still unnamed, and is the obvious next target.

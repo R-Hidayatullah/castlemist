@@ -1,25 +1,22 @@
 # Generating the data files
 
-castlemist reads four data files it does not ship. Each is produced by a tool
-under [`tools/`](../tools), each lands in [`dumps/`](../dumps), and each is
-optional -- the browser starts without any of them, it just cannot do the
-corresponding job.
+castlemist starts without these files. The v0.6.0 data pack supplies a
+structure template. Extract it beside the app or generate your own below.
+Keep your archive and generated databases together across updates.
 
-| file | goes in | produced by | without it |
-| ---- | ------- | ----------- | ---------- |
-| `gw2_packfile.json` | `dumps/packfile/` | `gw2dat_cli gen-template` (or the Ghidra / IDA scripts in `tools/structs/`) | models show hex, not geometry |
-| `gw2_index.db` | `dumps/index/` | `tools/gw2index` | no type/container columns or filters |
-| `textkeys.csv`, `strs_textbase.csv` | `dumps/strs/` | `tools/strs/*.py` | packed strings stay locked |
-| `bink2w64.dll` | `dumps/binaries/` | extracted from the dat | cinematics do not play |
+| File relative to the application folder | Source | Enables |
+| --- | --- | --- |
+| `dumps/packfile/gw2_packfile.json` | Data pack or `gw2dat_cli gen-template` | Model, map and material layouts |
+| `dumps/index/gw2_index.db` | **File > Build Index DB from .dat** or `gw2index` | Type filters, fast searches, NPC Browser and update snapshots |
+| `dumps/index/gw2_names.db` | [gw2names](research/asset-names.md) | Additional names, model hints and Homestead references |
+| `dumps/gw2_data/` | [Public API import](../README.md#find-models-by-name) | Named assets, equipment types, palettes and map references |
+| `dumps/character.json` | [Character export](../README.md#load-an-equipped-gw2-character) | A local equipment preview |
+| `dumps/strs/textkeys.csv` and `dumps/strs/strs_textbase.csv` | Optional local data | Readable packed strings where data is available |
+| `dumps/binaries/bink2w64.dll` | Your local installation | Bink movie playback |
 
-None of it is in git. It is derived from *your* `Gw2.dat`: a different game
-build produces a different MFT, so a committed index would be wrong for
-everyone but the person who committed it.
-
-The lookups climb from the executable's directory towards the repository root,
-so running out of `build/<preset>/bin/` finds `dumps/` with no configuration.
-
----
+Examples use PowerShell from a source checkout. If you extracted the tools
+ZIP, skip the build commands and replace `.\build\release\bin\` with `.\`.
+Use your installed game path in place of `C:\Games\Guild Wars 2`.
 
 ## 1. The struct template — `gw2_packfile.json`
 
@@ -62,18 +59,16 @@ names.
 
 ### How to regenerate it
 
-The quickest way needs no disassembler: `gw2dat_cli` reads the reflection table
-straight out of the game executable, in about a second.
+The CLI reads the reflection table from your installed game executable.
+Back up custom schemas before replacing them.
 
-```
-mkdir -p dumps/packfile
-build/debug/bin/gw2dat_cli.exe gen-template --exe "<game folder>/Gw2-64.exe" --out dumps/packfile/gw2_packfile.json
+```powershell
+New-Item -ItemType Directory -Force .\dumps\packfile | Out-Null
+.\build\release\bin\gw2dat_cli.exe gen-template --exe "C:\Games\Guild Wars 2\Gw2-64.exe" --out .\dumps\packfile\gw2_packfile.json
 ```
 
-[struct-template.md](struct-template.md) has the step-by-step version, and the
-Ghidra route (`tools/structs/gen_gw2_json_ghidra.py`, free), a port of the IDA
-script below that also writes `variant` fields. The IDA script itself is
-unchanged and writes them as `dword`.
+See the [template guide](struct-template.md) for alternatives. The CLI and
+Ghidra script preserve `variant` fields. The IDA script writes them as `dword`.
 
 With IDA Pro and a Guild Wars 2 x64 IDB (ASLR disabled makes the addresses
 stable):
@@ -107,47 +102,51 @@ snapshot, so an in-progress read keeps the template it started with.
 
 ### What it is
 
-A SQLite index of every MFT entry, so the browser can filter 800 000 rows by
-type and container, and show real decompressed sizes, without re-scanning the
-87 GB archive. It also records **verified compression truth**: GW2 has entries
-flagged compressed that are not, and the indexer tries the decompress and
-records what actually happened.
+The SQLite index describes the archive you scanned. Refresh it after a game
+patch and before comparing updates or resolving assets. Allow the first
+refresh from v0.5.0 to finish, as `decode-v3` invalidates older fingerprints.
 
 ### Building the indexer
 
-```bash
-bash ../gw2index/build.sh          # caches sqlite3.o, then builds gw2index.exe
+```powershell
+cmake --preset release
+cmake --build --preset release --target gw2index gw2dat_cli gw2names
 ```
 
 ### Indexing an archive
 
-```bash
-cd ../gw2index
+In the app, choose **File > Build Index DB from .dat** and select the existing
+database to update it. The equivalent commands for a typical setup are below.
 
-# The small one first — your account's Local.dat, ~322 entries, about a second.
-./gw2index.exe --dat "$APPDATA/Guild Wars 2/Local.dat" \
-               --out local_index.db --template gw2_packfile.json
-
-# The real one. 87 GB; give it threads.
-./gw2index.exe --dat "C:/Program Files (x86)/Steam/steamapps/common/Guild Wars 2/Gw2.dat" \
-               --out gw2_index.db --template gw2_packfile.json --threads 16
+```powershell
+New-Item -ItemType Directory -Force .\dumps\index | Out-Null
+.\build\release\bin\gw2index.exe --dat "C:\Games\Guild Wars 2\Gw2.dat" --out .\dumps\index\gw2_index.db --template .\dumps\packfile\gw2_packfile.json
 ```
 
-| Flag | Meaning |
-|------|---------|
-| `--dat` | The archive to scan |
-| `--out` | The SQLite file to write |
-| `--template` | `gw2_packfile.json`, so chunks get their struct variant |
-| `--threads` | Worker count |
-| `--full` | Force a complete re-index |
+Use `--threads N` to set the worker count. Unchanged rows are normally
+skipped. Use `--full` to rescan everything, for example after changing
+the template without changing the archive.
 
-**Resumable**: a re-run skips entries whose fingerprint
-(`offset|size|crc|flag`) is unchanged, so re-indexing after a game patch only
-touches what the patch touched.
+### Optional imports
+
+After indexing, import the current manifest groups from your own `Local.dat`
+for [asset ID searches](../README.md#browse-asset-manifests). The second
+command imports an existing public API dump. Run each independently.
+
+```powershell
+.\build\release\bin\gw2index.exe --out .\dumps\index\gw2_index.db --local-dat "$env:APPDATA\Guild Wars 2\Local.dat"
+.\build\release\bin\gw2index.exe --out .\dumps\index\gw2_index.db --api-dir .\dumps\gw2_data
+```
+
+For [Homestead XML](research/homestead-layout.md), include `maps` and
+`homestead/decorations` or build a matching `gw2_names.db`. The catalog
+builder needs a fresh output path. Keep a backup of the previous file.
 
 ### Schema
 
-```sql
+The main tables include the following columns.
+
+```text
 entries(base_id PK, offset, size, comp_flag, crc, mft_usize, fingerprint,
         actually_compressed, size_stripped, size_final, uncompressed_size,
         magic, type, container, error)
@@ -156,7 +155,11 @@ chunks(base_id, seq, fourcc, version, struct_variant, chunk_size)
 meta(key, value)              -- 'dat_path' is the archive it was built from
 ```
 
-`uncompressed_size` was added later; `castlemist::db` falls back to
+`comp_flag` holds the length of the auxiliary header. Check `error` before
+using `actually_compressed` or `uncompressed_size`. The [index notes](research/gw2index-tool.md)
+explain how to read these fields. See also the [texture tables](texture-index.md).
+
+`uncompressed_size` was added later. `castlemist::db` falls back to
 `size_final` when a database predates it, so old indexes keep working.
 
 ### Loading it

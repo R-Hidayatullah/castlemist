@@ -71,7 +71,8 @@ side. Reads/rendering run synchronously on demand in this modal dialog.
 This is an asset diagnostic viewer, not the full GW2 text renderer. Original
 kerning, exact advance and baseline policy, font-family/style selection,
 shaping, bidirectional layout, and GPU compositing have not been recovered.
-Unicode coverage and file-end mapping still require retail DAT validation.
+The v0.6.0 archive test verified nonempty Basic Latin output for base ID
+18453. Wider Unicode coverage and file-end mapping still need validation.
 
 ## Test
 

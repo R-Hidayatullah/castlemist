@@ -8,6 +8,11 @@ metadata:
   modified: 2026-07-24T13:06:17.885Z
 ---
 
+# Early archive tools and MCP integration
+
+This historical note uses the original project paths. For current setup and
+commands see the [MCP guide](../../mcp/README.md) and [CLI reference](../../tools/README.md).
+
 `gw2app/gw2mcp/` is a self-contained MCP server (built 2026-07-08, verified against the real 87 GB Gw2.dat) exposing the reverse-engineered GW2 tooling as Claude tools.
 
 Architecture: heavy work stays in C++ via a headless CLI `native/gw2dat_cli.exe` (vendors gw2dat.cpp, cmp_decompress_method0.hpp, gw2_atex.hpp, BinaryParser.cpp); a thin FastMCP Python layer `server/server.py` shells out to it. 9 tools: gw2_info, gw2_list_entries, gw2_lookup, gw2_resolve, gw2_sniff, gw2_extract, gw2_decode_texture (ATEX→PNG), gw2_parse_packfile (uses templates/gw2_packfile.json), gw2_decode_strs. STRS decoding is Python (`server/strs.py`, ported from `strs_decode.py`) run over the C++-decompressed bytes.

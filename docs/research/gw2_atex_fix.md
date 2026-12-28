@@ -23,8 +23,7 @@ If flags == 0, only step 3 runs.
 
 1. **Bit stream**: little-endian dwords, consumed MSB first, refilled only when needed.
 2. **Constant fills**, in this order, each a run-length pass over blocks not yet taken.
-   Run token: `1` = 1 block, `01` = 18, `00xxxx` = 16 - xxxx (so 2..17 after
-   `17 - top6bits`). Then 1 bit "fill this run?". Passes 0x2/0x4 add, if set, 1 bit
+   Run token: `1` = 1 block, `01` = 18, `00xxxx` = `17 - xxxx` (2 through 17). Then 1 bit "fill this run?". Passes 0x2/0x4 add, if set, 1 bit
    choosing the value or zero.
 
 | flag | formats | prefix | writes |
@@ -53,9 +52,12 @@ Leftover bytes in the last dword are discarded.
 ## Uncompressed (NNCU)
 width x height x bytes-per-pixel, copied as is.
 
-## Bugs found in castlemist's previous decoder
-- Flag 0x200 was not implemented.
-- Flag 0x1 wrote `FF` x8 instead of `FE FF FF FF FF FF FF FF`.
-- Flag 0x8 was skipped for BC7 (`atex-bc7-fix-spec.md` is wrong about the game).
+## Corrections in the current decoder
 
-`atex-debug-notes.md` is also wrong that the run table is incorrect: the table is fine.
+The [inflater](../../include/castlemist/native/gw2_atex_inflate.hpp) handles
+`0x200` as a separate dictionary codec, uses `FE FF FF FF FF FF FF FF`
+for the `0x01` fill and includes BC7 in the `0x08` pass.
+The [BC7 exclusion proposal](atex-bc7-fix-spec.md) and the
+[run-table hypothesis](atex-debug-notes.md) were both rejected.
+See [native tests](../../tests/test_native_atex.cpp) and
+[optional sample checks](../testing.md#decoder-regression-fixtures-optional).

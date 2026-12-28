@@ -16,22 +16,19 @@ there is one decoder.
 
 ## Setup
 
-```bash
-pip install -r gw2dat/requirements.txt
-```
+Run these commands from the repository root after installing the
+[build prerequisites](../docs/building.md).
 
-```bash
+```powershell
+python -m pip install -r mcp/gw2dat/requirements.txt
+cmake --preset debug
 cmake --build --preset debug --target gw2dat_cli gw2index
+if (!(Test-Path .mcp.json)) { Copy-Item -LiteralPath mcp/mcp.example.json -Destination .mcp.json }
 ```
 
-Then copy `mcp.example.json` to `.mcp.json` at the repository root and fix the
-paths for your machine. `.mcp.json` is gitignored -- it holds absolute paths
-that are true only on the machine that wrote it, which is exactly what should
-not be shared.
-
-```bash
-cp mcp/mcp.example.json .mcp.json
-```
+If you already have a `.mcp.json`, merge the example entries into it
+instead of replacing it. Set paths for your machine. Keep this local
+configuration out of version control.
 
 ## gw2dat
 
@@ -50,8 +47,8 @@ python mcp/gw2dat/server.py --selftest
 
 ## gw2index
 
-Answers "what is fileId X, what type, which chunks, what is mis-flagged"
-straight from SQLite -- no dat re-scan, no extract, no decompress. Defaults to
+Looks up file IDs, types, chunks, decoded sizes and errors in the
+[SQLite index](../docs/research/gw2index-tool.md). Defaults to
 `dumps/index/gw2_index.db`; `GW2_INDEX_DB` or a `db=` argument overrides.
 
 Tools: `idx_stats`, `idx_lookup`, `idx_query`, `idx_find_chunk`,

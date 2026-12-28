@@ -1,20 +1,18 @@
 # Aurene's Fang rendering investigation
 
-Prepared 2026-12-17 for the next Castlemist session. Start in the Castlemist repository.
+This case study follows a white blade and missing translucent shapes
+in **Game 1:1**. The [December 18 results](#repair-results-on-2026-12-18)
+record which meshes became visible. The remaining work is to compare
+the preview with a matching equipped weapon frame.
 
-## Task for the next session
+**Scope of the evidence.** The exact GW2 draw sequence for this sword remains unverified. The earlier screenshots also showed the separate **Shader** renderer. Keep its results separate from Game 1:1. Use the same camera, pose, lighting, background, time and quality for comparisons. The reference image shows an equipped, animated weapon in a lit scene. A static bind-pose preview cannot establish parity with that scene.
 
-Investigate and fix the white blade and missing or black translucent shapes on Aurene's Fang in **Game 1:1**. First reproduce the baseline below. Implement and test checkpoints 1–3, then use the measured results to prioritize the remaining work. Preserve the original AMAT shaders. Keep changes local unless asked to publish. Report the before/after evidence, remaining differences and any tests that could not run.
+## Reproduce the baseline
 
-**Scope of the evidence.** This is a repair plan. The exact GW2 draw sequence for this sword remains unverified. The earlier screenshots also showed the separate **Shader** renderer. Keep its results separate from Game 1:1. Use the same camera, pose, lighting, background, time and quality for comparisons. The reference image shows an equipped, animated weapon in a lit scene. A static bind-pose preview cannot establish parity with that scene.
-
-## Reproduce on this PC
-
-Run the PowerShell blocks in order. The first uses the existing release binaries. Close Castlemist before relinking its executable. The second block saves a baseline outside the repository.
+Run the PowerShell blocks from the repository root with your own game path. The first uses a Release build with the bgfx tools. Close Castlemist before relinking its executable. The second block saves a baseline outside the repository.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-Set-Location (Join-Path $HOME 'Documents\castlemist')
 $dat = 'C:\Program Files (x86)\Steam\steamapps\common\Guild Wars 2\Gw2.dat'
 $client = Join-Path (Split-Path $dat) 'Gw2-64.exe'
 $tpl = 'dumps\packfile\gw2_packfile.json'
@@ -51,7 +49,7 @@ Open **build/release/bin/castlemist.exe**. Use **By File ID** and search **25969
 
 ## Known baseline
 
-- Repository HEAD was `975fbf5` with local chat-link resolver work and unrelated external edits. Review current status and preserve existing work.
+- The original baseline was commit `975fbf5` with local modifications.
 - Gw2-64.exe SHA-256 was `88B60F4EFC8596A03BCF4FCC9B31DF9E2DAD776D24DD0FE0835A19CE405430F8`. Recheck all build-specific findings if it changes.
 - Skin `[&Cs4pAAA=]`, wardrobe ID 10702. File ID 2596928 resolved to base ID 653912, zero-based MFT row 653911. Prefer file ID across patches.
 - Seven matching vertex strides, 11 material definitions, 139 bones, 12,246 vertices. Matching stride alone does not prove correct attributes, pose, draw order or GPU bindings.
@@ -165,4 +163,4 @@ The before and after captures used the real Game 1:1 draw code in a local D3D11 
 
 The release build completed for `gw2bgfx_selftest`, `gw2bgfx_probe` and `castlemist`. The self-test, both Fang probe variants and `git diff --check` passed. Assaulter's Spirit Ward produced a pixel-identical Game 1:1 frame. The opaque control at base ID 291978 kept all nine draws and the same silhouette. Three DDS assets on that model now use the decoded texture instead of white. The application's headless Shader mode produced a separate 1000×800 screenshot of Aurene's Fang.
 
-Artifacts are in `%TEMP%\fang-20261218-200804` on this PC. The directory contains `before-*.txt`, `after-*.txt`, `final-draw.txt`, the full and isolated BMP captures, `fang-comparison.png`, and the separate `shot_shader.bmp`. Implementation changes are in the Game 1:1 renderer, DDS parser, bgfx binding helpers, probe and self-test, and the tool link dependencies. A matching equipped client capture remains unavailable. The local comparisons use the preview's lighting and omit scene geometry, character attachment, and client post-processing.
+The original diagnostic captures were local scratch files and are absent from this repository.

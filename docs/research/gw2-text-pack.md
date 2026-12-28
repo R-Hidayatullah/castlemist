@@ -8,7 +8,9 @@ metadata:
   modified: 2026-07-25T15:14:59.925Z
 ---
 
-GW2 localization is a family of PF packfiles that [[gw2-strs-decrypt]] string tables plug into, and that [[castlemist-app]] cntc content objects point into by textId.
+# Text manifests, localized strings and voice references
+
+GW2 localization is a family of PF packfiles that [gw2-strs-decrypt](gw2-strs-decrypt.md) string tables plug into, and that [castlemist-app](castlemist-app.md) cntc content objects point into by textId.
 
 - **txtm** container / chunk `txtm` v0 = `TextPackManifest` `{dword stringsPerFile; array_ptr languages -> TextPackLanguage{ array_ptr filenames -> filename }}`. THE index: a global textId maps to strs file `textId / stringsPerFile` and string slot `textId % stringsPerFile`, per language. `filenames[]` are the fileIds of the strs entries. (1 entry: base 5133.)
 - **txtv** container / chunk `txtv` v0 = `TextPackVoices` `{array_ptr voices -> {dword textId; dword voiceId}}`. Maps a spoken textId → its voice audio id (resolves to ASND/ABNK). (1 entry: base 69220.)

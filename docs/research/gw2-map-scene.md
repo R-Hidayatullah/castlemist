@@ -7,7 +7,9 @@ metadata:
   originSessionId: 47e51c6f-31f3-480e-a546-008fa6fc0b77
 ---
 
-CastleMist renders a map as a terrain heightfield with placed models, optional collision geometry and zone layers. The original prop placement sample is fileId 2257438/2962409 at index 179282.
+# Map scenes and prop placement
+
+castlemist renders a map as a terrain heightfield with placed models, optional collision geometry and zone layers. The original prop placement sample is fileId 2257438/2962409 at index 179282.
 
 The orbit camera frames the prop bounds when available. Fly uses the combined bounds of the props and terrain. Collision and zone overlays do not affect either camera. The map rectangle can be rectangular, as on baseId 355223 (1280 by 640 tiles).
 
@@ -21,9 +23,29 @@ The orbit camera frames the prop bounds when available. Fly uses the combined bo
 - `src/render/geometry.cpp` uploads the models and terrain. Orbit rendering shares visibility across the depth, opaque and translucent passes. `clear_scene()` releases the map, including its texture workers.
 - `src/ui/preview.cpp` hands the map to `set_scene()` and selects Fly. The info panel reports the prop count, terrain dimensions, chunk count and PIMG file ID.
 
-**Verified render (idx 179282):** screenshot shows 11 distinct models placed at world coords — palm tree, structures, teal platform, striped cylinders, marker rows, coral — a real coordinated scene. See [[castlemist-app]], [[gw2-skeleton]].
+## Static and progressive rendering
 
-**Terrain.** See [the heightfield and PIMG notes](gw2-terrain-heightmap.md) for the trn v14/v15 layout and the terrain rendering pass shared by Fly, Full and Shader.
+**Fly**, **Full** and **Map shaders** use the Direct3D scene. The initial
+prop and zone lists each admit up to 600 unique models. **Map shaders**
+loads DXBC materials for supported props. The terrain stays reconstructed.
+
+**Native map** uses the bgfx surface. The extractor saves placements before
+limiting the static model lists. The [load plan](../../src/render/detail/native_map_plan.h)
+groups placements by file ID across layers and prioritizes nearby models
+in enabled layers. Zone jobs follow the other layers. Disabling a layer
+prevents scheduling pending jobs that only appear there.
+
+The preview budgets 384 MiB for textures and 192 MiB for geometry, with
+texture edges capped at 256 pixels. Other limits apply to programs, draws
+and buffers. Check the viewport counters for resources skipped during a
+load. These are preview limits. The [Homestead overlay](homestead-layout.md)
+has its own layer and can be framed independently.
+
+## Observations from the Direct3D scene
+
+**Verified render (idx 179282):** screenshot shows 11 distinct models placed at world coords — palm tree, structures, teal platform, striped cylinders, marker rows, coral — a real coordinated scene. See [castlemist-app](castlemist-app.md), [gw2-skeleton](gw2-skeleton.md).
+
+**Terrain.** See [the heightfield and PIMG notes](gw2-terrain-heightmap.md) for the trn v14/v15 layout and the terrain pass shared by Fly, Full and Map shaders.
 
 **Map loading.** Workers share a read-only archive index and open independent file handles for asset bytes. A cache per load uses one initialization per texture file ID. Each prop keeps only the diffuse and normal maps it uses. Selecting Shader rebuilds the materials with all referenced samplers, using the same cache policy. Textures are limited to 256 pixels on the long side for sets over 128 models and 512 otherwise. The render thread shares GPU texture views by baseId within each upload batch.
 
@@ -33,7 +55,7 @@ The orbit camera frames the prop bounds when available. Fly uses the combined bo
 
 **Water.** A single instanced pass draws the Havok water level over potentially submerged chunks. The depth buffer clips the shoreline. Maps without a water level omit this pass.
 
-**PROP ROTATION ORDER IS Y·X·Z -- verified against the client, 2026-08 (was an assumption).** The "Prop rotation order (XYZ) assumed" note above was wrong, and it is why props with any pitch or roll sat at the wrong orientation. Gw2-64.exe builds a prop's world transform in one leaf helper (`sub_1409C8920` in the IDB), called from `PrContext_LoadPropModel` as `(out, scale, &prop->position, &prop->rotation)` -- `PrProp` holds position at +32 and rotation at +44, both float3, matching `PackMapPropObjV3{position:float3, rotation:float3}`. It takes cos/sin of `rotation[0..2]` and writes a **float3x4** (3 rows of 4 floats, translation in the 4th column) whose 3x3 part is, with `cx=cos(rot[0]) sx=sin(rot[0]) cy=cos(rot[1]) sy=sin(rot[1]) cz=cos(rot[2]) sz=sin(rot[2])`:
+**PROP ROTATION ORDER IS Y·X·Z -- verified against the client, 2026-08 (was an assumption).** The early XYZ assumption misoriented props with pitch or roll. Gw2-64.exe builds a prop's world transform in one leaf helper (`sub_1409C8920` in the IDB), called from `PrContext_LoadPropModel` as `(out, scale, &prop->position, &prop->rotation)` -- `PrProp` holds position at +32 and rotation at +44, both float3, matching `PackMapPropObjV3{position:float3, rotation:float3}`. It takes cos/sin of `rotation[0..2]` and writes a **float3x4** (3 rows of 4 floats, translation in the 4th column) whose 3x3 part is, with `cx=cos(rot[0]) sx=sin(rot[0]) cy=cos(rot[1]) sy=sin(rot[1]) cz=cos(rot[2]) sz=sin(rot[2])`:
 
 ```
 [ cz*cy - sy*sx*sz   cz*sx*sy + sz*cy   -cx*sy ]

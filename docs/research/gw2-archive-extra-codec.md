@@ -101,9 +101,22 @@ unsupported methods. No delta decoder is added.
 * No eager reading of hundreds of thousands of entry headers on DAT open;
   `MftData::uncompressed_size` remains unknown for nonzero extraBytes until
   payload inspection/indexing. The index stores actual decoded size.
-* Linux focused tests: 27 passed, including native DAT and Method 0 suites.
-  No full Windows build or current retail data was available. Run the
-  read-only `tools/inspect_archive_codecs.py --dat ...` census before claiming
-  retail parity. The census counts all MFT rows and samples prefixes, or
-  scans all nonzero-extra prefixes with `--all`. It does not decode or verify
-  CRCs. Compare actual extracted output on the retail archive afterwards.
+* The initial focused Linux run passed 27 tests, including the native
+  DAT and Method 0 suites.
+
+## Windows archive check for v0.6.0
+
+On the 90,016,236,040-byte archive (MFT sequence 14368), `gw2dat_cli info`
+reported matching header, MFT and directory CRCs. The directory had
+1,129,295 slots, including one unused slot. The Release test run with
+the generated structure template passed all 34 archive integration cases.
+
+`tools/inspect_archive_codecs.py` counted 823,642 used ordinary rows.
+Of those, 5,088 had no auxiliary header and 818,554 had an eight-byte
+header. The default sample of 2,048 nonzero headers contained only
+`0x8001` records and Method 0 streams. Two compressed payloads were at
+least as large as the decoded result. Size alone cannot select a codec.
+
+The census reads prefixes. It cannot establish payload integrity, rule
+out uncommon codecs in unsampled rows or establish parity with other
+game builds. Run `--all` for a complete header survey.

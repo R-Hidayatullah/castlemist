@@ -5,14 +5,14 @@ downward only, and CMake enforces it: a layer can only include what its
 `target_link_libraries` gives it.
 
 ```
-app       WinMain, 13 lines                                    (executable)
+app       WinMain                                              (executable)
  +-- ui         window procs, layout, widgets, content browser, dialogs
       +-- render     Direct3D 11: image, model, map scene, gizmo, particles
       |    +-- sim        the GW2 cloth solver and its mesh bridge
       +-- extract    MFT entry -> previewable payload (the format dispatcher)
       |    +-- media      audio (dr_mp3 / stb_vorbis) and Bink video
       |    +-- format     single-format decoders
-      +-- db         the SQLite index reader
+      +-- db         SQLite index, imports and archive comparisons
            +-- core       byte readers, packfile traversal, text, env hooks
                 +-- native  dat/MFT, method-0 codec, ATEX, MODL, granny
 ```
@@ -51,7 +51,7 @@ format in the repository.
 
 ### core
 
-Dependency-free primitives, and therefore the easiest part to test.
+Shared byte readers, content records, bitmap glyphs, NPC data and packfile helpers.
 
 - `castlemist::core::Bytes` — bounds-checked little-endian reads that saturate to zero
   instead of faulting. GW2 blobs are truncated, mis-flagged and full of
@@ -64,15 +64,22 @@ Dependency-free primitives, and therefore the easiest part to test.
   new one, and reading a 64-bit blob as 32-bit yields *zero-length arrays rather
   than an error*. That bug produced 0.0-second animation clips for months.
 - `castlemist::core::to_ansi`, `bytes_to_wide`, `looks_like_text`, `format_mmss`, ...
-- `castlemist::core::env` — the typed `GW2_*` debug hooks, listed in one table so the
-  code and @ref md_docs_2testing "Testing" cannot drift.
+- `castlemist::core::env` — typed `GW2_*` debug hooks. See [testing](testing.md#headless-hooks).
+
+### db
+
+`index_builder.cpp` builds the SQLite index and `index_db.cpp` reads it.
+`api_import.cpp` and `manifest_import.cpp` add public labels and asset groups.
+`npc_browser.cpp` and `update_tracker.cpp` check the archive against the
+index before scanning records on a worker. See [indexing](research/gw2index-tool.md)
+and [snapshot comparison](game-update-tracker.md).
 
 ### format
 
 One decoder per file format, each independent of the others:
 `castlemist::dds`, `castlemist::img` (JPEG via libjpeg-turbo, WebP via libwebp,
 PNG via WIC, stb as the last resort), `castlemist::strs`, `castlemist::skeys`
-(the RC4 string decryptor), `castlemist::chat` (`&[base64]` links),
+(the RC4 string decryptor), `castlemist::chat` (`[&...]` links),
 `castlemist::cmap`, `castlemist::tpl` (the struct template registry).
 
 ### extract
@@ -87,15 +94,17 @@ The dispatcher plus one file per format family, sharing `src/extract/internal.h`
 | `game_shader.cpp` | the game's own bgfx (DXBC) material shaders |
 | `model_preview.cpp` | MODL → `ModelPreview` |
 | `map_scene.cpp` | mapc/area → props, terrain, collision, zones |
-| `pimg_atlas.cpp` | paged-image atlases composited into one preview |
+| `homestead_preview.cpp` | XML and scene placements, validated against map and model references |
+| `terrain.cpp` | chunked heightfields, surface controls and material bindings |
+| `pimg_atlas.cpp`, `pimg_page.cpp` | atlas metadata, page selection, mip decoding and bitmap fallback |
+| `asset_layout.cpp`, `asset_pack.cpp` | versioned packfile layouts and previews |
 | `audio_bank.cpp` | AMSP sound scripts → playable clips |
 | `content_store.cpp` | the cntc `PackContent` datastore |
 | `pf_summary.cpp` | eula, ABIX, text-pack manifests |
 | `cinematic.cpp` | CINP/CSCN subtitles and referenced movies |
 
-Detection order matters: cheap magic checks first, structural packfile checks
-next, and the "looks like text" heuristic last, because it accepts almost
-anything.
+The dispatcher uses indexed metadata when available. Byte signatures,
+packfile structure and text heuristics cover loose files and unindexed entries.
 
 ### render
 
@@ -114,21 +123,25 @@ the layer, declared next to the comments that explain it.
 | `cloth_bridge.cpp` | driving the cloth solver from the displayed mesh |
 | `gizmo.cpp` | the Blender-style transform gizmo and grid |
 | `scene.cpp` | map drawing, picking, the inset preview |
+| `terrain.cpp`, `map_fly.cpp` | streamed surfaces, terrain detail and instanced props |
+| `gw2bgfx_view.cpp` | Game 1:1, character assembly and progressive Native map rendering |
 | `model_renderer.cpp` | the single-model entry point and the orbit camera |
 
 `detail/math.h` is row-major with a **row-vector** convention (`v * M`), matching
 `tools/viewer/gw2viewer.cpp` exactly so that castlemist's own shaders and the game's DXBC
 shaders see byte-identical matrices. Translation lives in the matrix's last row.
 
-`detail/shaders.h` holds every HLSL source string, so a shader can be found and
-diffed without reading pipeline code.
+The optional bgfx surface uses its own device. `detail/native_map_plan.h`
+groups placements by file ID and prioritizes enabled layers as the camera
+moves. [Map scenes](research/gw2-map-scene.md) describes how this differs
+from the static Direct3D preview.
 
 ### ui
 
-`castlemist::ui`, split by area of the window, sharing `src/ui/detail/app_state.h`:
-`theme`, `layout`, `listview_util`, `view_controls`, `audio_ui`, `video_ui`,
-`content_browser`, `preview`, `file_ops`, `chat_link_dialog`, `index_ui`,
-`window_proc`, `application`.
+`castlemist::ui` shares `src/ui/detail/app_state.h`. The main window routes
+previews and file actions. Separate dialogs handle characters, NPCs, AFNT
+and update snapshots. `manifest_browser.cpp` connects group records and
+texture streams to the active archive.
 
 `AppState` is one struct because the window has one selected entry. The header
 also holds the control-id table, which a unit test checks for collisions —
@@ -143,7 +156,10 @@ in this file. The ones most likely to bite:
 - **fileId is not baseId.** A file reference is a `{u16 lo, u16 hi}` pair folded
   back as `0xFF00 * hi + lo - 0xFF00FF`, with both halves `>= 0x100`. A raw
   dword read of the same bytes gives a plausible but wrong id.
-- **GW2 is Z-up.** A map prop's yaw is a rotation about Z.
+- **Asset IDs** identify logical manifest records. Resolve them through
+  [manifest mappings](research/gw2-manifest-coverage.md) before looking up an archive row.
+- A map prop's yaw is a rotation about Z. In map coordinates negative Z
+  points toward the sky.
 - **Textures ship in full/reduced pairs** at consecutive MFT indices, and a
   material may reference *either*. Following the reference literally renders
   armour at half resolution.

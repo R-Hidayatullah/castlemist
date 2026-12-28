@@ -1,6 +1,6 @@
 ---
 name: gw2-bgfx-vendored-version
-description: "Which bgfx GW2 actually vendors — commit a476c5b9, rev 8775, API 128 — and three offsets in the binary that pin it without trusting the SHA string"
+description: "bgfx revision 8775, API 128 and binary layout evidence"
 metadata:
   node_type: memory
   type: project
@@ -37,25 +37,15 @@ mov  [rsp+6A0h+var_658], 80h     ; BGFX_API_VERSION = 128
 lea  rax, bgfx_aVersionBanner    ; "... / Version 1.%d.%d (commit: a476c5b9a42...)"
 ```
 
-> **bgfx 1.128.8775, commit `a476c5b9a42d3779af59a0099d4d222fa8898d36`**
+The banner reports **bgfx 1.128.8775** with version-header SHA
+`a476c5b9a42d3779af59a0099d4d222fa8898d36`. A generated header can lag
+behind Git HEAD. The [reference checkout](gw2-bgfx-reference-checkout.md)
+reproduced that banner at `2529e1ab`. The exact client checkout remains
+uncertain.
 
-```bash
-git clone https://github.com/bkaradzic/bgfx && cd bgfx
-git checkout a476c5b9a42d3779af59a0099d4d222fa8898d36
-```
-
-`src/version.h` is committed in the repo, so after checkout it should read back
-`BGFX_REV_NUMBER 8775` and that same SHA, and `include/bgfx/defines.h` should read
-`BGFX_API_VERSION UINT32_C(128)`. Three numbers, all checkable offline — no guessing.
-
-`bx` and `bimg` are separate repos with no submodule pinning at that commit, so
-date-match them:
-
-```bash
-git -C bgfx show -s --format=%cI a476c5b9a42d3779af59a0099d4d222fa8898d36
-git -C bx   rev-list -n 1 --before="<that date>" master
-git -C bimg rev-list -n 1 --before="<that date>" master
-```
+For building castlemist use the [three pinned source trees](../../external/README.md#optional-bgfx-renderer).
+[Bgfx.cmake](../../cmake/Bgfx.cmake) checks layout and shader fingerprints
+independently of the generated version number.
 
 ## Why this matters more than it sounds
 
@@ -125,10 +115,11 @@ out of `bgfx_p.h` entirely, which is itself a tell that you are on the wrong tre
 Note the case split: lowercase `bgfx_` is vendored upstream API, capitalised `Bgfx*`
 is ArenaNet's wrapper. `tools/ida_restore_symbols.py` carries both prefixes.
 
-## Caveat
+## Reproducing the build
 
-The commit hash is read out of the binary; it has not been resolved against GitHub
-from here. If the checkout fails, rev 8775 brackets it —
-`git rev-list --count HEAD` on master minus 8775 is how far back to walk.
+The [v0.6.0 library list](../../external/README.md#optional-bgfx-renderer)
+records the three Git revisions used for the Windows packages. The bgfx
+tree at `2529e1ab` reports revision 8775, version-header SHA `a476c5b9`
+and API 128.
 
-See also: [[gw2-render-asset-pipeline]], [[gw2-texture-upload]], [[vertex-fvf]].
+See also: [gw2-render-asset-pipeline](gw2-render-asset-pipeline.md), [gw2-texture-upload](gw2-texture-upload.md), [vertex-fvf](vertex-fvf.md).

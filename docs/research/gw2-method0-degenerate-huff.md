@@ -8,11 +8,13 @@ metadata:
   modified: 2026-07-26T04:11:33.017Z
 ---
 
+# Single-symbol Huffman tables in Method 0
+
 > **Addresses in this note are from an older client build and no longer resolve
 > (checked 2026-08-16).** The finding below is correct and was re-confirmed in the
 > current binary; only the `sub_14…` labels rotted. In particular `sub_140D9F8C0` is
 > *not* Method 0 inflate — it is inside a **compressor**. Current map:
-> [[gw2-cmp-img-symbol-map]] (`Cmp_DecompressMethod0` @ `0x140DA27F0`,
+> [gw2-cmp-img-symbol-map](gw2-cmp-img-symbol-map.md) (`Cmp_DecompressMethod0` @ `0x140DA27F0`,
 > `CmpHuff_BuildDecodeTable` @ `0x140DA9730`).
 
 **Root cause of the "huffman decode failed (no matching code)" entries (fixed 2026-07-26).**
@@ -39,4 +41,4 @@ Almost always the **distance** table, usually the last block, on highly repetiti
 
 The header exists in **three copies**, all patched: `castlemist/include/`, `gw2mcp/native/include/` (used by gw2mcp CLI *and* gw2index via `-I $NAT/include`), and `gw2app/gw2_decompress_data.hpp`. Rebuild all three consumers, then force a re-index (`DELETE FROM entries WHERE error!=''` + resumable gw2index run) of both `gw2app/gw2_index.db` and `castlemist/gw2_index.db`.
 
-NB `sub_140D9D720` is Method **1** (delta vs a reference buffer, 3 tables/block + a signed-delta match class), NOT Method 0 — Method 0 inflate is `sub_140D9F8C0` (2 tables per block). See [[castlemist-app]], [[gw2index-tool]], [[gw2mcp-server]].
+NB `sub_140D9D720` is Method **1** (delta vs a reference buffer, 3 tables/block + a signed-delta match class), NOT Method 0 — Method 0 inflate is `sub_140D9F8C0` (2 tables per block). See [castlemist-app](castlemist-app.md), [gw2index-tool](gw2index-tool.md), [gw2mcp-server](gw2mcp-server.md).
