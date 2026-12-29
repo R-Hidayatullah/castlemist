@@ -118,6 +118,8 @@ HMENU build_menu() {
     HMENU view_menu = CreatePopupMenu();
     AppendMenuW(view_menu, MF_POPUP, reinterpret_cast<UINT_PTR>(g_theme_menu), L"&Theme");
 
+    add_display_menus(view_menu);
+
     HMENU menu_bar = CreateMenu();
     AppendMenuW(menu_bar, MF_POPUP, reinterpret_cast<UINT_PTR>(g_file_menu), L"&File");
     AppendMenuW(menu_bar, MF_POPUP, reinterpret_cast<UINT_PTR>(view_menu), L"&View");
@@ -1082,10 +1084,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             0,0,0,0, hwnd, reinterpret_cast<HMENU>(ID_REPORT_OPEN), g_hinstance, nullptr);
         g_app->hwnd_scene_timeline = CreateWindowW(WC_BUTTONW, L"Timeline", WS_CHILD | WS_TABSTOP,
             0,0,0,0, hwnd, reinterpret_cast<HMENU>(ID_SCENE_TIMELINE), g_hinstance, nullptr);
-        g_app->hwnd_text_preview = CreateWindowExW(
-            WS_EX_CLIENTEDGE, L"EDIT", L"",
-            WS_CHILD | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY | ES_NOHIDESEL | ES_AUTOVSCROLL | ES_AUTOHSCROLL, 0, 0,
-            0, 0, hwnd, nullptr, g_hinstance, nullptr);
+        create_text_preview(hwnd);
         // cntc content browser = three sortable report-view tables:
         //   Types (name | count) | Entries (id | assets)   -- side by side, top
         //   Assets (# | fileId | kind)                     -- stacked below them
@@ -1126,18 +1125,6 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         lv_add_col(g_app->hwnd_strs_list, 2, L"Encoding", 130);
         lv_add_col(g_app->hwnd_strs_list, 3, L"Bytes", 60);
         lv_add_col(g_app->hwnd_strs_list, 4, L"Text", 900);
-        {
-            static HFONT text_font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                                                  OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-                                                  FIXED_PITCH | FF_MODERN, L"Consolas");
-            SendMessageW(g_app->hwnd_text_preview, WM_SETFONT, reinterpret_cast<WPARAM>(text_font), TRUE);
-            SendMessageW(g_app->hwnd_text_preview, EM_SETLIMITTEXT, 0, 0);
-            SendMessageW(g_app->hwnd_content_list, WM_SETFONT, reinterpret_cast<WPARAM>(text_font), TRUE);
-            SendMessageW(g_app->hwnd_content_child, WM_SETFONT, reinterpret_cast<WPARAM>(text_font), TRUE);
-            SendMessageW(g_app->hwnd_content_asset_list, WM_SETFONT, reinterpret_cast<WPARAM>(text_font), TRUE);
-            SendMessageW(g_app->hwnd_strs_list, WM_SETFONT, reinterpret_cast<WPARAM>(text_font), TRUE);
-        }
-
         g_app->hwnd_hex_before = castlemist::hex::create(hwnd, g_hinstance, ID_HEX_BEFORE, 0, 0, 0, 0);
         g_app->hwnd_hex_after = castlemist::hex::create(hwnd, g_hinstance, ID_HEX_AFTER, 0, 0, 0, 0);
 
@@ -1199,27 +1186,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             CreateWindowExW(0, PROGRESS_CLASSW, L"", WS_CHILD | PBS_MARQUEE, 0, 0, 0, 0, hwnd,
                              reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_PROGRESS)), g_hinstance, nullptr);
 
-        if (!castlemist::gfx::initialize(g_app->hwnd_preview)) {
-            MessageBoxW(hwnd, L"Failed to initialize Direct3D 11. Image preview will be unavailable.",
-                        L"castlemist", MB_ICONWARNING);
-        }
-        if (!castlemist::render::initialize(g_app->hwnd_model)) {
-            MessageBoxW(hwnd, L"Failed to initialize Direct3D 11 for the model viewer. 3D preview will be unavailable.",
-                        L"castlemist", MB_ICONWARNING);
-        }
-        // The struct template (gw2_packfile.json) is no longer auto-loaded here:
-        // it's a multi-megabyte JSON parse that used to run synchronously on
-        // every startup whether or not the user ever opens the Structure tab or
-        // a model/map entry. It's now loaded lazily, on the first entry/panel
-        // that actually needs it, via castlemist::tpl::get_or_auto_load() --
-        // see populate_struct_tree() and entry_extractor.cpp. File -> Load
-        // Struct JSON... (do_load_template) still loads it eagerly on demand.
+        // Graphics devices are created on first use by the relevant preview.
         try_autoload_keys();
-        // NB: the gw2_index.db auto-load runs from WinMain after the window is shown
-        // (not here) -- it loads the .dat MFT synchronously and must not run inside
-        // WM_CREATE, where an exception would abort window creation.
-
-        // Apply the modern Segoe UI shell font to every control at once.
         ensure_ui_fonts();
         EnumChildWindows(hwnd, apply_font_cb, reinterpret_cast<LPARAM>(g_ui_font));
         return 0;
@@ -1228,6 +1196,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         HDC dc = reinterpret_cast<HDC>(wparam);
         HWND ctl = reinterpret_cast<HWND>(lparam);
         SetBkMode(dc, OPAQUE);
+        if (g_app && ctl == g_app->hwnd_text_preview)
+            return reinterpret_cast<LRESULT>(text_preview_colors(dc));
         if (g_app && ctl == g_app->hwnd_gizmo_readout) {
             SetTextColor(dc, kColText);
             SetBkColor(dc, kColCard);
@@ -1244,6 +1214,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
     }
     case WM_CTLCOLOREDIT: {
         HDC dc = reinterpret_cast<HDC>(wparam);
+        if (g_app && reinterpret_cast<HWND>(lparam) == g_app->hwnd_text_preview)
+            return reinterpret_cast<LRESULT>(text_preview_colors(dc));
         SetTextColor(dc, kColText);
         SetBkColor(dc, kColPanel);
         return reinterpret_cast<LRESULT>(theme_brush(kColPanel));
@@ -1454,6 +1426,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         return 0;
     }
     case WM_COMMAND:
+        if (LOWORD(wparam) >= ID_TEXT_WRAP && LOWORD(wparam) <= ID_UI_AUTOLOAD &&
+            display_command(LOWORD(wparam))) return 0;
         if (manifest_command(wparam)) return 0;
         switch (LOWORD(wparam)) {
         case ID_FILE_OPEN:
@@ -1950,6 +1924,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         }
         break;
     case WM_TIMER:
+        if (wparam == TIMER_STARTUP) { poll_startup(hwnd); return 0; }
         if (wparam == TIMER_FLY) {
             if (!fly_view_active()) { update_fly_timer(); return 0; }
             // Integrate movement against the real elapsed time rather than the
@@ -2010,6 +1985,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         }
         return 0;
     case WM_DESTROY:
+        KillTimer(hwnd, TIMER_STARTUP);
         close_npc_browser();
         close_update_tracker();
         if (g_app && g_app->character_dialog) DestroyWindow(g_app->character_dialog);

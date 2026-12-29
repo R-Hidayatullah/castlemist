@@ -25,7 +25,10 @@ void render_content_sub() {
     castlemist::gfx::clear_texture();
     castlemist::render::clear_model();
     castlemist::texpanel::set_model(g_app->hwnd_tex_info, nullptr);
-    if (e.pimg) {
+    if (!ensure_preview_device(e.kind)) {
+        e.kind = PreviewKind::Text;
+        SetWindowTextW(g_app->hwnd_text_preview, L"Could not initialize Direct3D for this preview.");
+    } else if (e.pimg) {
         show_pimg_preview(e);
     } else if (e.is_image && !e.preview_pixels.empty()) {
         castlemist::gfx::set_texture(e.preview_dxgi_format, e.preview_width, e.preview_height,

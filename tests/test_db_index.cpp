@@ -11,6 +11,7 @@
 #include "test_framework.h"
 
 #include "castlemist/db/index_db.h"
+#include "castlemist/db/browser_index.h"
 #include "castlemist/db/api_import.h"
 
 #include "sqlite3.h"
@@ -212,6 +213,7 @@ CM_TEST(index_db, archive_names_show_in_the_list_and_search_without_overriding_t
     CHECK_EQ(homestead.decorations.size(), 1u);
     CHECK_EQ(homestead.decorations.at(15).front().baseId, 100u);
     auto catalog = load_api_catalog();
+    CHECK(read_browser_data(index.wpath()).api.labels == catalog.labels);
     CHECK(catalog.labels.at(100) == L"Grove [cntc]");
     CHECK(catalog.labels.at(101) == L"shimmer [material]");
     CHECK(catalog.names.at(ApiCatalog::key(66, 12)) == L"Grove");
@@ -232,6 +234,7 @@ CM_TEST(index_db, archive_names_show_in_the_list_and_search_without_overriding_t
     )");
     CHECK(open(index.wpath(), err));
     CHECK(load_api_catalog().labels.at(100) == L"Live name");
+    CHECK(read_browser_data(index.wpath()).api.labels.at(100) == L"Live name");
     filter.api_name = L"leaf";
     CHECK(results() == std::vector<uint32_t>{100});
     filter.api_name = L"Live";
@@ -447,6 +450,30 @@ CM_TEST(index_db, lookup_returns_sizes_flags_and_chunks) {
     CHECK_FALSE(castlemist::db::lookup(4242).found);
 }
 
+CM_TEST(index_db, browser_data_handles_dense_and_sparse_ids_without_changing_the_open_index) {
+    using namespace castlemist::db;
+    TempDb primary("primary"), other("browser");
+    primary.exec(kSchema);
+    other.exec(kSchema);
+    other.exec("UPDATE entries SET base_id=1 WHERE base_id=100;"
+               "UPDATE entries SET base_id=4000000000,uncompressed_size=5000000000 WHERE base_id=103;");
+    std::string err;
+    CHECK(open(primary.wpath(), err));
+    const auto data = read_browser_data(other.wpath());
+    const auto& index = data.index;
+    CHECK_EQ(index.count, size_t{4});
+    CHECK_EQ(index.types.size(), size_t{2});
+    CHECK_EQ(index.containers.size(), size_t{3});
+    CHECK_EQ(index.lookup(1).size, 4000ull);
+    CHECK(index.containers.at(index.lookup(1).container) == "MODL");
+    CHECK_EQ(index.lookup(4000000000u).size, 5000000000ull);
+    CHECK(index.types.at(index.lookup(4000000000u).type) == "texture");
+    CHECK(index.lookup(4000000000u).container == UINT16_MAX);
+    CHECK(index.lookup(100).type == UINT16_MAX);
+    CHECK(lookup(100).found);
+    CHECK_FALSE(lookup(1).found);
+}
+
 CM_TEST(index_db, streams_the_metadata_and_size_maps) {
     TempDb db("maps");
     db.exec(kSchema);
@@ -480,6 +507,7 @@ INSERT INTO entries VALUES (7,'texture','ATEX','','ATEX',10,9,777,8,1);
     std::string err;
     CHECK(castlemist::db::open(db.wpath(), err));
     CHECK_EQ(castlemist::db::lookup(7).size_final, 777LL);
+    CHECK_EQ(castlemist::db::read_browser_data(db.wpath()).index.lookup(7).size, 777ull);
 
     long long total = 0;
     castlemist::db::load_size_map([&](uint32_t, long long size) { total += size; });

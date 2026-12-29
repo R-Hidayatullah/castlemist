@@ -127,12 +127,10 @@ std::wstring kind_for(uint32_t base, bool indexed) {
         return language_pack_absent(browser.languages, browser.group_id) ? L"Not installed" : L"Missing";
     }
     if (indexed) {
-        auto it = g_app->index_meta.find(base);
-        if (it != g_app->index_meta.end()) {
-            const auto type = it->second >> 16, container = it->second & 0xffff;
-            if (container < g_app->idx_cont_names.size()) return core::from_ascii(g_app->idx_cont_names[container]);
-            if (type < g_app->idx_type_names.size()) return core::from_ascii(g_app->idx_type_names[type]);
-        }
+        const auto& index = g_app->index;
+        const auto row = index.lookup(base);
+        if (row.container < index.containers.size()) return core::from_ascii(index.containers[row.container]);
+        if (row.type < index.types.size()) return core::from_ascii(index.types[row.type]);
     }
     return L"Unindexed";
 }

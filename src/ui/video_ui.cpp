@@ -277,6 +277,7 @@ std::wstring start_cinp_video(int index) {
     SetWindowTextW(g_app->hwnd_status_label, s);
     UpdateWindow(g_app->hwnd_status_label);
 
+    if (!ensure_preview_device(PreviewKind::Video)) { SetCursor(prev); return L"Direct3D unavailable"; }
     stop_video_stream();
     g_app->cinp_video_bytes = load_video_by_fileid(g_app->data_gw2.file_info.file_path, ids[index]);
     SetCursor(prev);

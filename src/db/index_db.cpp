@@ -1,4 +1,5 @@
 #include "castlemist/db/index_db.h"
+#include "castlemist/db/browser_index.h"
 
 #include "sqlite3.h"
 
@@ -34,12 +35,12 @@ constexpr const char* archive_labels = R"(
     FROM recovered.hints WHERE material_names <> ''
 )";
 
-bool attach_archive_names(const std::filesystem::path& index) {
+bool attach_archive_names(sqlite3* connection, const std::filesystem::path& index) {
     auto path = index.parent_path() / L"gw2_names.db";
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) return false;
     sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(g_db, "ATTACH DATABASE ? AS recovered", -1, &st, nullptr) != SQLITE_OK)
+    if (sqlite3_prepare_v2(connection, "ATTACH DATABASE ? AS recovered", -1, &st, nullptr) != SQLITE_OK)
         return false;
     sqlite3_bind_text16(st, 1, path.c_str(), -1, SQLITE_TRANSIENT);
     bool attached = sqlite3_step(st) == SQLITE_DONE;
@@ -54,23 +55,23 @@ bool attach_archive_names(const std::filesystem::path& index) {
               ON m.key=r.key AND m.value=r.value
             WHERE m.key IN ('dat_path','dat_size','mft_entries')
         ) AND EXISTS (SELECT 1 FROM ()") + archive_labels + "))";
-    bool ok = sqlite3_prepare_v2(g_db, check.c_str(), -1, &st, nullptr) == SQLITE_OK &&
+    bool ok = sqlite3_prepare_v2(connection, check.c_str(), -1, &st, nullptr) == SQLITE_OK &&
               sqlite3_step(st) == SQLITE_ROW;
     sqlite3_finalize(st);
-    if (!ok) sqlite3_exec(g_db, "DETACH DATABASE recovered", nullptr, nullptr, nullptr);
+    if (!ok) sqlite3_exec(connection, "DETACH DATABASE recovered", nullptr, nullptr, nullptr);
     return ok;
 }
 
 // Name of the decompressed-size column to read for this DB.
 const char* usize_col() { return g_has_usize_col ? "uncompressed_size" : "size_final"; }
 
-bool table_has_column(const char* table, const char* column) {
-    if (!g_db) return false;
+bool table_has_column(const char* table, const char* column, sqlite3* connection = g_db) {
+    if (!connection) return false;
     char sql[128];
     std::snprintf(sql, sizeof sql, "PRAGMA table_info(%s)", table);
     sqlite3_stmt* st = nullptr;
     bool found = false;
-    if (sqlite3_prepare_v2(g_db, sql, -1, &st, nullptr) == SQLITE_OK) {
+    if (sqlite3_prepare_v2(connection, sql, -1, &st, nullptr) == SQLITE_OK) {
         while (!found && sqlite3_step(st) == SQLITE_ROW) {
             const unsigned char* nm = sqlite3_column_text(st, 1); // 1 = column name
             if (nm && std::strcmp(reinterpret_cast<const char*>(nm), column) == 0) found = true;
@@ -87,9 +88,9 @@ const char* col_text(sqlite3_stmt* st, int i) {
 
 // Use one expression for the list, details and searches. Older dumps may
 // lack the profession qualifiers, the image roles, or both.
-std::string api_label(bool roles) {
+std::string api_label(bool roles, sqlite3* connection = g_db) {
     std::string sql = "o.name";
-    if (table_has_column("api_objects", "name_suffix")) sql += " || o.name_suffix";
+    if (table_has_column("api_objects", "name_suffix", connection)) sql += " || o.name_suffix";
     if (roles) sql += " || CASE WHEN a.role<>'' THEN ' [' || a.role || ']' ELSE '' END";
     return sql;
 }
@@ -127,7 +128,7 @@ bool open(const std::wstring& db_path, std::string& err) {
     if (!ok) { err = "not a gw2index database (no 'entries' table)"; close(); return false; }
     g_path = db_path;
     g_has_usize_col = table_has_column("entries", "uncompressed_size");
-    g_archive_names = attach_archive_names(db_path);
+    g_archive_names = attach_archive_names(g_db, db_path);
     return true;
 }
 
@@ -189,22 +190,22 @@ HomesteadAssets homestead_assets(uint32_t mapId) {
     return out;
 }
 
-ApiCatalog load_api_catalog() {
+static ApiCatalog read_catalog(sqlite3* connection, bool recovered) {
     ApiCatalog catalog;
-    if (!g_db) return catalog;
+    if (!connection) return catalog;
     sqlite3_stmt* st = nullptr;
     // A single pass for all MFT and cntc rows. Prefer a wardrobe name to one
     // of the many items which may share the model or icon.
-    const bool roles = table_has_column("api_assets", "role");
+    const bool roles = table_has_column("api_assets", "role", connection);
     std::string sql = R"(
         SELECT o.type,o.data_id,o.name,f.base_id,f.file_id,
             e.container='MODL' AND EXISTS (SELECT 1 FROM chunks c
                 WHERE c.base_id=f.base_id AND c.fourcc='GEOM'),
     )";
     sql += roles ? "a.role" : "''";
-    sql += table_has_column("api_objects", "equipment_kind") ? ",o.equipment_kind" : ",''";
-    sql += table_has_column("api_objects", "skin_id") ? ",o.skin_id" : ",0";
-    sql += "," + api_label(roles);
+    sql += table_has_column("api_objects", "equipment_kind", connection) ? ",o.equipment_kind" : ",''";
+    sql += table_has_column("api_objects", "skin_id", connection) ? ",o.skin_id" : ",0";
+    sql += "," + api_label(roles, connection);
     sql += R"(
         FROM api_objects o LEFT JOIN api_assets a USING(type,data_id)
         LEFT JOIN file_ids f USING(file_id) LEFT JOIN entries e USING(base_id)
@@ -212,7 +213,7 @@ ApiCatalog load_api_catalog() {
     )";
     if (roles) sql += "CASE WHEN a.role LIKE '%.%' THEN 2 WHEN a.role<>'' THEN 0 ELSE 1 END,";
     sql += "o.type=66 DESC,o.type,o.data_id,7";
-    if (sqlite3_prepare_v2(g_db, sql.c_str(), -1, &st, nullptr) == SQLITE_OK) {
+    if (sqlite3_prepare_v2(connection, sql.c_str(), -1, &st, nullptr) == SQLITE_OK) {
         while (sqlite3_step(st) == SQLITE_ROW) {
             bool content = sqlite3_column_type(st, 0) == SQLITE_INTEGER;
             auto type = content ? uint32_t(sqlite3_column_int64(st, 0)) : 0;
@@ -240,10 +241,10 @@ ApiCatalog load_api_catalog() {
         }
     }
     sqlite3_finalize(st);
-    if (g_archive_names) {
+    if (recovered) {
         sql = std::string("SELECT base_id,name,source,type,data_id FROM (") + archive_labels +
               ") ORDER BY priority,type,data_id,name";
-        if (sqlite3_prepare_v2(g_db, sql.c_str(), -1, &st, nullptr) == SQLITE_OK) {
+        if (sqlite3_prepare_v2(connection, sql.c_str(), -1, &st, nullptr) == SQLITE_OK) {
             while (sqlite3_step(st) == SQLITE_ROW) {
                 auto base = uint32_t(sqlite3_column_int64(st, 0));
                 auto name = static_cast<const wchar_t*>(sqlite3_column_text16(st, 1));
@@ -260,6 +261,65 @@ ApiCatalog load_api_catalog() {
         sqlite3_finalize(st);
     }
     return catalog;
+}
+
+ApiCatalog load_api_catalog() {
+    return read_catalog(g_db, g_archive_names);
+}
+
+BrowserData read_browser_data(const std::wstring& path) {
+    const auto utf8 = std::filesystem::path(path).u8string();
+    sqlite3* connection = nullptr;
+    const int rc = sqlite3_open_v2(reinterpret_cast<const char*>(utf8.c_str()), &connection,
+                                   SQLITE_OPEN_READONLY, nullptr);
+    std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(connection, sqlite3_close);
+    if (rc != SQLITE_OK) throw std::runtime_error("Unable to read browser index");
+    sqlite3_exec(connection, "PRAGMA query_only=1; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-32768;",
+                 nullptr, nullptr, nullptr);
+    const bool recovered = attach_archive_names(connection, path);
+    auto prepare = [&](const char* sql) {
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(connection, sql, -1, &st, nullptr) != SQLITE_OK)
+            throw std::runtime_error(sqlite3_errmsg(connection));
+        return std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>(st, sqlite3_finalize);
+    };
+    BrowserData data;
+    auto& index = data.index;
+    {
+        auto count = prepare("SELECT count(*) FROM entries");
+        if (sqlite3_step(count.get()) != SQLITE_ROW) throw std::runtime_error(sqlite3_errmsg(connection));
+        index.rows.resize(size_t(sqlite3_column_int64(count.get(), 0)) + 1);
+    }
+    // One scan supplies both list columns, the byte count and the available
+    // filter choices. Sorting the choices later leaves their row IDs stable.
+    const char* size = table_has_column("entries", "uncompressed_size", connection) ? "uncompressed_size" :
+                       table_has_column("entries", "size_final", connection) ? "size_final" : "0";
+    const std::string query = std::string("SELECT base_id,type,container,") + size + " FROM entries";
+    auto statement = prepare(query.c_str());
+    std::unordered_map<std::string, uint16_t> types, containers;
+    auto intern = [](auto& ids, auto& names, const char* name) -> uint16_t {
+        if (!*name) return UINT16_MAX;
+        if (auto it = ids.find(name); it != ids.end()) return it->second;
+        if (names.size() >= UINT16_MAX) return UINT16_MAX;
+        const auto id = uint16_t(names.size());
+        names.emplace_back(name);
+        ids.emplace(names.back(), id);
+        return id;
+    };
+    auto* st = statement.get();
+    int result;
+    while ((result = sqlite3_step(st)) == SQLITE_ROW) {
+        const auto base = uint32_t(sqlite3_column_int64(st, 0));
+        auto& row = base < index.rows.size() ? index.rows[base] : index.extra[base];
+        row.type = intern(types, index.types, col_text(st, 1));
+        row.container = intern(containers, index.containers, col_text(st, 2));
+        const auto bytes = sqlite3_column_int64(st, 3);
+        if (bytes > 0) row.size = uint64_t(bytes);
+        ++index.count;
+    }
+    if (result != SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(connection));
+    data.api = read_catalog(connection, recovered);
+    return data;
 }
 
 static std::wstring references(uint32_t base_id, const char* sql) {

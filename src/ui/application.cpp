@@ -1,14 +1,9 @@
 /// @file
 /// @brief Application startup: window classes, the main window, and the message loop.
 ///
-/// The startup order here is load-bearing:
-///  1. The Common-Controls v6 activation context must be in force *before*
-///     InitCommonControlsEx, or every control falls back to the Windows 95 look.
-///  2. Direct3D initialisation happens per surface, from each surface's WM_CREATE.
-///  3. The auto-loaders (struct template, string keys, index DB) run after the
-///     window exists and immediately before the message loop -- never from
-///     WM_CREATE, where a thrown exception aborts window creation and the
-///     process exits silently after ~2 seconds with no window and no WER event.
+/// Load display preferences before creating controls. The default index and
+/// archive load independently once the window exists. Explicit command-line
+/// requests still run in order so a map or base ID uses the intended archive.
 
 #include "detail/app_state.h"
 
@@ -108,6 +103,7 @@ int run(HINSTANCE hInstance, int cmd_show) {
     // taken from the palette, so the very first paint is already themed and
     // the window never flashes light before switching to dark.
     load_theme_preference();
+    load_display_settings();
     ensure_ui_fonts();
 
     INITCOMMONCONTROLSEX icc{sizeof(INITCOMMONCONTROLSEX),
@@ -200,7 +196,7 @@ int run(HINSTANCE hInstance, int cmd_show) {
             g_app->dat_loaded = true;
             uint32_t idx = static_cast<uint32_t>(atoi(sc));
             ExtractedEntry e = extract_entry(g_app->data_gw2, idx);
-            if (e.model) {
+            if (e.model && ensure_preview_device(PreviewKind::Map)) {
                 std::vector<ModelPreview> models{*e.model};
                 std::vector<castlemist::render::SceneInstance> insts;
                 float step = e.model->radius * 2.6f;
@@ -745,20 +741,15 @@ int run(HINSTANCE hInstance, int cmd_show) {
         }
     }
 
-    // Best-effort: open the index under dumps/index/ so the browser comes up
-    // already indexed against the latest Gw2.dat build (File > Open Index DB
-    // overrides). Runs here -- after the window is shown and past the headless
-    // GW2_* self-test hooks (which return early) -- rather than in WM_CREATE, so
-    // its synchronous .dat MFT load can't abort window creation and doesn't
-    // interfere with the debug hooks. Exceptions are contained.
     try {
-        if (!db::is_open()) try_autoload_index(hwnd);
+        if (auto_open_index() && !db::is_open()) try_autoload_index(hwnd, true);
     } catch (const std::exception&) {
-        // Fall back to manual File > Open Index DB; the app still runs.
+        SetWindowTextW(g_app->hwnd_status_label, L"Automatic index loading failed. Use File > Open Index DB.");
     }
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (g_app && display_shortcut(msg)) continue;
         if (g_app && msg.hwnd == g_app->hwnd_report_query && msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) {
             search_preview(false);
             continue;
@@ -770,6 +761,7 @@ int run(HINSTANCE hInstance, int cmd_show) {
             DispatchMessageW(&msg);
         }
     }
+    release_display_fonts();
     return static_cast<int>(msg.wParam);
 }
 

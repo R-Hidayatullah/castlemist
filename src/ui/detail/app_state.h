@@ -24,6 +24,7 @@
 #include "castlemist/ui/theme.h"
 
 #include "castlemist/db/index_db.h"
+#include "castlemist/db/browser_index.h"
 #include "castlemist/extract/entry_extractor.h"
 #include "castlemist/format/chat_link.h"
 #include "castlemist/format/content_map.h"
@@ -52,11 +53,11 @@ constexpr wchar_t kModelClassName[] = L"Gw2ModelSurface";
 constexpr wchar_t kBgfxClassName[] = L"Gw2BgfxSurface";
 
 constexpr int kSplitterThickness = 5;
-constexpr int kSearchBarHeight = 118;  // id row + Type/Container row + Content row
+inline int kSearchBarHeight = 118;  // id row + Type/Container row + Content row
 constexpr int kMinPaneSize = 80;
-constexpr int kTabHeight = 26;
-constexpr int kToolbarHeight = 28;
-constexpr int kStatusBarHeight = 26;
+inline int kTabHeight = 26;
+inline int kToolbarHeight = 28;
+inline int kStatusBarHeight = 26;
 
 constexpr UINT_PTR ID_FILE_OPEN = 1001;
 constexpr UINT_PTR ID_FILE_EXPORT_COMPRESSED = 1002;
@@ -263,6 +264,13 @@ constexpr UINT_PTR ID_AUDIO_SOURCE = 2160;
 constexpr UINT_PTR ID_REPORT_FIND = 2161;
 constexpr UINT_PTR ID_REPORT_OPEN = 2162;
 constexpr UINT_PTR ID_SCENE_TIMELINE = 2163;
+constexpr UINT_PTR ID_TEXT_WRAP = 2170, ID_TEXT_SMALLER = 2171, ID_TEXT_LARGER = 2172, ID_TEXT_OPTIONS = 2173;
+constexpr UINT_PTR ID_TEXT_FONT = 2174, ID_TEXT_NORMAL = 2175, ID_TEXT_RESET = 2176;
+constexpr UINT_PTR ID_TEXT_LEFT = 2177, ID_TEXT_CENTER = 2178, ID_TEXT_RIGHT = 2179;
+constexpr UINT_PTR ID_TEXT_AUTO = 2180, ID_TEXT_LIGHT = 2181, ID_TEXT_DARK = 2182;
+constexpr UINT_PTR ID_TEXT_TABS2 = 2183, ID_TEXT_TABS4 = 2184, ID_TEXT_TABS8 = 2185;
+constexpr UINT_PTR ID_UI_FONT = 2186, ID_UI_RESET = 2187, ID_UI_AUTOLOAD = 2188;
+constexpr UINT_PTR TIMER_STARTUP = 5;
 constexpr UINT_PTR TIMER_ANIM = 1;
 /// ~60 Hz pump for the fly view: integrates WASD movement and repaints. Runs
 /// only while the fly view owns the surface.
@@ -313,18 +321,11 @@ struct AppState {
     uint32_t current_mft_index = 0;
     bool dat_loaded = false;
 
-    // Index-DB navigation (Stage 2). When an index is loaded, the list gains
-    // Type/Container columns + filters. index_meta maps base_id -> interned
-    // (typeIdx<<16 | contIdx) so 800k rows cost ~3MB, not per-cell SQL.
+    // List columns use the index snapshot without per-cell SQL.
     bool index_loaded = false;
     castlemist::db::ApiCatalog api;
-    std::vector<std::string> idx_type_names, idx_cont_names;
-    std::unordered_map<uint32_t, uint32_t> index_meta;
-    // Real decompressed size per base_id, straight from the index. base_ids are
-    // dense (1..N with density 1.000 on a retail dat), so a flat array indexed by
-    // base_id is both the smallest and fastest choice (~6MB for 808k entries) --
-    // the list asks for this on every visible-row repaint.
-    std::vector<uint64_t> index_usize;
+    castlemist::db::BrowserIndex index;
+    bool image_initialized = false, model_initialized = false;
     bool has_loaded_entry = false; // current_entry reflects a *completed* extraction, safe to export
 
     // Bumped on every new selection (and on opening a new archive); a
@@ -348,6 +349,7 @@ struct AppState {
     HWND hwnd_preview = nullptr;      // image D3D surface (gw2gfx)
     HWND hwnd_model = nullptr;        // model D3D surface (gw2m3d)
     HWND hwnd_text_preview = nullptr; // text read-only edit
+    HWND hwnd_wrap = nullptr, hwnd_smaller = nullptr, hwnd_larger = nullptr, hwnd_text_options = nullptr;
     HWND hwnd_report_query = nullptr, hwnd_report_find = nullptr, hwnd_report_open = nullptr;
     HWND hwnd_scene_timeline = nullptr, hwnd_audio_source = nullptr;
     bool scene_timeline = false;
@@ -574,6 +576,15 @@ inline HFONT g_ui_font_bold = nullptr;
 /// @brief Put the radio mark on the entry matching g_theme_mode.
 void sync_theme_menu();
 void ensure_ui_fonts();
+void load_display_settings();
+void release_display_fonts();
+void add_display_menus(HMENU view);
+void create_text_preview(HWND parent);
+bool display_command(UINT id);
+bool display_shortcut(const MSG& message);
+HBRUSH text_preview_colors(HDC dc);
+bool auto_open_index();
+bool ensure_preview_device(PreviewKind kind);
 BOOL CALLBACK apply_font_cb(HWND child, LPARAM font);
 
 // ---- listview_util.cpp -- report-view ListView helpers
@@ -679,6 +690,7 @@ void do_open_homestead(HWND hwnd);
 
 // ---- file_ops.cpp -- open, export, load template/keys, search and filters
 bool load_dat_path(HWND hwnd, const wchar_t* path);
+void install_archive(HWND hwnd, const wchar_t* path, Gw2Dat&& fresh);
 void do_open_file(HWND hwnd);
 void do_load_template(HWND hwnd);
 void load_keys_from(const std::wstring& csv_path);
@@ -718,7 +730,8 @@ void open_afnt_preview(HWND owner);
 // ---- index_ui.cpp -- opening a gw2index SQLite and wiring its filters
 void finish_open_index(HWND hwnd, bool silent);
 void do_open_index(HWND hwnd);
-void try_autoload_index(HWND hwnd);
+void try_autoload_index(HWND hwnd, bool background = false);
+void poll_startup(HWND hwnd);
 
 
 // ---- update_tracker_dialog.cpp -- compare saved DAT/cntc snapshots

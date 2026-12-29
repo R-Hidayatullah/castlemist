@@ -4,7 +4,7 @@
 #include <commctrl.h>
 #include <cwchar>
 #include <string>
-#include <unordered_map>
+#include <vector>
 
 namespace castlemist::mft {
 
@@ -14,7 +14,7 @@ constexpr int kColumnCount = 10;
 
 struct MftListState {
     Gw2Dat* data_gw2 = nullptr;
-    std::unordered_map<uint32_t, size_t> base_id_to_index;
+    std::vector<uint32_t> base_id_to_index;
     std::vector<size_t> display_order; // indices into mft_base_id_data_list, in the order shown
     int sort_column = -1;              // -1 == natural (archive) order
     bool sort_ascending = true;
@@ -232,11 +232,12 @@ void set_source(HWND listview, Gw2Dat& data_gw2) {
     state->sort_column = -1;
     state->sort_ascending = true;
 
-    state->base_id_to_index.clear();
-    state->base_id_to_index.reserve(data_gw2.mft_base_id_data_list.size());
+    // The archive reader validates every base ID against the MFT.
+    state->base_id_to_index.assign(data_gw2.mft_data_list.size() + 1, UINT32_MAX);
     state->display_order.resize(data_gw2.mft_base_id_data_list.size());
     for (size_t i = 0; i < data_gw2.mft_base_id_data_list.size(); i++) {
-        state->base_id_to_index[data_gw2.mft_base_id_data_list[i].base_id] = i;
+        const auto base = data_gw2.mft_base_id_data_list[i].base_id;
+        if (base < state->base_id_to_index.size()) state->base_id_to_index[base] = uint32_t(i);
         state->display_order[i] = i;
     }
 
@@ -281,10 +282,8 @@ static void update_filter(HWND listview, const std::vector<uint32_t>& base_ids, 
         state->display_order.clear();
         state->display_order.reserve(base_ids.size());
         for (uint32_t id : base_ids) {
-            auto it = state->base_id_to_index.find(id);
-            if (it != state->base_id_to_index.end()) {
-                state->display_order.push_back(it->second);
-            }
+            if (id < state->base_id_to_index.size() && state->base_id_to_index[id] != UINT32_MAX)
+                state->display_order.push_back(state->base_id_to_index[id]);
         }
     }
 

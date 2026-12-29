@@ -20,6 +20,8 @@ void layout_children(int client_w, int client_h) {
     // Reserve the bottom status strip (loading label + progress bar) out of
     // the height every other pane gets to use.
     const int usable_h = std::max(0, client_h - kStatusBarHeight);
+    const int buttonH = kToolbarHeight - 6;
+    const int extra = buttonH - 22;
 
     int list_w = std::clamp(static_cast<int>(client_w * g_app->list_width_ratio), kMinPaneSize,
                              std::max(kMinPaneSize, client_w - 2 * kMinPaneSize - 2 * kSplitterThickness));
@@ -28,17 +30,17 @@ void layout_children(int client_w, int client_h) {
     int middle_w = std::max(kMinPaneSize, client_w - list_w - info_w - 2 * kSplitterThickness);
 
     // Left column: search bar + list.
-    MoveWindow(g_app->hwnd_search_edit, 6, 6, std::max(0, list_w - 12), 22, TRUE);
-    MoveWindow(g_app->hwnd_search_fileid_check, 6, 32, std::max(0, list_w - 12 - 130), 22, TRUE);
-    MoveWindow(g_app->hwnd_search_button, std::max(6, list_w - 122), 32, 55, 22, TRUE);
-    MoveWindow(g_app->hwnd_clear_button, std::max(6, list_w - 63), 32, 55, 22, TRUE);
+    MoveWindow(g_app->hwnd_search_edit, 6, 6, std::max(0, list_w - 12), buttonH, TRUE);
+    MoveWindow(g_app->hwnd_search_fileid_check, 6, 32 + extra, std::max(0, list_w - 142 - 4*extra), buttonH, TRUE);
+    MoveWindow(g_app->hwnd_search_button, std::max(6, list_w - 122 - 4*extra), 32 + extra, 55 + 2*extra, buttonH, TRUE);
+    MoveWindow(g_app->hwnd_clear_button, std::max(6, list_w - 63 - 2*extra), 32 + extra, 55 + 2*extra, buttonH, TRUE);
     // Filter combos (index mode): Type | Container share a row; Content gets its
     // own below, because its entries are sentences rather than fourccs.
     {
         int cw = std::max(40, (list_w - 12 - 6) / 2);
-        MoveWindow(g_app->hwnd_filter_type, 6, 60, cw, 200, TRUE);
-        MoveWindow(g_app->hwnd_filter_container, 6 + cw + 6, 60, cw, 200, TRUE);
-        MoveWindow(g_app->hwnd_filter_content, 6, 86, std::max(40, list_w - 12), 260, TRUE);
+        MoveWindow(g_app->hwnd_filter_type, 6, 60 + 2*extra, cw, 200 + extra, TRUE);
+        MoveWindow(g_app->hwnd_filter_container, 6 + cw + 6, 60 + 2*extra, cw, 200 + extra, TRUE);
+        MoveWindow(g_app->hwnd_filter_content, 6, 86 + 3*extra, std::max(40, list_w - 12), 260, TRUE);
     }
     MoveWindow(g_app->hwnd_list, 0, kSearchBarHeight, list_w, std::max(0, usable_h - kSearchBarHeight), TRUE);
     layout_manifest_browser(list_w, usable_h);
@@ -105,7 +107,10 @@ void layout_children(int client_w, int client_h) {
     bool show_strs = show_preview && ek == PreviewKind::Strs;
     bool show_text = show_preview && !character && !show_image && !show_model && !show_strs;
     const bool report = show_text && (ek == PreviewKind::Text || ek == PreviewKind::Cinematic ||
-                                       (show_audio && !se.audio_sources.empty()));
+                                      ek == PreviewKind::Video || show_audio || content_mode ||
+                                      GetWindowTextLengthW(g_app->hwnd_text_preview) > 0);
+    for (HWND tool : {g_app->hwnd_wrap, g_app->hwnd_smaller, g_app->hwnd_larger, g_app->hwnd_text_options})
+        ShowWindow(tool, report ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_report_query, report ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_report_find, report ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_report_open, report && g_app->dat_loaded ? SW_SHOW : SW_HIDE);
@@ -263,8 +268,8 @@ void layout_children(int client_w, int client_h) {
         MoveWindow(g_app->hwnd_struct_tree, middle_x, content_y + kComboRowH, middle_w,
                    std::max(0, content_h - kComboRowH), TRUE);
     } else {
-        constexpr int kButtonW = 70;
-        constexpr int kButtonH = 22;
+        const int kButtonW = 70 + 3*extra;
+        const int kButtonH = buttonH;
         constexpr int kGap = 6;
         // In cntc content-browser mode the left portion is a 3-table browser:
         //   Types | Entries   (side by side, top band)
@@ -318,11 +323,16 @@ void layout_children(int client_w, int client_h) {
                 controls.push_back({g_app->hwnd_scene_timeline, 80, kButtonH, 0});
             }
             if (report) {
-                if (show_audio) controls.push_back({g_app->hwnd_audio_source, 160, 320, 0});
-                const int w = std::clamp(pane_w - 200 - (movie ? 80 : 0) - (show_audio ? 160 : 0), 120, 280);
+                if (show_audio && !se.audio_sources.empty())
+                    controls.push_back({g_app->hwnd_audio_source, 160, 320, 0});
+                const int w = std::clamp(pane_w - 430 - 12*extra - (movie ? 86 : 0) - (show_audio && !se.audio_sources.empty() ? 166 : 0), 120, 280);
                 controls.push_back({g_app->hwnd_report_query, w, kButtonH, 0});
-                controls.push_back({g_app->hwnd_report_find, 76, kButtonH, 0});
-                if (g_app->dat_loaded) controls.push_back({g_app->hwnd_report_open, 98, kButtonH, 0});
+                controls.push_back({g_app->hwnd_report_find, 76 + 3*extra, kButtonH, 0});
+                if (g_app->dat_loaded) controls.push_back({g_app->hwnd_report_open, 98 + 3*extra, kButtonH, 0});
+                controls.push_back({g_app->hwnd_wrap, 54 + 2*extra, kButtonH, 0});
+                controls.push_back({g_app->hwnd_smaller, 34 + extra, kButtonH, 0});
+                controls.push_back({g_app->hwnd_larger, 34 + extra, kButtonH, 0});
+                controls.push_back({g_app->hwnd_text_options, 88 + 3*extra, kButtonH, 0});
             }
             const int height = layout_toolbar(controls);
             content_y += height;

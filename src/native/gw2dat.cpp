@@ -6,7 +6,7 @@
 #include <cstring>
 
 #include "castlemist/native/cmp_decompress_method0.hpp"
-#include <unordered_map>
+#include <vector>
 
 namespace {
 
@@ -173,18 +173,24 @@ void parse_mft_file_id_data(Gw2Dat& data_gw2) {
     std::sort(data_gw2.mft_file_id_data_list.begin(), data_gw2.mft_file_id_data_list.end(),
               [](const MftFileIdData& a, const MftFileIdData& b) { return a.file_id < b.file_id; });
 
-    std::unordered_map<uint32_t, std::vector<uint32_t>> base_to_files;
-    for (const auto& entry : data_gw2.mft_file_id_data_list) {
-        base_to_files[entry.base_id].push_back(entry.file_id);
+    // Base IDs were range checked above. Count aliases first, then reuse the
+    // counts as row offsets. This builds both sorted views without a second
+    // sort, a hash node per asset or repeated growth of the alias vectors.
+    std::vector<uint32_t> rows(data_gw2.mft_data_list.size() + 1);
+    size_t distinct = 0;
+    for (const auto& entry : data_gw2.mft_file_id_data_list)
+        if (rows[entry.base_id]++ == 0) ++distinct;
+    auto& bases = data_gw2.mft_base_id_data_list;
+    bases.reserve(distinct);
+    for (size_t id = 1; id < rows.size(); ++id) {
+        const auto count = rows[id];
+        if (!count) continue;
+        rows[id] = uint32_t(bases.size());
+        bases.push_back(MftBaseIdData{{}, uint32_t(id)});
+        bases.back().file_id.reserve(count);
     }
-
-    data_gw2.mft_base_id_data_list.reserve(base_to_files.size());
-    for (auto& [base_id, file_ids] : base_to_files) {
-        data_gw2.mft_base_id_data_list.push_back(MftBaseIdData{std::move(file_ids), base_id});
-    }
-
-    std::sort(data_gw2.mft_base_id_data_list.begin(), data_gw2.mft_base_id_data_list.end(),
-              [](const MftBaseIdData& a, const MftBaseIdData& b) { return a.base_id < b.base_id; });
+    for (const auto& entry : data_gw2.mft_file_id_data_list)
+        bases[rows[entry.base_id]].file_id.push_back(entry.file_id);
 }
 
 } // namespace

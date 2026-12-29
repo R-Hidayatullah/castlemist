@@ -29,6 +29,40 @@ namespace castlemist::ui {
 // Retain the path for dependent assets when a template reloads a loose file.
 static std::string loose_source;
 
+void install_archive(HWND hwnd, const wchar_t* path, Gw2Dat&& fresh) {
+    // Invalidate any extraction still in flight from the previous archive.
+    ++g_app->request_generation;
+    show_loading(false, 0);
+
+    stop_video();
+    close_character_dialog();
+    leave_archive_bgfx();
+    if (gw2bgfxview::has_map()) gw2bgfxview::clear_model();
+    g_app->bgfx_model_loaded=false;
+    g_app->data_gw2 = std::move(fresh);
+    g_app->current_entry = ExtractedEntry{};
+    g_app->has_loaded_entry = false;
+    g_app->dat_loaded = true;
+
+    castlemist::mft::set_source(g_app->hwnd_list, g_app->data_gw2);
+    castlemist::hex::set_data(g_app->hwnd_hex_before, nullptr, 0);
+    castlemist::hex::set_data(g_app->hwnd_hex_after, nullptr, 0);
+    castlemist::structtree::clear(g_app->hwnd_struct_tree);
+    g_app->struct_tree_dirty = false; // fresh archive, nothing selected yet to lazily repopulate
+    castlemist::gfx::clear_texture();
+    castlemist::render::clear_model();
+    castlemist::texpanel::set_model(g_app->hwnd_tex_info, nullptr);
+    SetWindowTextW(g_app->hwnd_text_preview, L"");
+    set_export_enabled(false);
+    castlemist::info::show_dat_info(g_app->hwnd_info, g_app->data_gw2);
+    refresh_manifest_archive();
+    InvalidateRect(g_app->hwnd_preview, nullptr, FALSE);
+
+    wchar_t title[512];
+    swprintf(title, 512, L"castlemist - %ls (%zu assets)", path, g_app->data_gw2.mft_base_id_data_list.size());
+    SetWindowTextW(hwnd, title);
+}
+
 bool load_dat_path(HWND hwnd, const wchar_t* path) {
     HCURSOR old_cursor = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
     bool ok = false;
@@ -36,38 +70,8 @@ bool load_dat_path(HWND hwnd, const wchar_t* path) {
         Gw2Dat fresh;
         load_dat_file(fresh, castlemist::core::to_ansi(path));
 
-        // Invalidate any extraction still in flight from the previous archive.
-        ++g_app->request_generation;
-        show_loading(false, 0);
-
-        stop_video();
-        close_character_dialog();
-        leave_archive_bgfx();
-        if (gw2bgfxview::has_map()) gw2bgfxview::clear_model();
-        g_app->bgfx_model_loaded=false;
-        g_app->data_gw2 = std::move(fresh);
-        g_app->current_entry = ExtractedEntry{};
-        g_app->has_loaded_entry = false;
-        g_app->dat_loaded = true;
-
-        castlemist::mft::set_source(g_app->hwnd_list, g_app->data_gw2);
-        castlemist::hex::set_data(g_app->hwnd_hex_before, nullptr, 0);
-        castlemist::hex::set_data(g_app->hwnd_hex_after, nullptr, 0);
-        castlemist::structtree::clear(g_app->hwnd_struct_tree);
-        g_app->struct_tree_dirty = false; // fresh archive, nothing selected yet to lazily repopulate
-        castlemist::gfx::clear_texture();
-        castlemist::render::clear_model();
-        castlemist::texpanel::set_model(g_app->hwnd_tex_info, nullptr);
-        SetWindowTextW(g_app->hwnd_text_preview, L"");
-        set_export_enabled(false);
-        castlemist::info::show_dat_info(g_app->hwnd_info, g_app->data_gw2);
-        refresh_manifest_archive();
+        install_archive(hwnd, path, std::move(fresh));
         SetWindowTextW(g_app->hwnd_search_edit, L"");
-        InvalidateRect(g_app->hwnd_preview, nullptr, FALSE);
-
-        wchar_t title[512];
-        swprintf(title, 512, L"castlemist - %ls (%zu assets)", path, g_app->data_gw2.mft_base_id_data_list.size());
-        SetWindowTextW(hwnd, title);
         ok = true;
     } catch (const std::exception& e) {
         MessageBoxA(hwnd, e.what(), "Failed to load .dat", MB_ICONERROR);
@@ -604,8 +608,6 @@ void apply_filters() {
     }
     castlemist::mft::set_filter(g_app->hwnd_list, base_ids);
 }
-
-void do_search() { apply_filters(); }
 
 void do_clear_search() {
     SetWindowTextW(g_app->hwnd_search_edit, L"");

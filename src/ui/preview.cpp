@@ -22,6 +22,24 @@
 
 namespace castlemist::ui {
 
+bool ensure_preview_device(PreviewKind kind) {
+    if (kind == PreviewKind::Image || kind == PreviewKind::Video) {
+        if (!g_app->image_initialized) {
+            g_app->image_initialized = gfx::initialize(g_app->hwnd_preview);
+            if (!g_app->image_initialized) gfx::shutdown();
+        }
+        return g_app->image_initialized;
+    }
+    if (kind == PreviewKind::Model || kind == PreviewKind::Map) {
+        if (!g_app->model_initialized) {
+            g_app->model_initialized = render::initialize(g_app->hwnd_model);
+            if (!g_app->model_initialized) render::shutdown();
+        }
+        return g_app->model_initialized;
+    }
+    return true;
+}
+
 void search_preview(bool open_file) {
     const HWND report = g_app->hwnd_text_preview;
     wchar_t query[129]{};
@@ -272,6 +290,10 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
     stop_video();
 
     close_character_dialog();
+    if (!ensure_preview_device(entry.kind)) {
+        entry.kind = PreviewKind::Text;
+        entry.text_preview = L"Could not initialize Direct3D for this preview.";
+    }
     g_app->current_entry = std::move(entry);
     g_app->has_loaded_entry = true;
     g_app->scene_timeline = false;

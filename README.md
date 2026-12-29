@@ -432,15 +432,29 @@ by default. **Editor tools** opens the original controls.
 See [Character rendering](docs/research/bgfx-character.md) for the rig and
 texture lookup, frame tests and differences from in-game equipment preview.
 
-## Themes
+## Display settings and startup
 
-Dark by default, light, or a custom accent -- **View > Theme**. The custom mode
-picks its base palette from the accent's luminance, so a bright accent lands on
-a light base and a dark one on a dark base rather than leaving you to work out
-which is readable.
+**View > Theme** switches between dark (the default), light and a custom
+accent. A custom accent selects a light or dark palette based on its brightness.
+Use **View > Interface** to change the browser font, style and size (8–16 pt).
 
-The menu bar, preview tabs, column headers, filters, search fields and editor
-controls follow the dark palette. The asset list uses alternating row shades.
+**View > Text preview** controls the read-only text pane for files and reports.
+Choose a font, style and size (6–72 pt), wrap long lines, change alignment,
+set tab width to 2, 4 or 8 characters and choose light, dark or interface
+colors. Center and right alignment enable wrapping. Turning wrapping off
+restores left alignment and horizontal scrolling. Interface and text settings
+are saved separately for your Windows account. Each has its own reset command.
+
+The preview toolbar offers **Wrap**, **A−**, **A+** and a **Text** menu.
+With the text pane focused, use **Ctrl+F** to find text, **Enter** to find
+the next match and **Ctrl+A** to select all. **Ctrl++** and **Ctrl+-** change
+the font size, **Ctrl+0** restores 10 pt, and **Ctrl+mouse wheel** zooms
+over the text pane.
+
+The default index and its archive load in the background. The asset list
+becomes usable while names and filters finish loading. To launch without
+opening either file, clear **View > Interface > Open default index at startup**.
+Image and 3D renderers initialize when first needed.
 
 ## Running it
 
