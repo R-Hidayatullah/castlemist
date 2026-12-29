@@ -1,4 +1,5 @@
 #include "castlemist/ui/splitter.h"
+#include "castlemist/ui/theme.h"
 
 #include <windowsx.h>
 
@@ -71,7 +72,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         HDC hdc = BeginPaint(hwnd, &ps);
         RECT rc;
         GetClientRect(hwnd, &rc);
-        FillRect(hdc, &rc, reinterpret_cast<HBRUSH>(COLOR_BTNSHADOW + 1));
+        FillRect(hdc, &rc, castlemist::ui::theme_brush(castlemist::ui::kColBorder));
         EndPaint(hwnd, &ps);
         return 0;
     }

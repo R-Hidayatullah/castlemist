@@ -44,6 +44,38 @@ std::vector<Field> builtin(Name type) {
     if (type == "Timing") return {{"ModelFile","fileref"}, {"BlendIn","float"}, {"BlendOut","float"},
         {"IntroDuration","dword"}, {"LoopDuration","dword"}, {"OutroDuration","dword"}, {"StartOffset","dword"}};
     if (type == "anic") return {{"sequences","array_ptr","Sequence"}};
+    if (type == "mach") return {{"machines","array_ptr","Machine"}, {"models","array_ptr","MachineModel"}};
+    if (type == "Machine") return {{"states","array_ptr"}};
+    if (type == "MachineModel") return {{"modelFileId","fileref"}, {"modelFileRaw","wchar_ptr"},
+        {"machineIndex","dword"}, {"listeners","byte16"}};
+    if (type == "Scene") return {{"startingSequence","qword"}, {"sequence","array_ptr","Shot"}};
+    if (type == "Shot") return {{"name","token64"}, {"playScript","token64"}, {"updateScript","token64"},
+        {"environmentMap","filename"}, {"map","wchar_ptr"}, {"clientMap","wchar_ptr"},
+        {"length","float"}, {"flags","dword"}, {"trackGroup","array_ptr","Group"}};
+    if (type == "Group") return {{"name","token64"}, {"flags","dword"}, {"prop","array_ptr","Property"},
+        {"track","array_ptr","Track"}, {"type","byte"}};
+    if (type == "Property") return {{"value","qword"}, {"pathVal","filename"}, {"type","byte"}};
+    if (type == "Track") return {{"name","qword"}, {"curveKey","array_ptr"}, {"flagKey","array_ptr"},
+        {"triggerKey","array_ptr"}, {"type","byte"}};
+    if (type == "fall") return {{"fallbacks","array_ptr","Fallback"}};
+    if (type == "Fallback") return {{"sourceAnim","qword"}, {"targetAnims","array_ptr","qword"}};
+    if (type == "GRMT") return {{"texArrayRange","byte"}, {"texCount","byte"}, {"sortOrder","byte"},
+        {"sortTri","byte"}, {"procAnim","byte"}, {"debugFlags","dword"}, {"flags","dword"},
+        {"texTokens","array_ptr","token64"}};
+    if (type == "BGFX" || type == "BGFX3") return {{"shaders","array_ptr",type == "BGFX3" ? "Shader3" : "Shader"},
+        {"samplers","array_ptr","Sampler"}, {"techniques","array_ptr","Technique"}};
+    if (type == "Shader" || type == "Shader3") {
+        Name binary = type == "Shader" ? "Binary" : "Binary3";
+        return {{"isPixelShader","dword"}, {"dx11Shader","struct",binary}, {"other","struct",binary}};
+    }
+    if (type == "Binary" || type == "Binary3") return {{"data","array_ptr","byte"},
+        {"tables","array_ptr",{},type == "Binary" ? 2u : 3u}};
+    if (type == "Sampler") return {{"state","dword"}};
+    if (type == "Technique") return {{"quality","dword"}, {"passes","array_ptr","Pass"}};
+    if (type == "Pass") return {{"effects","array_ptr","Effect"}};
+    if (type == "Effect") return {{"token","qword"}, {"renderState","qword"}, {"shaderPassFlags","dword"},
+        {"pixelShaderIndex","dword"}, {"vertexShaderVariants","array_ptr","VertexVariant"}};
+    if (type == "VertexVariant") return {{"variant","dword"}, {"vertexShaderIndex","dword"}};
     if (type == "Sequence") return {{"sequence","qword"}, {"animationData","array_ptr","Variant"}};
     if (type == "Variant") return {{"token","token64"}, {"flags","dword"}, {"blendInTime","float"},
         {"blendOutTime","float"}, {"chargeStages","array_ptr","Stage"}, {"steps","array_ptr","Step"},

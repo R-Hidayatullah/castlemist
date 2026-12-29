@@ -2,8 +2,10 @@
 #define GW2_D3D_RENDERER_H
 
 #include <cstdint>
+#include <span>
 #include <windows.h>
 #include "castlemist/extract/pimg.h"
+#include "castlemist/extract/star_field.h"
 
 namespace castlemist::gfx {
 
@@ -21,7 +23,9 @@ void on_resize(int width, int height);
 /// the texture's true dimensions (need not be a multiple of 4 -- D3D11 pads
 /// the block grid internally for the base mip level); sys_mem_pitch is the
 /// block-row byte pitch, e.g. from castlemist::dds::DdsInfo::sys_mem_pitch.
-void set_texture(uint32_t dxgi_format, uint32_t width, uint32_t height, uint32_t sys_mem_pitch, const uint8_t* data);
+void set_texture(uint32_t dxgi_format, uint32_t width, uint32_t height, uint32_t sys_mem_pitch, const uint8_t* data,
+                 std::span<const extract::ChartStar> stars = {});
+bool star_chart_active();
 
 /// Drops the current texture; render() will just clear to the background color.
 void clear_texture();

@@ -248,6 +248,8 @@ int run(HINSTANCE hInstance, int cmd_show) {
                           "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Guild Wars 2\\Gw2.dat");
             uint32_t idx = static_cast<uint32_t>(atoi(at));
             ExtractedEntry e = extract_entry(g_app->data_gw2, idx);
+            if (!e.audio_sources.empty())
+                e.audio_clips = load_audio_source(g_app->data_gw2, e.audio_sources.front());
             bool isAudio = (e.kind == PreviewKind::Audio) && !e.audio_clips.empty();
             const std::vector<uint8_t> empty;
             const auto& ad = isAudio ? e.audio_clips.front().data : empty;
@@ -757,6 +759,10 @@ int run(HINSTANCE hInstance, int cmd_show) {
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (g_app && msg.hwnd == g_app->hwnd_report_query && msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) {
+            search_preview(false);
+            continue;
+        }
         if (g_app && g_app->character_dialog && IsWindowVisible(g_app->character_dialog) && IsDialogMessageW(g_app->character_dialog, &msg))
             continue;
         if (accel_table == nullptr || !TranslateAcceleratorW(hwnd, accel_table, &msg)) {

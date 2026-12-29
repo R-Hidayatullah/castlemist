@@ -43,6 +43,10 @@ void unequip(Slot) {}
 Equipment equipped(Slot) { return {}; }
 COLORREF skin_color() { return CLR_INVALID; }
 void set_skin_color(COLORREF) {}
+std::vector<FaceControl> face_controls() { return {}; }
+void set_face_control(uint64_t, bool, float) {}
+void reset_face() {}
+void frame_face(bool) {}
 uint32_t skin_infusion() { return 0; }
 void set_skin_infusion(uint32_t) {}
 bool can_color(Slot) { return false; }
@@ -130,6 +134,8 @@ const std::string& last_status() { return kUnavailable; }
 #include "detail/equipment.h"
 #include "detail/cloth_geometry.h"
 #include "detail/character_preview.h"
+#include "detail/face_morph.h"
+#include "detail/model_orientation.h"
 #include "detail/native_map_plan.h"
 #include "detail/math.h"
 #include "castlemist/extract/terrain.h"
@@ -262,11 +268,18 @@ struct TextureBinding {
 /// One drawable submesh, fully resolved.
 struct Draw {
     bgfx::VertexBufferHandle vb = BGFX_INVALID_HANDLE;
+    bgfx::DynamicVertexBufferHandle editable = BGFX_INVALID_HANDLE;
+    std::unique_ptr<detail::MorphMesh> morph;
+    void bindVertices() const {
+        if (bgfx::isValid(editable)) bgfx::setVertexBuffer(0, editable);
+        else bgfx::setVertexBuffer(0, vb);
+    }
     bgfx::IndexBufferHandle ib = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
     std::vector<BgfxBlobUniform> vsU, psU;
     std::vector<TextureBinding> textures;
     bool packedNormal = false;
+    bool inspectOverlay = false;
     bool sharedProgram = false;
     std::vector<std::pair<bgfx::IndexBufferHandle,uint32_t>> lods;
     bgfx::TextureHandle diffuse = BGFX_INVALID_HANDLE, normal = BGFX_INVALID_HANDLE;
@@ -331,6 +344,8 @@ struct Draw {
 // Parts own their GPU resources. A failed replacement only releases the candidate.
 struct Part {
     Equipment item;
+    std::vector<extract::composite::FaceBone> faceBones;
+    float faceCentre[3]{}, faceRadius = 0;
     render::ParticleSystem effects;
     mdl::VisibilityBank visibility;
     mdl::MeshOverrides overrides;
@@ -434,6 +449,9 @@ struct State {
     detail::PaperDollBackground paperDollBackground;
     COLORREF skinColor = CLR_INVALID;
     uint32_t skinInfusion = 0;
+    detail::Weights faceWeights, regionWeights;
+    std::vector<granny::LocalFactors> faceFactors;
+    float originalCentre[3]{}, originalRadius = 0;
     bool timeDependent = false;
     bool hasParticles = false;
     bgfx::TextureHandle texWhite = BGFX_INVALID_HANDLE;
@@ -553,6 +571,7 @@ Part::~Part() {
         if (bgfx::isValid(handle)) bgfx::destroy(handle);
     for (Draw& d : draws) {
         if (bgfx::isValid(d.vb)) bgfx::destroy(d.vb);
+        if (bgfx::isValid(d.editable)) bgfx::destroy(d.editable);
         if (bgfx::isValid(d.ib)) bgfx::destroy(d.ib);
         if (!d.sharedProgram && bgfx::isValid(d.program)) bgfx::destroy(d.program);
         for (auto [h,count] : d.lods) if (bgfx::isValid(h)) bgfx::destroy(h);
@@ -585,6 +604,10 @@ void destroyDraws() {
     g.mode = CharacterMode::Game;
     g.skinColor = CLR_INVALID;
     g.skinInfusion = 0;
+    g.faceWeights.clear();
+    g.regionWeights.clear();
+    g.faceFactors.clear();
+    g.originalRadius = 0;
     g.timeDependent = false;
     g.hasParticles = false;
     g.trace.reset();
@@ -971,7 +994,8 @@ bool hasDetailedGeometry(const std::vector<mdl::GeosetRaw>& geosets) {
 
 bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                 const std::vector<mdl::GeosetRaw>& geosets, const mdl::Skeleton& rig,
-                Part& part, std::string& error, const PreparedMapModel* prepared = nullptr) {
+                Part& part, std::string& error, const PreparedMapModel* prepared = nullptr,
+                const std::vector<uint8_t>* morphSource = nullptr) {
     // boneBindings token64 -> skeleton index, via the engine's own bone-name
     // tokenizer. Built once for the model and shared by every geoset.
     std::unordered_map<uint64_t, int> tokMap;
@@ -1417,12 +1441,34 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
             continue;
         }
 
+        if (morphSource && (gs.fvf & GR_FVF_POSITION) && gs.vertexCount &&
+            size_t(gs.vertexCount)*layout.getStride() == gs.vertexBytes.size()) {
+            auto targets = detail::readTargets(*morphSource, gs.sourceIndex, gs.vertexCount);
+            if (!targets.empty()) {
+                d.morph = std::make_unique<detail::MorphMesh>();
+                d.morph->targets = std::move(targets);
+                d.morph->source = gs.vertexBytes;
+                d.morph->stride = layout.getStride();
+                d.morph->normalOffset = layout.getOffset(bgfx::Attrib::Normal);
+                d.morph->floatNormal = gs.fvf & GR_FVF_NORMAL;
+                d.morph->packedNormal = gs.fvf & (GR_FVF_NORMAL_COMPRESSED | GR_FVF_TANGENT_FRAME);
+                const float radius = .5f * std::max({gs.maxB[0]-gs.minB[0], gs.maxB[1]-gs.minB[1],
+                                                     gs.maxB[2]-gs.minB[2]});
+                if (radius > part.faceRadius) {
+                    part.faceRadius = radius;
+                    for (int axis = 0; axis < 3; ++axis)
+                        part.faceCentre[axis] = (gs.minB[axis]+gs.maxB[axis]) * .5f;
+                }
+            }
+        }
         const bgfx::Memory* vmem = bgfx::copy(gs.vertexBytes.data(), (uint32_t)gs.vertexBytes.size());
-        d.vb = bgfx::createVertexBuffer(vmem, layout);
+        if (d.morph) d.editable = bgfx::createDynamicVertexBuffer(vmem, layout);
+        else d.vb = bgfx::createVertexBuffer(vmem, layout);
         const bgfx::Memory* imem = bgfx::copy(gs.indices.data(), (uint32_t)(gs.indices.size() * 2));
         d.ib = bgfx::createIndexBuffer(imem);
-        if (!bgfx::isValid(d.vb) || !bgfx::isValid(d.ib)) {
+        if ((!bgfx::isValid(d.vb) && !bgfx::isValid(d.editable)) || !bgfx::isValid(d.ib)) {
             if (bgfx::isValid(d.vb)) bgfx::destroy(d.vb);
+            if (bgfx::isValid(d.editable)) bgfx::destroy(d.editable);
             if (bgfx::isValid(d.ib)) bgfx::destroy(d.ib);
             if (!d.sharedProgram) bgfx::destroy(d.program);
             skip("geometry buffer creation failed");
@@ -1817,6 +1863,11 @@ void uploadSkin(Part& part) {
 // Component textures are padded sheets. Mesh UVs address a 1024-square
 // composite. Copy the occupied rectangles without stretching the padding.
 void buildAtlas(Gw2Dat& dat, Part& part, const detail::Component& piece, int race, bool glow) {
+    if (piece.type == 5 && race >= 0 && race < int(g.catalog->races.size())) {
+        const auto& scales = g.catalog->races[race].faceBones;
+        if (auto it = scales.find(piece.token & 0x0fffffffffffffffULL); it != scales.end())
+            part.faceBones = it->second;
+    }
     for (int channel = 0; channel < (glow ? 3 : 2); ++channel) {
         if ((channel == 0 && part.item.baseAtlas) || (channel == 1 && part.item.normalAtlas)) continue;
         auto layer = extract::composite::assemble(dat, *g.catalog, piece, race, channel,
@@ -1898,8 +1949,9 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
 
     std::vector<mdl::GeosetRaw> geosets;
     mdl::Model model;
+    std::vector<uint8_t> modlBytes;
     try {
-        std::vector<uint8_t> modlBytes = decomp(dat, mft_index);
+        modlBytes = decomp(dat, mft_index);
         mdl::Extractor ex(modlBytes, tpl);
         model = ex.extract();
         geosets = ex.extractGeosetsRaw();
@@ -1917,8 +1969,6 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
     // root. Derive the default from the resolved rig, including external SKEL.
     int head = detail::find_bone(g.poseBones, "bone:Head");
     int root = detail::find_bone(g.poseBones, "bone:root");
-    g.rotTrim[0] = head >= 0 && root >= 0 && g.pose[head].pos[2] < g.pose[root].pos[2]
-                       ? 180.0f : 0.0f;
     g.rotTrim[1] = g.rotTrim[2] = 0;
 
     // Decode the embedded clips. `ptrSize` is per clip and must be passed
@@ -1965,6 +2015,8 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
     g.centreModel[0] = (lo[0] + hi[0]) * 0.5f;
     g.centreModel[1] = (lo[1] + hi[1]) * 0.5f;
     g.centreModel[2] = (lo[2] + hi[2]) * 0.5f;
+    const float headZ = head >= 0 && root >= 0 ? g.pose[head].pos[2] - g.pose[root].pos[2] : 0;
+    g.rotTrim[0] = render::negative_z_up(lo[2], hi[2], headZ) ? 180.0f : 0.0f;
     // Standalone shields and thin blades authored along -Y otherwise
     // open edge-on. Face their +X side toward the camera, tip at the top.
     const int tip = detail::find_bone(g.poseBones, "actionpoint:FXTip");
@@ -1976,6 +2028,9 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
     if (race < 0 && root < 0 && (blade || shield)) {
         g.rotTrim[0] = 90;
         g.rotTrim[2] = -90;
+    } else if (race < 0 && head < 0 && hi[1]-lo[1] > 3 * std::max(hi[0]-lo[0], hi[2]-lo[2])) {
+        // Long, narrow meshes along the viewing direction open end-on.
+        g.rotTrim[2] = 90;
     }
     g.radius = 0.0f;
     for (int i = 0; i < 3; ++i) g.radius = std::max(g.radius, (hi[i] - lo[i]) * 0.5f);
@@ -2006,9 +2061,20 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
                 buildAtlas(dat, *body, *piece, owner, glow);
         }
     }
-    if (race < 0 && !buildDraws(dat, tpl, model, geosets, g.skel, *body, error)) {
+    if (race < 0 && !buildDraws(dat, tpl, model, geosets, g.skel, *body, error, nullptr, &modlBytes)) {
         g.status = error;
         return false;
+    }
+    // Small UI overlays depend on a host surface and animated opacity.
+    // Show the textured geometry when it is the entire standalone asset.
+    if (race < 0 && body->draws.size() == 1 && g.radius < 5 && g.clips.empty()) {
+        auto& d = body->draws.front();
+        const auto blend = BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
+        if (!d.particles && !(d.state & BGFX_STATE_DEPTH_TEST_MASK) &&
+            (d.state & BGFX_STATE_BLEND_MASK) == blend && bgfx::isValid(d.diffuse)) {
+            std::string reason;
+            d.inspectOverlay = g.preview.prepare(reason);
+        }
     }
     for (const auto& draw : body->draws) {
         if (std::any_of(draw.psU.begin(), draw.psU.end(), [](const auto& u) {
@@ -2032,6 +2098,8 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
                          std::to_string(g.rigidDraws) + " rigid, " +
                          std::to_string(g.clips.size()) + " clips").c_str());
     g.status = buf;
+    if (!g.body->draws.empty() && g.body->draws.front().inspectOverlay)
+        g.status += " (standalone overlay, opaque texture preview)";
     return true;
 }
 
@@ -2076,6 +2144,87 @@ bool create_character(Gw2Dat& dat, int race, std::string& error) {
     if (!warnings.empty()) g.status += ". Missing slots" + warnings;
     if (g.parts.empty()) { error = "Could not load any wardrobe parts."; return false; }
     return true;
+}
+
+namespace {
+template<class Visit> void visitFace(Visit visit) {
+    if (g.body) visit(*g.body);
+    for (auto& [slot, part] : g.parts)
+        if (slot == Slot::Face || slot == Slot::Ears) visit(*part);
+}
+
+void applyFace() {
+    g.faceFactors.clear();
+    visitFace([](Part& part) {
+        for (auto& d : part.draws) {
+            if (!d.morph) continue;
+            auto vertices = d.morph->evaluate(g.faceWeights);
+            bgfx::update(d.editable, 0, bgfx::copy(vertices.data(), uint32_t(vertices.size())));
+        }
+        for (const auto& param : part.faceBones) {
+            auto it = g.regionWeights.find(param.region);
+            if (it == g.regionWeights.end()) continue;
+            for (size_t i = 0; i < g.skel.bones.size(); ++i) {
+                if (mdl::tokenizeBoneName(g.skel.bones[i].name) != param.bone) continue;
+                g.faceFactors.resize(g.skel.bones.size());
+                detail::adjustBone(g.faceFactors[i], param, it->second);
+            }
+        }
+    });
+}
+} // namespace
+
+std::vector<FaceControl> face_controls() {
+    std::map<std::pair<bool,uint64_t>,float> available;
+    auto add = [&](uint64_t token, bool bone) {
+        const auto& weights = bone ? g.regionWeights : g.faceWeights;
+        auto it = weights.find(token);
+        available[{bone,token}] = it == weights.end() ? 0.f : it->second;
+    };
+    visitFace([&](const Part& part) {
+        for (const auto& d : part.draws)
+            if (d.morph) for (const auto& t : d.morph->targets) add(t.token, false);
+        for (const auto& p : part.faceBones)
+            if (std::any_of(g.skel.bones.begin(), g.skel.bones.end(), [&](const auto& b) {
+                    return mdl::tokenizeBoneName(b.name) == p.bone;
+                })) add(p.region, true);
+    });
+    std::vector<FaceControl> result;
+    for (auto [key,value] : available) result.push_back({key.second, key.first, value});
+    return result;
+}
+
+void set_face_control(uint64_t token, bool bone, float value) {
+    if (!std::isfinite(value)) return;
+    auto& weights = bone ? g.regionWeights : g.faceWeights;
+    if (std::abs(value) < 1e-6f) weights.erase(token);
+    else weights[token] = std::clamp(value, -1.f, bone ? 1.f : 1.25f);
+    applyFace();
+}
+
+void reset_face() {
+    g.faceWeights.clear();
+    g.regionWeights.clear();
+    applyFace();
+}
+
+void frame_face(bool closeUp) {
+    if (!g.inited || !g.body || g.map) return;
+    if (closeUp && !g.originalRadius) {
+        auto it = g.parts.find(Slot::Face);
+        const auto& part = it == g.parts.end() ? *g.body : *it->second;
+        if (part.faceRadius <= 0) return;
+        std::copy_n(g.centreModel, 3, g.originalCentre);
+        g.originalRadius = g.radius;
+        std::copy_n(part.faceCentre, 3, g.centreModel);
+        g.radius = part.faceRadius * 1.35f;
+    } else if (!closeUp && g.originalRadius) {
+        std::copy_n(g.originalCentre, 3, g.centreModel);
+        g.radius = g.originalRadius;
+        g.originalRadius = 0;
+    } else return;
+    buildBase();
+    reset_view();
 }
 
 bool equip(Gw2Dat& dat, Slot slot, const Equipment& item, std::string& error) {
@@ -2155,7 +2304,9 @@ bool equip(Gw2Dat& dat, Slot slot, const Equipment& item, std::string& error) {
             if (piece) buildAtlas(dat, *part, *piece, race, glow);
         }
         const auto& rig = part->socket >= 0 ? part->rig : g.skel;
-        if (!buildDraws(dat, *tpl, model, geosets, rig, *part, error)) return false;
+        const bool facial = slot == Slot::Face || slot == Slot::Ears;
+        if (!buildDraws(dat, *tpl, model, geosets, rig, *part, error, nullptr, facial ? &bytes : nullptr))
+            return false;
         if (piece && piece->model == item.fileId && piece->overlap && piece->overlap != item.fileId) {
             auto extra = get_by_base_id(dat, piece->overlap);
             if (extra && extra <= dat.mft_data_list.size()) {
@@ -2180,6 +2331,10 @@ bool equip(Gw2Dat& dat, Slot slot, const Equipment& item, std::string& error) {
     trace(" %s\n", g.status.c_str());
     const bool newFace = slot == Slot::Face && equipped(slot).fileId != item.fileId;
     g.parts[slot] = std::move(part);
+    if (slot == Slot::Face || slot == Slot::Ears) {
+        if (newFace) reset_face();
+        else applyFace();
+    }
     orderDraws();
     if (newFace) {
         // Scalp, ears and helmets can sample the face region of their own atlas.
@@ -2196,6 +2351,8 @@ bool equip(Gw2Dat& dat, Slot slot, const Equipment& item, std::string& error) {
 
 void unequip(Slot slot) {
     if (g.parts.erase(slot)) {
+        if (slot == Slot::Face) reset_face();
+        if (slot == Slot::Ears) applyFace();
         orderDraws();
         g.status = "Removed equipment";
     }
@@ -2438,13 +2595,14 @@ void render() {
             if (t < 0.0f) t += clip.duration;
             phase = t / clip.duration;
         }
-        if (posed) granny::composePose(g.poseBones, &clip, t, g.pose, &g.trackByName);
+        if (posed) granny::composePose(g.poseBones, &clip, t, g.pose, &g.trackByName, &g.faceFactors);
         if (g.body) g.body->effects.frame.update(&clip, t);
     } else if (g.body) {
         g.body->effects.frame.update(nullptr, 0);
     }
 
-    if (!posed && (!g.parts.empty() || g.hasParticles)) granny::composePose(g.poseBones, nullptr, 0, g.pose);
+    if (!posed && (!g.parts.empty() || g.hasParticles || !g.faceFactors.empty()))
+        granny::composePose(g.poseBones, nullptr, 0, g.pose, nullptr, &g.faceFactors);
     for (auto& [slot, p] : g.parts) {
         if (p->socket < 0) continue;
         float socket[16], inverseGrip[16];
@@ -2534,7 +2692,12 @@ void render() {
         });
     } else {
         submissions.reserve(g.ordered.size());
-        for (const auto& [part,draw]:g.ordered) submissions.push_back({part,draw,nullptr,0,1});
+        const auto helmet = g.parts.find(Slot::Head);
+        for (const auto& [part,draw]:g.ordered) {
+            // Close-up temporarily hides headgear without changing equipment or dyes.
+            if (g.originalRadius && helmet != g.parts.end() && part == helmet->second.get()) continue;
+            submissions.push_back({part,draw,nullptr,0,1});
+        }
     }
     std::vector<float> palette;
     for (const auto& submission : submissions) {
@@ -2549,7 +2712,8 @@ void render() {
         const auto& pose = attached ? part->pose : g.pose;
         const auto& bones = attached ? part->bones :
                             part->skinBinds.empty() ? g.poseBones : part->skinBinds;
-        const bool animated = !g.map && (attached ? part->clip.valid : posed || !part->skinBinds.empty());
+        const bool animated = !g.map && (attached ? part->clip.valid :
+            posed || !part->skinBinds.empty() || !g.faceFactors.empty());
         auto surfaceMatrix = [&](int bone, float out[16]) {
             if (!animated || bone < 0 || bone >= int(pose.size())) {
                 std::memcpy(out, world, 16 * sizeof(float));
@@ -2591,16 +2755,17 @@ void render() {
             }
             bgfx::setUniform(handle, palette.data(), uint16_t(count));
         };
-        if (inspect && !d.particles) {
+        if ((inspect || d.inspectOverlay) && !d.particles) {
             auto& preview = g.preview;
             uploadPalette(preview.bones, 255);
             const bool normal = bgfx::isValid(d.normal) && d.normal.idx != g.texWhite.idx;
-            const float settings[] = {float(d.skinned), float(d.packedNormal), float(normal), float(g.mode)};
+            const float settings[] = {float(d.skinned), float(d.packedNormal), float(normal),
+                                      d.inspectOverlay ? 0.f : float(g.mode)};
             bgfx::setUniform(preview.settings, settings);
             bgfx::setUniform(preview.transform, viewProjT);
             bgfx::setTexture(0, preview.albedo, bgfx::isValid(d.diffuse) ? d.diffuse : g.texWhite);
             bgfx::setTexture(1, preview.normal, normal ? d.normal : g.texWhite);
-            bgfx::setVertexBuffer(0, d.vb);
+            d.bindVertices();
             bgfx::setIndexBuffer(d.ib, 0, d.indexCount);
             bgfx::setState(g.mode == CharacterMode::Full ? state :
                 BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL);
@@ -2721,7 +2886,7 @@ void render() {
         }
 
         if (!d.particles) {
-            bgfx::setVertexBuffer(0, d.vb);
+            d.bindVertices();
             auto ib=d.ib; uint32_t count=d.indexCount;
             if(g.map && !d.lods.empty()) {
                 const float pixels=submission.radius/std::max(1.f,submission.distance)*height;

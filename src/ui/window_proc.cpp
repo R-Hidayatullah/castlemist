@@ -232,11 +232,11 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
         }
         int notches = GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA;
         const float factor=std::pow(1.1f,static_cast<float>(notches));
-        if(castlemist::gfx::pimg_active()) {
+        if (gfx::pimg_active() || gfx::star_chart_active()) {
             POINT pt{GET_X_LPARAM(lparam),GET_Y_LPARAM(lparam)}; ScreenToClient(hwnd,&pt);
             RECT r{}; GetClientRect(hwnd,&r);
             float old=g_app->preview_zoom;
-            float next=std::clamp(old*factor,0.05f,1024.f);
+            float next=std::clamp(old*factor,0.05f,gfx::pimg_active() ? 1024.f : 40.f);
             float x=float(pt.x)/std::max<LONG>(1,r.right-r.left)-.5f;
             float y=float(pt.y)/std::max<LONG>(1,r.bottom-r.top)-.5f;
             g_app->preview_pan_x+=x*(1.f/old-1.f/next);
@@ -426,11 +426,7 @@ LRESULT CALLBACK BgfxWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         return 0;
     case WM_RBUTTONDOWN:
         if (gw2bgfxview::has_map()) return 0;
-        // Right-click flips the model 180 deg about X. Characters' armour is
-        // stored in a bind-pose space whose root rotation lives in a skeleton
-        // this view does not read, so those arrive upside down; props do not.
-        // Rather than guess a rule that is wrong half the time, this is the
-        // one-click correction.
+        // Keep a manual flip for ambiguous centred props and partial rigs.
         if (g_app != nullptr) {
             float t[3];
             castlemist::gw2bgfxview::rotation_trim(t);
@@ -645,6 +641,35 @@ LRESULT CALLBACK ModelWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 
 LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     switch (msg) {
+    case WM_MEASUREITEM:
+    case WM_DRAWITEM: {
+        if (wparam || !g_theme_is_dark) break;
+        const bool measure = msg == WM_MEASUREITEM;
+        auto* size = reinterpret_cast<MEASUREITEMSTRUCT*>(lparam);
+        auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(lparam);
+        if ((measure ? size->CtlType : item->CtlType) != ODT_MENU) break;
+        wchar_t text[64]{};
+        const UINT index = UINT(measure ? size->itemData : item->itemData);
+        GetMenuStringW(GetMenu(hwnd), index, text, int(std::size(text)), MF_BYPOSITION);
+        HDC dc = measure ? GetDC(hwnd) : item->hDC;
+        const int saved = SaveDC(dc);
+        SelectObject(dc, g_ui_font);
+        if (measure) {
+            RECT rect{};
+            DrawTextW(dc, text, -1, &rect, DT_CALCRECT | DT_SINGLELINE);
+            size->itemWidth = rect.right + 12;
+            size->itemHeight = rect.bottom + 6;
+        } else {
+            FillRect(dc, &item->rcItem, theme_brush(item->itemState & (ODS_SELECTED | ODS_HOTLIGHT) ? kColHover : kColBand));
+            SetTextColor(dc, kColText);
+            SetBkMode(dc, TRANSPARENT);
+            DrawTextW(dc, text, -1, &item->rcItem, DT_SINGLELINE | DT_VCENTER | DT_CENTER |
+                      ((item->itemState & ODS_NOACCEL) ? DT_HIDEPREFIX : 0));
+        }
+        RestoreDC(dc, saved);
+        if (measure) ReleaseDC(hwnd, dc);
+        return TRUE;
+    }
     case WM_CREATE: {
         g_app = new AppState();
         g_app->hwnd_main = hwnd;
@@ -961,6 +986,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         g_app->hwnd_audio_stop =
             CreateWindowExW(0, L"BUTTON", L"■ Stop", WS_CHILD, 0, 0, 0, 0, hwnd,
                              reinterpret_cast<HMENU>(ID_AUDIO_STOP), g_hinstance, nullptr);
+        g_app->hwnd_audio_source = CreateWindowExW(0, WC_COMBOBOXW, L"",
+            WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 0,0,0,0, hwnd,
+            reinterpret_cast<HMENU>(ID_AUDIO_SOURCE), g_hinstance, nullptr);
         g_app->hwnd_audio_combo =
             CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL, 0, 0, 0, 0, hwnd,
                              reinterpret_cast<HMENU>(ID_AUDIO_COMBO), g_hinstance, nullptr);
@@ -1044,9 +1072,19 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         SendMessageW(g_app->hwnd_map_preview, BM_SETCHECK, BST_CHECKED, 0);
 
         // Text / strs preview (read-only, both scrollbars for code/markup).
+        g_app->hwnd_report_query = CreateWindowExW(WS_EX_CLIENTEDGE, WC_EDITW, L"",
+            WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL, 0,0,0,0, hwnd, nullptr, g_hinstance, nullptr);
+        SendMessageW(g_app->hwnd_report_query, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Find in preview"));
+        SendMessageW(g_app->hwnd_report_query, EM_SETLIMITTEXT, 128, 0);
+        g_app->hwnd_report_find = CreateWindowW(WC_BUTTONW, L"Find next", WS_CHILD | WS_TABSTOP,
+            0,0,0,0, hwnd, reinterpret_cast<HMENU>(ID_REPORT_FIND), g_hinstance, nullptr);
+        g_app->hwnd_report_open = CreateWindowW(WC_BUTTONW, L"Open file ID", WS_CHILD | WS_TABSTOP,
+            0,0,0,0, hwnd, reinterpret_cast<HMENU>(ID_REPORT_OPEN), g_hinstance, nullptr);
+        g_app->hwnd_scene_timeline = CreateWindowW(WC_BUTTONW, L"Timeline", WS_CHILD | WS_TABSTOP,
+            0,0,0,0, hwnd, reinterpret_cast<HMENU>(ID_SCENE_TIMELINE), g_hinstance, nullptr);
         g_app->hwnd_text_preview = CreateWindowExW(
             WS_EX_CLIENTEDGE, L"EDIT", L"",
-            WS_CHILD | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL, 0, 0,
+            WS_CHILD | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY | ES_NOHIDESEL | ES_AUTOVSCROLL | ES_AUTOHSCROLL, 0, 0,
             0, 0, hwnd, nullptr, g_hinstance, nullptr);
         // cntc content browser = three sortable report-view tables:
         //   Types (name | count) | Entries (id | assets)   -- side by side, top
@@ -1326,6 +1364,18 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             return 0;
         }
         if (header->hwndFrom == g_app->hwnd_list) {
+            if (g_theme_is_dark && header->code == NM_CUSTOMDRAW) {
+                auto* row = reinterpret_cast<NMLVCUSTOMDRAW*>(header);
+                if (row->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+                if (row->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
+                    const auto item = row->nmcd.dwItemSpec;
+                    const bool selected = ListView_GetItemState(header->hwndFrom, item, LVIS_SELECTED) != 0;
+                    row->clrText = kColText;
+                    row->clrTextBk = selected ? kColHover : (item % 2 ? kColPanel : kColBg);
+                    if (selected) row->nmcd.uItemState &= ~CDIS_SELECTED;
+                    return CDRF_NEWFONT;
+                }
+            }
             return castlemist::mft::handle_notify(g_app->hwnd_list, header);
         }
         if (manifest_notify(header)) return 0;
@@ -1756,6 +1806,25 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                 InvalidateRect(g_app->hwnd_model_bgfx, nullptr, FALSE);
             return 0;
         }
+        case ID_REPORT_FIND:
+        case ID_REPORT_OPEN:
+            search_preview(LOWORD(wparam) == ID_REPORT_OPEN);
+            return 0;
+        case ID_SCENE_TIMELINE:
+            g_app->scene_timeline = !g_app->scene_timeline;
+            if (g_app->scene_timeline) castlemist::vid::pause();
+            relayout();
+            update_video_ui(false);
+            return 0;
+        case ID_AUDIO_SOURCE:
+            if (HIWORD(wparam) == CBN_SELCHANGE) {
+                snd::stop();
+                KillTimer(hwnd, TIMER_AUDIO);
+                g_app->audio_seek_dragging = false;
+                select_audio_source();
+                relayout();
+            }
+            return 0;
         case ID_AUDIO_PLAY: {
             const auto& clips = active_audio_entry().audio_clips;
             int sel = audio_selected_index();

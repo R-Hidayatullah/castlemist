@@ -142,10 +142,18 @@ Verified layouts for specific versions are built in for use without a template.
 | Container `mpsd` | A grayscale map shadow overview. White means lit. Detailed tiles show the midpoint of their range because their per-pixel encoding is unknown. |
 | Containers `cmaC`, `prlt`, `mMet` | Model paths and collision file IDs, portal start points and exits, or map IDs and types. Large listings stop at about one million characters. |
 | Content **Anim only** | A standalone MODL clip's name, duration, frame rate and track groups, or the counts in an animation bank. |
-| Containers `anic`, `emoc` | Animation variants, step and trigger counts, durations, emote model IDs and timing. |
+| Container `ABIX` | Audio bank file IDs grouped by language. Some small indexes contain only empty slots. |
+| Container `AMAT` | Material texture slots, render states, shader variants and Direct3D program sizes. |
+| Container `AMSP` | Sample IDs and shared sound scripts. Select a sample to load its clips from the open archive, then press **Play**. |
+| Containers `anic`, `emoc` | Animation variants, steps, triggers, state machine bindings, fallbacks and emote timing. |
+| Container `CINP` or chunk `CSCN` | Sequence durations, groups, key counts and referenced files. Switch between **Movie** and **Timeline** when a linked Bink movie is playable. In-engine scenes have a timeline only. |
 | Container `AFNT` and type `glyphs` | Select **Font preview** to [render sample text](docs/research/gw2-afnt.md) with archive glyphs. Open a glyph file to see its atlas. |
 | Types `ttf`, `woff`, `eot`, `swf` | TrueType and WOFF table names and sizes, Embedded OpenType names, or Flash version, compression and declared size. |
 | Types `pak`, `icu`, `v8` | Chromium resource IDs, sizes and aliases, ICU package names and sizes, or V8 snapshot headers. PAK resources stay compressed. |
+
+Use **Find in preview** and press Enter to jump to the next match. Select
+a numeric file ID in a report and click **Open file ID** to follow it in the
+archive. Try `base:121696` for an audio bank index or `base:482659` for a scene.
 
 For a font example, open `base:18453` and choose **Font preview**.
 Switch between **Glyph atlas** and **Render text** to compare the bitmap
@@ -249,8 +257,9 @@ python tools/gw2_api.py --refresh
 
 Filter by **cntc** to browse individual records and select their assets.
 Meshes take preview priority. **STAR** shows a sky chart with the zenith
-at the centre. It plots sprite positions and sizes without sampling the
-atlas. The info panel lists the atlas file ID and star count.
+at the centre. Scroll over a star to zoom in around the pointer. Stars are
+drawn at screen resolution from their original positions, with sizes based
+on their atlas coordinates. The info panel lists the atlas file ID and star count.
 
 Format references from [spjinx/castlemist](https://github.com/spjinx/castlemist/tree/da867242f35c70522271b5973bb9dc6be37de4f6)
 include `parseStars`, `content_kind` and the PackContent root file ID.
@@ -385,6 +394,14 @@ Both need a local archive and the packfile template.
 
 ![Hero Equipment with the wardrobe and default chain armor](docs/assets/screenshot-character.png)
 
+For facial adjustments, choose **Editor tools > Face morph...**. Select a
+shape and drag **Weight**. The list shows the mesh targets and bone regions
+available for the current face. **Close-up** temporarily hides the helmet.
+**Zero** clears one adjustment and **Reset all** clears them together.
+**Done** keeps the edits in the current preview. Changing faces or rebuilding
+the character clears them. These are individual archive weights. The editor
+does not import or save the game's encoded appearance sliders.
+
 Choose a slot and type part of a name in **Wardrobe**. Check **All slots**
 to search across equipment types. Select a row or use **<** and **>** to
 preview the filtered results. Icons come from the local archive. Pieces
@@ -422,8 +439,8 @@ picks its base palette from the accent's luminance, so a bright accent lands on
 a light base and a dark one on a dark base rather than leaving you to work out
 which is readable.
 
-The search field uses the selected palette. The Windows tab strip can still
-appear light in dark mode.
+The menu bar, preview tabs, column headers, filters, search fields and editor
+controls follow the dark palette. The asset list uses alternating row shades.
 
 ## Running it
 

@@ -338,9 +338,48 @@ void emotes(Record root, ExtractedEntry&, std::wostream& s) {
     }
 }
 
-void sequences(Record root, ExtractedEntry&, std::wostream& s) {
+void animationTables(const std::vector<uint8_t>& bytes, int width, std::wostream& s) {
+    for (const auto& c : core::chunks(bytes)) {
+        const Name name(c.name, 4);
+        Chunk chunk(bytes, width, c, nullptr);
+        if (name == "cnfg" && c.version == 0) {
+            chunk.require(c.root, 2*chunk.array_ptr_size());
+            s << L"Aim IK configurations " << chunk.u32(c.root)
+              << L"    Chain groups " << chunk.u32(c.root + chunk.array_ptr_size()) << L"\r\n";
+        } else if (name == "mach" && c.version == 1) {
+            Record root{chunk, chunk.layout(name), c.root};
+            auto machines = root.rows("machines"), models = root.rows("models");
+            s << L"State machines " << machines.count << L"    Model bindings " << models.count;
+            for (size_t i = 0; i < std::min<size_t>(models.count, 128); ++i) {
+                const auto row = models.record(i);
+                next_line(s);
+                s << L"    File ID " << row.file("modelFileId") << L"    Machine " << row.number("machineIndex");
+            }
+            if (models.count > 128) s << L"\r\n    ...";
+            s << L"\r\n";
+        } else if (name == "fall" && c.version == 0) {
+            auto rows = Record{chunk, chunk.layout(name), c.root}.rows("fallbacks");
+            s << L"Animation fallbacks " << rows.count;
+            for (size_t i = 0; i < std::min<size_t>(rows.count, 128); ++i) {
+                const auto row = rows.record(i);
+                auto targets = row.rows("targetAnims","qword");
+                next_line(s);
+                s << L"    " << token(row.token("sourceAnim")) << L" ->";
+                for (size_t j = 0; j < std::min<size_t>(targets.count, 16); ++j)
+                    s << L"  " << token(chunk.bytes().u64(targets[j]));
+            }
+            if (rows.count > 128) s << L"\r\n    ...";
+            s << L"\r\n";
+        }
+    }
+}
+
+void sequences(Record root, ExtractedEntry& entry, std::wostream& s) {
     const auto sequences = root.rows("sequences");
     s << L"Animation sequences (anic)    " << sequences.count << L" sequences\r\n";
+    try { animationTables(entry.decompressed, root.chunk.pointer_size(), s); }
+    catch (const InvalidChunk&) { s << L"An auxiliary animation table is incomplete.\r\n"; }
+    s << L"\r\nSequences and timing\r\n";
     size_t remaining_steps = 1000000;
     for (size_t i = 0; i < sequences.count; ++i) {
         const auto variants = sequences.record(i).rows("animationData");
@@ -365,6 +404,60 @@ void sequences(Record root, ExtractedEntry&, std::wostream& s) {
               << L"    Triggers: " << triggers.count << L"    Stages: " << stages.count
               << L"    Blend: " << v.real("blendInTime") << L" / " << v.real("blendOutTime");
         }
+    }
+}
+
+void material(const std::vector<uint8_t>& bytes, int width, std::wostream& s) {
+    s << L"Material package (AMAT)\r\n";
+    for (const auto& c : core::chunks(bytes)) {
+        Chunk chunk(bytes, width, c, nullptr);
+        if (!std::memcmp(c.name, "GRMT", 4) && c.version == 6) {
+            Record root{chunk, chunk.layout("GRMT"), c.root};
+            auto names = root.rows("texTokens", "token64");
+            s << L"Texture slots " << root.number("texCount") << L"    Sort order " << root.number("sortOrder")
+              << L"    Flags 0x" << std::hex << root.number("flags") << std::dec;
+            for (size_t i = 0; i < names.count; ++i) {
+                next_line(s);
+                s << L"    Slot " << i << L"    " << token(chunk.bytes().u64(names[i]));
+            }
+            s << L"\r\n";
+        }
+        if (std::memcmp(c.name, "BGFX", 4) || c.version < 1 || c.version > 3) continue;
+        Record root{chunk, chunk.layout(c.version == 3 ? "BGFX3" : "BGFX"), c.root};
+        auto shaders = root.rows("shaders"), samplers = root.rows("samplers"), techniques = root.rows("techniques");
+        s << L"\r\nBGFX v" << c.version << L"    Shaders " << shaders.count
+          << L"    Samplers " << samplers.count << L"    Techniques " << techniques.count;
+        for (size_t i = 0; i < techniques.count; ++i) {
+            auto tech = techniques.record(i);
+            auto passes = tech.rows("passes");
+            next_line(s);
+            s << L"Technique " << i << L"    Quality 0x" << std::hex << tech.number("quality") << std::dec
+              << L"    Passes " << passes.count;
+            for (size_t p = 0; p < passes.count; ++p) {
+                auto effects = passes.record(p).rows("effects");
+                next_line(s);
+                s << L"  Pass " << p << L"    Effects " << effects.count;
+                for (size_t k = 0; k < effects.count; ++k) {
+                    auto row = effects.record(k);
+                    auto variants = row.rows("vertexShaderVariants");
+                    next_line(s);
+                    s << L"    " << token(row.token("token")) << L"    State 0x" << std::hex
+                      << row.token("renderState") << std::dec << L"    PS " << row.number("pixelShaderIndex");
+                    for (size_t v = 0; v < std::min<size_t>(variants.count, 32); ++v) {
+                        auto vs = variants.record(v);
+                        s << L"    VS[" << vs.number("variant") << L"] " << vs.number("vertexShaderIndex");
+                    }
+                }
+            }
+        }
+        s << L"\r\n\r\nDirect3D 11 shader programs";
+        for (size_t i = 0; i < shaders.count; ++i) {
+            auto row = shaders.record(i);
+            next_line(s);
+            s << L"    " << (row.number("isPixelShader") ? L"PS " : L"VS ") << i << L"    "
+              << row.nested("dx11Shader").rows("data", "byte").count << L" bytes";
+        }
+        s << L"\r\n";
     }
 }
 
@@ -449,6 +542,16 @@ static bool preview(ExtractedEntry& entry, const nlohmann::json* doc, bool auto_
     const auto& d = entry.decompressed;
     core::PackfileHeader h;
     if (!core::read_header(d, h)) return false;
+    if (core::is_packfile(d, "AMAT")) {
+        entry.kind = PreviewKind::Text;
+        std::wostringstream text;
+        try { material(d, h.pointer_size, text); }
+        catch (const PreviewFull&) { text << L"\r\n... Preview truncated."; }
+        catch (const InvalidChunk&) { text << L"\r\nMalformed material table."; }
+        catch (const InvalidLayout&) { text << L"\r\nUnsupported material layout."; }
+        entry.text_preview = text.str() + L"\r\n" + core::chunk_listing(d);
+        return true;
+    }
     if (std::memcmp(h.container, "MODL", 4) == 0) {
         // An empty GEOM chunk does not make an animation-only file a model.
         // Use the same checked wire traversal as the other PF consumers.

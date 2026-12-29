@@ -3,7 +3,9 @@
 
 #include "detail/map_fly.h"
 #include "detail/state.h"
+#include "detail/model_orientation.h"
 #include "detail/terrain.h"
+#include "castlemist/native/gw2model.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -62,7 +64,7 @@ void set_model(const ModelPreview& model) {
     clear_model();
     // A model preview takes the surface, but leaves any loaded map intact behind
     // it -- the "Map" toggle brings it straight back with no reload.
-    g_scene_shown = false;
+    set_scene_shown(false);
     if (!g_dev || model.meshes.empty()) return;
 
     std::vector<GVertex> verts;
@@ -129,6 +131,9 @@ void set_model(const ModelPreview& model) {
     uint32_t maxIdx = 0;
     for (const auto& m : model.materials) maxIdx = std::max(maxIdx, m.index);
     g_mats.resize(model.materials.empty() ? 0 : maxIdx + 1);
+    std::vector<const GameMaterial*> effects(g_mats.size());
+    for (const auto& gm : model.gameMaterials)
+        if (gm.ok && gm.index < effects.size()) effects[gm.index] = &gm;
     for (const auto& m : model.materials) {
         MaterialGPU g;
         for (int k = 0; k < 4; ++k) g.tint[k] = m.tint[k];
@@ -139,6 +144,19 @@ void set_model(const ModelPreview& model) {
             g.srv = make_srv(t.rgba, t.width, t.height);
             g.srvReduced = make_srv_half(t.rgba, t.width, t.height);
             g.cutout = t.hasCutout;
+            if (auto* gm = effects[m.index]) {
+                // Gloss in the albedo alpha must not punch holes in solid
+                // surfaces. Check the colour pass, not a different prepass.
+                if (!gm->psDXBC.empty())
+                    g.cutout &= model::dxbcHasDiscard(gm->psDXBC.data(), gm->psDXBC.size());
+                // Match the standalone overlay inspection in Game 1:1. Only
+                // premultiplied, depth-disabled effects without a host qualify.
+                if (g_subs.size() == 1 && model.radius < 5 && model.animClips.empty() &&
+                    (gm->shaderPassFlags & 0x20) && ((gm->renderState >> 12) & 0xffff) == 0x6262) {
+                    g.isEffect = false;
+                    g.cutout = false;
+                }
+            }
         }
         if (!m.isEffect && m.normalTex >= 0 && m.normalTex < static_cast<int>(model.textures.size())) {
             const auto& t = model.textures[m.normalTex];
@@ -183,6 +201,20 @@ void set_model(const ModelPreview& model) {
     }
 
     g_center = {model.center[0], model.center[1], model.center[2]};
+    const ModelJoint *head = nullptr, *root = nullptr;
+    for (const auto& joint : model.joints) {
+        if (!_stricmp(joint.name.c_str(), "bone:Head")) head = &joint;
+        if (!_stricmp(joint.name.c_str(), "bone:root")) root = &joint;
+    }
+    Vec3 low{verts.front().px, verts.front().py, verts.front().pz}, high = low;
+    for (const auto& vertex : verts) {
+        low = {std::min(low.x, vertex.px), std::min(low.y, vertex.py), std::min(low.z, vertex.pz)};
+        high = {std::max(high.x, vertex.px), std::max(high.y, vertex.py), std::max(high.z, vertex.pz)};
+    }
+    const float headZ = head && root ? head->pos[2] - root->pos[2] : 0;
+    g_modelOrientation = rotX(negative_z_up(low.z, high.z, headZ) ? 1.57079633f : -1.57079633f);
+    if (!head && high.y - low.y > 3 * std::max(high.x - low.x, high.z - low.z))
+        g_modelOrientation = mul(rotZ(1.57079633f), g_modelOrientation);
     g_radius = model.radius > 1e-3f ? model.radius : 1.0f;
     g_has_model = true;
     build_game_materials(model); // real bgfx DXBC shaders for the "Shader" mode
@@ -420,7 +452,16 @@ bool frame_scene_layer(int layer) {
 // A map scene survives a model preview now, so the surface needs to be told
 // which of the two to draw. Switching back to the map is free: nothing is
 // re-extracted or re-uploaded.
-void set_scene_shown(bool on) { g_scene_shown = on && g_scene_mode; }
+void set_scene_shown(bool on) {
+    // Each surface retains its own orbit and zoom while the other is shown.
+    static Mat4 otherRotation = identity();
+    static float otherDistance = 1.7f;
+    on = on && g_scene_mode;
+    if (g_scene_shown == on) return;
+    std::swap(g_rot, otherRotation);
+    std::swap(g_dist, otherDistance);
+    g_scene_shown = on;
+}
 bool scene_shown() { return g_scene_mode && g_scene_shown; }
 
 // Builds GPU game (bgfx DXBC) materials for the scene models from a set of

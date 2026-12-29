@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cwchar>
+#include <cwctype>
 #include <cstdio>
 #include <optional>
 #include <thread>
@@ -20,6 +21,44 @@
 #include "castlemist/format/strs_view.h"
 
 namespace castlemist::ui {
+
+void search_preview(bool open_file) {
+    const HWND report = g_app->hwnd_text_preview;
+    wchar_t query[129]{};
+    GetWindowTextW(g_app->hwnd_report_query, query, 129);
+    DWORD first = 0, last = 0;
+    SendMessageW(report, EM_GETSEL, reinterpret_cast<WPARAM>(&first), reinterpret_cast<LPARAM>(&last));
+    std::wstring text(size_t(GetWindowTextLengthW(report))+1, L'\0');
+    text.resize(GetWindowTextW(report, text.data(), int(text.size())));
+    if (open_file) {
+        auto id = last > first && last <= text.size() ? text.substr(first, last-first) : std::wstring(query);
+        if (id.size() <= 10 && id.find_first_not_of(L"0123456789") == std::wstring::npos && !id.empty()) {
+            auto file = std::wcstoull(id.c_str(), nullptr, 10);
+            auto base = file <= UINT32_MAX ? get_by_base_id(g_app->data_gw2, uint32_t(file)) : 0;
+            if (base && base <= g_app->data_gw2.mft_data_list.size()) {
+                on_entry_selected(base-1);
+                return;
+            }
+        }
+        SetWindowTextW(g_app->hwnd_status_label, L"Select a numeric file ID in the preview or enter one from this archive.");
+        return;
+    }
+    if (!*query) { SetFocus(g_app->hwnd_report_query); return; }
+    auto find = [&](size_t offset) {
+        return std::search(text.begin()+offset, text.end(), query, query+std::wcslen(query),
+                           [](wchar_t a, wchar_t b) { return std::towlower(a) == std::towlower(b); });
+    };
+    auto found = find(std::min<size_t>(last, text.size()));
+    if (found == text.end() && last) found = find(0);
+    if (found == text.end()) {
+        SetWindowTextW(g_app->hwnd_status_label, L"No match in this preview.");
+        return;
+    }
+    const auto pos = found-text.begin();
+    SendMessageW(report, EM_SETSEL, pos, pos+std::wcslen(query));
+    SendMessageW(report, EM_SCROLLCARET, 0, 0);
+    SetWindowTextW(g_app->hwnd_status_label, L"Match selected in preview.");
+}
 
 void show_pimg_preview(const ExtractedEntry& entry) {
     if(!entry.pimg || entry.pimg->views.empty()) return;
@@ -70,7 +109,7 @@ void update_preview_texture() {
 
     castlemist::gfx::set_texture(g_app->current_entry.preview_dxgi_format, g_app->current_entry.preview_width,
                          g_app->current_entry.preview_height, g_app->current_entry.preview_pitch,
-                         g_app->current_entry.preview_pixels.data());
+                         g_app->current_entry.preview_pixels.data(), g_app->current_entry.chart_stars);
     g_app->preview_zoom = 1.0f;
     g_app->preview_pan_x = 0.0f;
     g_app->preview_pan_y = 0.0f;
@@ -235,6 +274,7 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
     close_character_dialog();
     g_app->current_entry = std::move(entry);
     g_app->has_loaded_entry = true;
+    g_app->scene_timeline = false;
 
     castlemist::hex::set_data(g_app->hwnd_hex_before, g_app->current_entry.compressed.data(),
                       g_app->current_entry.compressed.size());
@@ -254,6 +294,11 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
     castlemist::texpanel::set_model(g_app->hwnd_tex_info, nullptr);
 
     // Route the decoded payload to whichever preview surface fits its type.
+    // Keep a cached map available without covering the newly selected file.
+    if (g_app->current_entry.kind != PreviewKind::Map) {
+        castlemist::render::set_scene_shown(false);
+        SendMessageW(g_app->hwnd_show_map, BM_SETCHECK, BST_UNCHECKED, 0);
+    }
     switch (g_app->current_entry.kind) {
     case PreviewKind::Image:
         castlemist::render::clear_model();
@@ -393,18 +438,7 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
     case PreviewKind::Audio: {
         castlemist::gfx::clear_texture();
         castlemist::render::clear_model();
-        const auto& clips = g_app->current_entry.audio_clips;
-        SendMessageW(g_app->hwnd_audio_combo, CB_RESETCONTENT, 0, 0);
-        if (clips.size() > 1) {
-            for (size_t i = 0; i < clips.size(); ++i) {
-                wchar_t item[64];
-                swprintf(item, 64, L"Sound %zu / %zu", i + 1, clips.size());
-                SendMessageW(g_app->hwnd_audio_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
-            }
-            SendMessageW(g_app->hwnd_audio_combo, CB_SETCURSEL, 0, 0);
-        }
-        update_audio_info(0);
-        update_audio_seek_ui(true);
+        populate_audio();
         break;
     }
     case PreviewKind::Video: {

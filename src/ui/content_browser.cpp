@@ -29,7 +29,10 @@ void render_content_sub() {
         show_pimg_preview(e);
     } else if (e.is_image && !e.preview_pixels.empty()) {
         castlemist::gfx::set_texture(e.preview_dxgi_format, e.preview_width, e.preview_height,
-                            e.preview_pitch, e.preview_pixels.data());
+                            e.preview_pitch, e.preview_pixels.data(), e.chart_stars);
+        g_app->preview_zoom = 1.f;
+        g_app->preview_pan_x = g_app->preview_pan_y = 0.f;
+        g_app->preview_rotation_quarters = 0;
     } else if (e.kind == PreviewKind::Model && e.model) {
         castlemist::render::set_model(*e.model);
         g_app->bgfx_model_loaded = false;
@@ -44,17 +47,8 @@ void render_content_sub() {
                          ? BST_CHECKED : BST_UNCHECKED, 0);
         populate_lod_controls();
         update_gizmo_readout();
-    } else if (e.kind == PreviewKind::Audio && !e.audio_clips.empty()) {
-        SendMessageW(g_app->hwnd_audio_combo, CB_RESETCONTENT, 0, 0);
-        if (e.audio_clips.size() > 1) {
-            for (size_t i = 0; i < e.audio_clips.size(); ++i) {
-                wchar_t it[48]; swprintf(it, 48, L"Sound %zu / %zu", i + 1, e.audio_clips.size());
-                SendMessageW(g_app->hwnd_audio_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(it));
-            }
-            SendMessageW(g_app->hwnd_audio_combo, CB_SETCURSEL, 0, 0);
-        }
-        update_audio_info(0);
-        update_audio_seek_ui(true);
+    } else if (e.kind == PreviewKind::Audio) {
+        populate_audio();
     } else {
         SetWindowTextW(g_app->hwnd_text_preview,
                        e.text_preview.empty() ? L"(no visual/audio preview for this asset type)"

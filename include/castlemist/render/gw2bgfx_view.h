@@ -127,6 +127,15 @@ bool uses_shader_time();
 bool equip(Gw2Dat& dat, Slot slot, const Equipment& item, std::string& error);
 void unequip(Slot slot);
 Equipment equipped(Slot slot);
+struct FaceControl {
+    uint64_t token;
+    bool bone;
+    float value;
+};
+std::vector<FaceControl> face_controls();
+void set_face_control(uint64_t token, bool bone, float value);
+void reset_face();
+void frame_face(bool closeUp);
 /// Recolor exposed skin across the generated face and equipment atlases.
 COLORREF skin_color();
 void set_skin_color(COLORREF color);

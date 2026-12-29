@@ -1,6 +1,8 @@
 #include "test_framework.h"
 
 #include "detail/equipment.h"
+#include "detail/face_morph.h"
+#include "detail/model_orientation.h"
 #include "castlemist/db/index_db.h"
 #include "detail/particles.h"
 #include "castlemist/render/model_renderer.h"
@@ -14,6 +16,43 @@
 
 namespace view = castlemist::gw2bgfxview;
 using view::Slot;
+
+CM_TEST(model_orientation, rig_overrides_prop_extents) {
+    using castlemist::render::negative_z_up;
+    CHECK(negative_z_up(-72.f, 2.f));
+    CHECK(!negative_z_up(-72.f, 2.f, 10.f));
+    CHECK(negative_z_up(-2.f, 72.f, -10.f));
+    CHECK(!negative_z_up(-2.f, 72.f));
+    CHECK(!negative_z_up(-10.f, 10.f));
+}
+
+CM_TEST(face, mesh_weights_are_additive_reversible_and_use_separate_normal_indices) {
+    view::detail::MorphMesh mesh;
+    mesh.stride = 24;
+    mesh.normalOffset = 12;
+    mesh.floatNormal = true;
+    mesh.source.resize(48);
+    mesh.targets = {{7, {{1, {2, 0, 0}}}, {{0, {0, 4, 0}}}},
+                    {8, {{1, {1, 0, 0}}, {2, {99, 0, 0}}}, {}}};
+    auto bytes = mesh.evaluate({{7, .5f}, {8, -.25f}});
+    float data[12];
+    std::memcpy(data, bytes.data(), sizeof(data));
+    CHECK_EQ(data[0], 0.f);
+    CHECK_EQ(data[4], 2.f);
+    CHECK_EQ(data[6], .75f);
+    CHECK_EQ(data[10], 0.f);
+    CHECK(mesh.evaluate({}) == std::vector<uint8_t>(48));
+    CHECK(mesh.evaluate({{7, .5f}, {8, -.25f}}) == bytes);
+}
+
+CM_TEST(face, region_uses_signed_limits) {
+    castlemist::extract::composite::FaceBone bone{1, 2, -.5f, 1.f, {.5f,0,0}, {0,.25f,0}};
+    castlemist::granny::LocalFactors factors;
+    view::detail::adjustBone(factors, bone, -1.f);
+    CHECK_EQ(factors.scale[0], .75f);
+    CHECK_EQ(factors.translation[1], .875f);
+    CHECK_EQ(factors.scale[1], 1.f);
+}
 
 CM_TEST(model_textures, particle_joint_and_flipbook_start_are_respected) {
     ModelPreview model;
@@ -282,6 +321,42 @@ int different(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b) {
     return count;
 }
 } // namespace
+
+CM_TEST(character, face_edits_restore_the_original_frame) {
+    const char* path = std::getenv("GW2_TEST_BGFX_DAT");
+    if (!path || !view::available()) SKIP("set GW2_TEST_BGFX_DAT for D3D11 archive test");
+    Gw2Dat dat;
+    load_dat_file(dat, path);
+    std::string error;
+    if (auto tpl = std::getenv("GW2_TEST_TEMPLATE"))
+        CHECK(castlemist::tpl::load_from_file(tpl, error));
+    HiddenWindow window;
+    CHECK(window.hwnd && view::initialize(window.hwnd));
+    const auto races = view::character_races(dat);
+    auto human = std::find(races.begin(), races.end(), L"HumanFemale");
+    CHECK(human != races.end());
+    CHECK(view::create_character(dat, int(human - races.begin()), error));
+    view::Equipment face{};
+    face.fileId = 35396;
+    CHECK(view::equip(dat, Slot::Face, face, error));
+    view::set_playing(false);
+    view::frame_face(true);
+    const auto before = frame("face-original");
+    auto controls = view::face_controls();
+    CHECK(!controls.empty());
+    for (bool bone : {false, true}) {
+        for (const auto& c : controls)
+            if (c.bone == bone) view::set_face_control(c.token, bone, .5f);
+        CHECK(different(before, frame(bone ? "face-bone" : "face-mesh")) > 100);
+        view::reset_face();
+        CHECK_EQ(different(before, frame("face-reset")), 0);
+    }
+    view::frame_face(false);
+    CHECK(view::set_model(dat, 6366 - 1, error));
+    CHECK(view::face_controls().empty());
+    auto overlay = frame("standalone-overlay");
+    CHECK(different(overlay, std::vector<uint32_t>(overlay.size(), overlay.front())) > 100);
+}
 
 CM_TEST(character, skin_infusion_render_and_restore) {
     const char* path = std::getenv("GW2_TEST_BGFX_DAT");

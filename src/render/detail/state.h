@@ -428,6 +428,7 @@ inline int g_w = 1, g_h = 1;
 inline Vec3 g_center{0, 0, 0};
 inline float g_radius = 1.0f;
 inline Mat4 g_rot = identity(); // accumulated free-trackball model rotation
+inline Mat4 g_modelOrientation = identity();
 inline float g_dist = 1.7f;     // camera distance in bounding-radius units (zoom)
 inline RenderMode g_mode = RenderMode::Full;
 

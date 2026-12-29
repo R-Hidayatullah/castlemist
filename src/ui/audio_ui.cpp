@@ -60,6 +60,41 @@ int audio_selected_index() {
     return s < 0 ? 0 : s;
 }
 
+void select_audio_source() {
+    auto& entry = active_audio_entry();
+    auto source = SendMessageW(g_app->hwnd_audio_source, CB_GETCURSEL, 0, 0);
+    if (!entry.audio_sources.empty()) {
+        entry.audio_clips.clear();
+        if (size_t(source) < entry.audio_sources.size())
+            entry.audio_clips = load_audio_source(g_app->data_gw2, entry.audio_sources[source]);
+    }
+    auto combo = g_app->hwnd_audio_combo;
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    const size_t count = entry.audio_clips.size();
+    if (count > 1) {
+        for (size_t i = 0; i < count; ++i) {
+            auto label = L"Sound " + std::to_wstring(i+1) + L" / " + std::to_wstring(count);
+            SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+        }
+        SendMessageW(combo, CB_SETCURSEL, 0, 0);
+    }
+    EnableWindow(g_app->hwnd_audio_play, count > 0);
+    EnableWindow(g_app->hwnd_audio_seek, count > 0);
+    update_audio_info(0);
+    update_audio_seek_ui(true);
+}
+
+void populate_audio() {
+    auto combo = g_app->hwnd_audio_source;
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    for (auto file : active_audio_entry().audio_sources) {
+        auto label = L"Sample " + std::to_wstring(file);
+        SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+    }
+    SendMessageW(combo, CB_SETCURSEL, 0, 0);
+    select_audio_source();
+}
+
 // Fill the strs table with one row per string record. `base` is the file's
 // baseTextId (from the txtm-derived textbase map, -1 when unknown) so each row can
 // show its real global textId; packed records are RC4-decrypted when their key is
@@ -77,7 +112,7 @@ size_t populate_strs_table(const std::vector<uint8_t>& bytes, long long base) {
         if (!r.packed) {
             wcscpy(enc, L"raw UTF-16");
         } else if (r.locked) {
-            swprintf(enc, 64, L"packed rb=%u \x1F513 no key", r.rangeBits);
+            swprintf(enc, 64, L"packed rb=%u (no key)", r.rangeBits);
         } else {
             swprintf(enc, 64, L"packed rb=%u decrypted", r.rangeBits);
         }
@@ -99,6 +134,8 @@ void update_audio_info(int sel) {
     const auto& clips = active_audio_entry().audio_clips;
     if (sel < 0 || sel >= static_cast<int>(clips.size())) {
         g_app->audio_sel_info = castlemist::snd::ClipInfo{};
+        auto summary = L"No playable clip in this sample.\r\n\r\n" + active_audio_entry().text_preview;
+        SetWindowTextW(g_app->hwnd_text_preview, summary.c_str());
         return;
     }
     const auto& c = clips[sel];
@@ -138,7 +175,8 @@ void update_audio_info(int sel) {
                  L"Could not decode this sound for playback.",
                  c.codec.c_str(), sel + 1, clips.size(), c.data.size());
     }
-    SetWindowTextW(g_app->hwnd_text_preview, buf);
+    auto summary = std::wstring(buf) + L"\r\n\r\n" + active_audio_entry().text_preview;
+    SetWindowTextW(g_app->hwnd_text_preview, summary.c_str());
 }
 
 // Reflect the live playback head onto the seek trackbar + "pos / dur" label.

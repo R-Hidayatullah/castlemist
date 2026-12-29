@@ -161,8 +161,11 @@ inline constexpr ContentFilterChoice kContentFilters[] = {
     {L"Texture - ATET",                 "ATET",              "",     ""},
     {L"Texture - CTEX",                 "CTEX",              "",     ""},        // 66
     {L"Texture - DDS",                  "DDS ",              "",     ""},        // 17727 (padded magic)
-    {L"Cinematic scene - CSCN",         "",                  "CSCN", ""},        // 1446
-    {L"Material shaders - BGFX",        "",                  "BGFX", ""},        // 2817
+    {L"Cinematic scene - CINP / CSCN",  "",                  "CSCN", ""},
+    {L"Material shaders - AMAT / BGFX", "",                  "BGFX", ""},
+    {L"Animation config - anic",        "",                  "seqn", ""},
+    {L"Audio bank index - ABIX",        "",                  "BIDX", ""},
+    {L"Sound script - AMSP",            "",                  "AMSP", ""},
     {L"Map props - prp2",               "",                  "prp2", ""},        // 284
     // The fourcc really is "trn." with a trailing dot, like "env." and "msn.".
     {L"Map terrain - trn.",             "",                  "trn.", ""},        // 284
@@ -256,6 +259,10 @@ constexpr UINT_PTR ID_VIDEO_VOLUME = 2099;  // volume trackbar (0..100)
 constexpr UINT_PTR ID_VIDEO_TRACK = 2100;   // audio-track selector (multi-track Binks)
 constexpr UINT_PTR ID_VIDEO_SUBS = 2101;    // subtitle toggle (searches the CINP scripts)
 constexpr UINT_PTR ID_VIDEO_CLIP = 2102;    // which movie of a CINP cinematic to play
+constexpr UINT_PTR ID_AUDIO_SOURCE = 2160;
+constexpr UINT_PTR ID_REPORT_FIND = 2161;
+constexpr UINT_PTR ID_REPORT_OPEN = 2162;
+constexpr UINT_PTR ID_SCENE_TIMELINE = 2163;
 constexpr UINT_PTR TIMER_ANIM = 1;
 /// ~60 Hz pump for the fly view: integrates WASD movement and repaints. Runs
 /// only while the fly view owns the surface.
@@ -341,6 +348,9 @@ struct AppState {
     HWND hwnd_preview = nullptr;      // image D3D surface (gw2gfx)
     HWND hwnd_model = nullptr;        // model D3D surface (gw2m3d)
     HWND hwnd_text_preview = nullptr; // text read-only edit
+    HWND hwnd_report_query = nullptr, hwnd_report_find = nullptr, hwnd_report_open = nullptr;
+    HWND hwnd_scene_timeline = nullptr, hwnd_audio_source = nullptr;
+    bool scene_timeline = false;
     HWND hwnd_strs_list = nullptr;    // strs string table as a sortable report table
     HWND hwnd_content_list = nullptr;  // master: cntc content TYPES (kind == Content)
     HWND hwnd_content_child = nullptr; // child: the entries (objects) of the selected type
@@ -612,6 +622,9 @@ void refresh_lod_controls();
 void populate_lod_controls();
 
 // ---- audio_ui.cpp -- the audio transport and the strs table
+void populate_audio();
+void select_audio_source();
+void search_preview(bool open_file);
 ExtractedEntry& active_audio_entry();
 int audio_selected_index();
 size_t populate_strs_table(const std::vector<uint8_t>& bytes, long long base);

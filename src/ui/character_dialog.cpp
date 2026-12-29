@@ -12,6 +12,7 @@
 #include <fstream>
 
 #include "castlemist/core/text.h"
+#include "castlemist/extract/composite.h"
 #include "castlemist/render/gw2bgfx_view.h"
 
 #include <algorithm>
@@ -126,7 +127,7 @@ void channels(HWND dlg) {
 void drawChannel(HWND dlg, const DRAWITEMSTRUCT& item) {
     bool selected = item.itemState & ODS_SELECTED;
     auto box = item.rcItem;
-    FillRect(item.hDC, &box, GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
+    FillRect(item.hDC, &box, g_theme_is_dark ? theme_brush(selected ? kColHover : kColPanel) : GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
     if (item.itemID == UINT(-1)) return;
     const auto& state = editor(dlg);
     int ch = int(item.itemData);
@@ -148,7 +149,7 @@ void drawChannel(HWND dlg, const DRAWITEMSTRUCT& item) {
     else if (!state.mount) chip(piece.color);
     const int saved = SaveDC(item.hDC);
     SetBkMode(item.hDC, TRANSPARENT);
-    SetTextColor(item.hDC, GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
+    SetTextColor(item.hDC, g_theme_is_dark ? kColText : GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
     wchar_t label[48]{};
     SendMessageW(item.hwndItem, CB_GETLBTEXT, item.itemID, reinterpret_cast<LPARAM>(label));
     DrawTextW(item.hDC, label, -1, &box, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
@@ -375,7 +376,7 @@ void drawHeroSlot(HWND dlg, const DRAWITEMSTRUCT& button) {
               DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     line.top = line.bottom;
     line.bottom = rect.bottom;
-    if (!selected) SetTextColor(button.hDC, GetSysColor(COLOR_GRAYTEXT));
+    if (!selected) SetTextColor(button.hDC, g_theme_is_dark ? kColSubtle : GetSysColor(COLOR_GRAYTEXT));
     DrawTextW(button.hDC, choice.file ? choice.name.c_str() : L"Empty", -1, &line,
               DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     if (button.itemState & ODS_FOCUS) {
@@ -447,7 +448,7 @@ void drawRow(HWND dlg, const DRAWITEMSTRUCT& row) {
     auto& state = editor(dlg);
     bool selected = row.itemState & ODS_SELECTED;
     RECT rect = row.rcItem;
-    FillRect(row.hDC, &rect, GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
+    FillRect(row.hDC, &rect, g_theme_is_dark ? theme_brush(selected ? kColHover : kColPanel) : GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
     if (row.itemID >= state.visible.size()) return;
     const auto& choice = *state.visible[row.itemID];
     int side = rect.bottom - rect.top - 4;
@@ -466,7 +467,7 @@ void drawRow(HWND dlg, const DRAWITEMSTRUCT& row) {
     }
     const int saved = SaveDC(row.hDC);
     SetBkMode(row.hDC, TRANSPARENT);
-    SetTextColor(row.hDC, GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
+    SetTextColor(row.hDC, g_theme_is_dark ? kColText : GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
     auto label = [&](const std::wstring& text, RECT box) {
         DrawTextW(row.hDC, text.c_str(), -1, &box, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     };
@@ -477,7 +478,7 @@ void drawRow(HWND dlg, const DRAWITEMSTRUCT& row) {
     label(choice.name, line);
     line.top = line.bottom;
     line.bottom = rect.bottom;
-    if (!selected) SetTextColor(row.hDC, GetSysColor(COLOR_GRAYTEXT));
+    if (!selected) SetTextColor(row.hDC, g_theme_is_dark ? kColSubtle : GetSysColor(COLOR_GRAYTEXT));
     std::wstring detail = slots[int(choice.slot)];
     if (choice.id) {
         detail += choice.type == 66 ? L"   Skin " : choice.type == 51 ? L"   Outfit " : L"   Item ";
@@ -985,7 +986,68 @@ void showEditor(bool mount);
 void showHero(HWND dlg);
 void resumeHero(HWND dlg);
 
+INT_PTR editorColors(UINT msg, WPARAM wp) {
+    if (!g_theme_is_dark) return FALSE;
+    if (msg == WM_CTLCOLORDLG) return reinterpret_cast<INT_PTR>(theme_brush(kColBg));
+    const bool panel = msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORLISTBOX;
+    if (!panel && msg != WM_CTLCOLORSTATIC && msg != WM_CTLCOLORBTN) return FALSE;
+    auto dc = reinterpret_cast<HDC>(wp);
+    SetTextColor(dc, kColText);
+    SetBkColor(dc, panel ? kColPanel : kColBg);
+    return reinterpret_cast<INT_PTR>(theme_brush(panel ? kColPanel : kColBg));
+}
+
+INT_PTR CALLBACK faceProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
+    if (auto brush = editorColors(msg, wp)) return brush;
+    using Controls = std::vector<view::FaceControl>;
+    if (msg == WM_INITDIALOG) {
+        SetWindowLongPtrW(dlg, DWLP_USER, lp);
+        const auto& controls = *reinterpret_cast<Controls*>(lp);
+        for (const auto& control : controls) {
+            auto name = core::from_ascii(extract::composite::componentName(control.token));
+            if (control.bone) name += L"  (bone)";
+            SendDlgItemMessageW(dlg, IDC_FACE_TARGET, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+        }
+        SendDlgItemMessageW(dlg, IDC_FACE_TARGET, LB_SETCURSEL, 0, 0);
+        RECT owner{};
+        GetWindowRect(GetParent(dlg), &owner);
+        SetWindowPos(dlg, nullptr, owner.left, owner.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        CheckDlgButton(dlg, IDC_FACE_CLOSEUP, BST_CHECKED);
+        view::frame_face(true);
+        refresh_theme(dlg);
+    } else if (msg == WM_CLOSE || (msg == WM_COMMAND && (LOWORD(wp) == IDCANCEL || LOWORD(wp) == IDOK))) {
+        view::frame_face(false);
+        refresh();
+        EndDialog(dlg, IDOK);
+        return TRUE;
+    } else if (msg != WM_HSCROLL && msg != WM_COMMAND) return FALSE;
+
+    auto* controls = reinterpret_cast<Controls*>(GetWindowLongPtrW(dlg, DWLP_USER));
+    auto index = SendDlgItemMessageW(dlg, IDC_FACE_TARGET, LB_GETCURSEL, 0, 0);
+    if (!controls || size_t(index) >= controls->size()) return FALSE;
+    auto& c = (*controls)[index];
+    HWND slider = GetDlgItem(dlg, IDC_FACE_WEIGHT);
+    if (msg == WM_HSCROLL || (msg == WM_COMMAND && LOWORD(wp) == IDC_FACE_ZERO)) {
+        c.value = msg == WM_HSCROLL ? float(SendMessageW(slider, TBM_GETPOS, 0, 0)) / 100.f : 0.f;
+        view::set_face_control(c.token, c.bone, c.value);
+    } else if (msg == WM_COMMAND && LOWORD(wp) == IDC_FACE_RESET) {
+        view::reset_face();
+        for (auto& control : *controls) control.value = 0;
+    } else if (msg == WM_COMMAND && LOWORD(wp) == IDC_FACE_CLOSEUP) {
+        view::frame_face(IsDlgButtonChecked(dlg, IDC_FACE_CLOSEUP) == BST_CHECKED);
+    }
+    const int value = int(std::lround(c.value*100));
+    if (msg != WM_HSCROLL) {
+        SendMessageW(slider, TBM_SETRANGE, TRUE, MAKELONG(-100, c.bone ? 100 : 125));
+        SendMessageW(slider, TBM_SETPOS, TRUE, value);
+    }
+    SetDlgItemTextW(dlg, IDC_FACE_VALUE, (std::to_wstring(value) + L"%").c_str());
+    refresh();
+    return TRUE;
+}
+
 INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
+    if (auto brush = editorColors(msg, wp)) return brush;
     switch (msg) {
     case WM_INITDIALOG: {
         SetWindowLongPtrW(dlg, DWLP_USER, reinterpret_cast<LONG_PTR>(new Editor));
@@ -1060,6 +1122,19 @@ INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         resolvePreview(dlg, true);
         return TRUE;
     case WM_COMMAND: {
+        if (LOWORD(wp) == IDC_FACE_EDIT) {
+            auto controls = view::face_controls();
+            if (controls.empty()) {
+                status(dlg, L"Choose a face in the Face slot or build a playable character to edit its shape.");
+                return TRUE;
+            }
+            std::sort(controls.begin(), controls.end(), [](auto a, auto b) {
+                return extract::composite::componentName(a.token) < extract::composite::componentName(b.token);
+            });
+            DialogBoxParamW(g_hinstance, MAKEINTRESOURCEW(IDD_FACE_EDIT), dlg, faceProc,
+                            reinterpret_cast<LPARAM>(&controls));
+            return TRUE;
+        }
         if (heroSlotControl(LOWORD(wp))) {
             if (HIWORD(wp) == BN_CLICKED) {
                 editor(dlg).selected = static_cast<Slot>(LOWORD(wp) - IDC_HERO_SLOT_FIRST);
@@ -1322,6 +1397,7 @@ void showEditor(bool mount) {
             auto y = std::clamp(pane.top, area.top, std::max(area.top, area.bottom - height));
             SetWindowPos(dlg, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
         }
+        refresh_theme(dlg);
         if (!mount) showHero(dlg);
         else ShowWindow(dlg, SW_SHOW);
     } else MessageBoxW(g_app->hwnd_main, L"Could not load the character dialog.", L"Character", MB_ICONERROR);

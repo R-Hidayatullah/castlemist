@@ -19,6 +19,7 @@
 #include "castlemist/extract/media_types.h"
 #include "castlemist/extract/model_types.h"
 #include "castlemist/extract/pimg.h"
+#include "castlemist/extract/star_field.h"
 
 namespace castlemist::extract {
 /// Sequence tokens from the archive's emote timing table, for matching decoded clips.
@@ -83,6 +84,9 @@ struct ExtractedEntry {
     // Metadata-only for interactive PIMG; ordinary bitmap callers still receive pixels.
     std::shared_ptr<castlemist::extract::PimgImage> pimg;
 
+    // STAR charts retain subpixel positions alongside the export bitmap.
+    std::vector<castlemist::extract::ChartStar> chart_stars;
+
     /// @brief Text/Strs contents or a supplementary description for image/model previews.
     std::wstring text_preview;
 
@@ -94,6 +98,9 @@ struct ExtractedEntry {
 
     /// @brief Filled for PreviewKind::Audio: one entry per embedded sound.
     std::vector<AudioClipCPU> audio_clips;
+    // AMSP references can include entire multi-clip banks. Resolve only the
+    // selected source, keeping audio_clips as the current bank's transport.
+    std::vector<uint32_t> audio_sources;
 
     /// @brief Filled for PreviewKind::Content: every external asset fileId the blob references.
     std::vector<uint32_t> content_asset_ids;
@@ -152,6 +159,7 @@ struct ExtractedEntry {
 /// @throws std::runtime_error, castlemist::cmp::decode_error on malformed data.
 /// @see extract_entry(const std::string&, const MftData&) for background-thread use.
 ExtractedEntry extract_entry(Gw2Dat& data_gw2, uint32_t mft_index);
+std::vector<AudioClipCPU> load_audio_source(Gw2Dat& dat, uint32_t file_id);
 ExtractedEntry extract_entry_tiled(Gw2Dat& data_gw2, uint32_t mft_index);
 
 /// @brief Background-thread-safe overload.

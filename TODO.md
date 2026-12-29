@@ -115,11 +115,11 @@ Small or well-defined work.
       IDs matched to the API. Record unavailable or unpublished IDs separately.
 
 **UI**
-- [ ] Dark mode for the tab strip (needs owner-drawing)
+- [x] Dark mode for the tab strip.
 - [ ] Check search text, selection and placeholder contrast on supported Windows versions.
 
 **Audio**
-- [ ] Load AMSP sounds on selection to remove the 512-sample limit.
+- [x] Load AMSP sounds on selection to remove the 512-sample limit in the script preview.
 
 **Docs**
 

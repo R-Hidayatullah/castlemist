@@ -68,7 +68,7 @@ cbuffer ViewParams : register(b0) {
     float2 offset;
     float rotation;
     float alphaMode;   // 0 RGB, 1 composite, 2 A, 3 R, 4 G, 5 B
-    float tileMode; // 0 legacy, 1 texture page, 2 background, 3 solid page
+    float tileMode; // 0 image, 1 texture page, 2 background, 3 solid page, 4 sky chart
     float _pad;
     float4 background; // RGB plus a checkerboard flag
     float4 solidColor;
@@ -99,7 +99,8 @@ float4 PSMain(VSOut input) : SV_TARGET {
     if (tileMode == 2.0) return float4(bg, 1.0);
     if (any(input.uv < 0.0) || any(input.uv > 1.0))
         return float4(bg, 1.0);
-    float4 texel = tileMode == 3.0 ? solidColor : tex0.SampleLevel(samp0, input.uv, 0);
+    float4 texel = tileMode == 4.0 ? float4(5.0/255, 10.0/255, 24.0/255, 1.0)
+                 : tileMode == 3.0 ? solidColor : tex0.SampleLevel(samp0, input.uv, 0);
     if (alphaMode < 0.5)
         return float4(texel.rgb, 1.0);
     // Show the stored opacity directly. Keep the output opaque even at alpha zero.
@@ -109,7 +110,94 @@ float4 PSMain(VSOut input) : SV_TARGET {
     if (alphaMode > 1.5) return float4(texel.aaa, 1.0);
     return float4(lerp(bg, texel.rgb, texel.a), 1.0);
 }
+
+struct StarOut { float4 pos : SV_POSITION; float3 local : TEXCOORD0; };
+
+StarOut VSStar(uint id : SV_VertexID, float3 star : POSITION) {
+    // Invert VSMain's screen-to-image transform. The centre retains its
+    // fractional position even when two stars share a bitmap pixel.
+    float2 p = star.xy * solidColor.w - 0.5;
+    float s = sin(rotation), c = cos(rotation);
+    float2 center = float2(p.x*c + p.y*s, p.y*c - p.x*s) * float2(2,-2) * imageScale + offset;
+    float radius = max(0.65, star.z * solidColor.z);
+    float2 corner = float2(id >= 2 ? 1 : -1, (id & 1) ? 1 : -1);
+    float2 delta = corner * (radius + 2.5);
+    StarOut o;
+    o.pos = float4(center + delta * solidColor.xy, 0, 1);
+    o.local = float3(delta, radius);
+    return o;
+}
+
+float4 PSStar(StarOut input) : SV_TARGET {
+    // Only the radius changes with zoom. The antialiased rim stays one
+    // display pixel wide, with a faint glow just outside the disc.
+    float2 ndc = input.pos.xy * solidColor.xy * float2(1,-1) + float2(-1,1);
+    if (any(abs(ndc - offset) > imageScale)) discard;
+    float d = length(input.local.xy) - input.local.z;
+    float halo = max(d, 0.0);
+    float light = 0.84 * (1.0 - smoothstep(-0.55, 0.55, d)) + 0.16 * exp(-halo*halo);
+    return float4(light.xxx, 0);
+}
 )";
+
+// One small instance per star. Pan, zoom and resizing only change the
+// existing view constants. Keep the bitmap available if setup fails.
+struct StarRenderer {
+    ComPtr<ID3D11VertexShader> vs;
+    ComPtr<ID3D11PixelShader> ps;
+    ComPtr<ID3D11InputLayout> layout;
+    ComPtr<ID3D11BlendState> blend;
+    ComPtr<ID3D11Buffer> points;
+    UINT count = 0;
+
+    bool prepare() {
+        if (blend) return true;
+        ComPtr<ID3DBlob> v, p;
+        if (FAILED(D3DCompile(kShaderSource, sizeof(kShaderSource)-1, "STAR", nullptr, nullptr,
+                              "VSStar", "vs_4_0", 0, 0, &v, nullptr)) ||
+            FAILED(D3DCompile(kShaderSource, sizeof(kShaderSource)-1, "STAR", nullptr, nullptr,
+                              "PSStar", "ps_4_0", 0, 0, &p, nullptr))) return false;
+        D3D11_INPUT_ELEMENT_DESC element{"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0,
+                                         D3D11_INPUT_PER_INSTANCE_DATA, 1};
+        if (FAILED(g_device->CreateInputLayout(&element, 1, v->GetBufferPointer(), v->GetBufferSize(), &layout)) ||
+            FAILED(g_device->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &vs)) ||
+            FAILED(g_device->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &ps))) return false;
+        D3D11_BLEND_DESC desc{};
+        auto& target = desc.RenderTarget[0];
+        target.BlendEnable = TRUE;
+        target.SrcBlend = target.DestBlend = D3D11_BLEND_ONE;
+        target.SrcBlendAlpha = D3D11_BLEND_ZERO;
+        target.DestBlendAlpha = D3D11_BLEND_ONE;
+        target.BlendOp = target.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        target.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        return SUCCEEDED(g_device->CreateBlendState(&desc, &blend));
+    }
+
+    void upload(std::span<const extract::ChartStar> stars) {
+        if (stars.empty() || stars.size_bytes() > UINT32_MAX || !prepare()) return;
+        D3D11_BUFFER_DESC desc{};
+        desc.ByteWidth = UINT(stars.size_bytes());
+        desc.Usage = D3D11_USAGE_IMMUTABLE;
+        desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+        D3D11_SUBRESOURCE_DATA data{stars.data(), 0, 0};
+        if (SUCCEEDED(g_device->CreateBuffer(&desc, &data, &points))) count = UINT(stars.size());
+    }
+
+    void draw() const {
+        if (!points || g_image_view == ImageView::Alpha) return;
+        UINT stride = sizeof(extract::ChartStar), offset = 0;
+        ID3D11Buffer* buffer = points.Get();
+        g_context->IASetInputLayout(layout.Get());
+        g_context->IASetVertexBuffers(0, 1, &buffer, &stride, &offset);
+        g_context->VSSetShader(vs.Get(), nullptr, 0);
+        g_context->PSSetShader(ps.Get(), nullptr, 0);
+        g_context->OMSetBlendState(blend.Get(), nullptr, UINT32_MAX);
+        g_context->DrawInstanced(4, count, 0, 0);
+        g_context->OMSetBlendState(nullptr, nullptr, UINT32_MAX);
+        buffer = nullptr;
+        g_context->IASetVertexBuffers(0, 1, &buffer, &stride, &offset);
+    }
+} g_stars;
 
 // One D3D SRV per decoded page, independent of the atlas's dimensions.
 // Lower-resolution tiles remain visible while higher-resolution ones stream.
@@ -369,6 +457,15 @@ void upload_view_cbuffer() {
                           g_video_texture ? 0.0f : static_cast<float>(g_image_view), 0, 0,
                           {GetRValue(bg) / 255.f, GetGValue(bg) / 255.f, GetBValue(bg) / 255.f,
                            bg == CLR_INVALID ? 1.f : 0.f}};
+        if (g_stars.points) {
+            params.tile_mode = 4;
+            params.solid[0] = 2.f / g_client_width;
+            params.solid[1] = 2.f / g_client_height;
+            // Grow markers more slowly than their separation so zooming
+            // resolves clusters. Keep the chart itself at the exact scale.
+            params.solid[2] = std::sqrt(scale);
+            params.solid[3] = 1.f / extract::ChartStar::side;
+        }
         std::memcpy(mapped.pData, &params, sizeof(params));
         g_context->Unmap(g_view_cbuffer.Get(), 0);
     }
@@ -398,6 +495,7 @@ bool initialize(HWND target_window) {
 }
 
 void shutdown() {
+    g_stars = {};
     clear_pimg();
     g_pimg_stream.reset();
     g_view_cbuffer.Reset();
@@ -427,14 +525,9 @@ void on_resize(int width, int height) {
     create_render_target();
 }
 
-void set_texture(uint32_t dxgi_format, uint32_t width, uint32_t height, uint32_t sys_mem_pitch, const uint8_t* data) {
-    clear_pimg();
-    g_texture_view.Reset();
-    g_has_texture = false;
-    // A still image replaces any video streaming surface that was up.
-    g_video_texture.Reset();
-    g_video_width = 0;
-    g_video_height = 0;
+void set_texture(uint32_t dxgi_format, uint32_t width, uint32_t height, uint32_t sys_mem_pitch, const uint8_t* data,
+                 std::span<const extract::ChartStar> stars) {
+    clear_texture();
 
     if (!g_device || data == nullptr || width == 0 || height == 0) {
         return;
@@ -466,6 +559,7 @@ void set_texture(uint32_t dxgi_format, uint32_t width, uint32_t height, uint32_t
 
     g_tex_width = width;
     g_tex_height = height;
+    g_stars.upload(stars);
     g_has_texture = true;
     g_rotation_quarters = 0; // a newly selected image always starts unrotated
     reset_view();
@@ -473,6 +567,7 @@ void set_texture(uint32_t dxgi_format, uint32_t width, uint32_t height, uint32_t
 
 void clear_texture() {
     clear_pimg();
+    g_stars.points.Reset();
     g_texture_view.Reset();
     g_has_texture = false;
     g_video_texture.Reset();
@@ -481,6 +576,7 @@ void clear_texture() {
 }
 
 bool pimg_active() { return bool(g_pimg); }
+bool star_chart_active() { return bool(g_stars.points); }
 std::wstring pimg_status() { return g_pimg ? g_pimg->status : L""; }
 
 void set_pimg(Gw2Dat& dat,const extract::PimgView& view) {
@@ -503,6 +599,7 @@ void set_pimg(Gw2Dat& dat,const extract::PimgView& view) {
 }
 
 bool begin_video(uint32_t width, uint32_t height) {
+    g_stars.points.Reset();
     if(g_pimg) clear_pimg();
     if (!g_device || width == 0 || height == 0) {
         return false;
@@ -633,6 +730,7 @@ void render() {
             ID3D11ShaderResourceView* srv=g_texture_view.Get();
             g_context->PSSetShaderResources(0,1,&srv);
             g_context->Draw(4,0);
+            g_stars.draw();
         }
         ID3D11ShaderResourceView* none=nullptr;
         g_context->PSSetShaderResources(0,1,&none);

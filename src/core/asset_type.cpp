@@ -116,7 +116,7 @@ std::string asset_extension(std::span<const uint8_t> data) {
             constexpr std::string_view known[] = {
                 "ARMF","txtm","txtV","ASND","ABNK","ABIX","AMSP","MODL","bone","STAR","cmaC",
                 "DEPS","eula","cntc","prlt","hvkC","mapc","area","mpsd","mMet","PIMG","AMAT",
-                "cmpc","CINP","anic","emoc","CDHS","locl","AFNT"
+                "cmpc","CINP","CSCN","anic","emoc","CDHS","locl","AFNT"
             };
             if (std::find(std::begin(known), std::end(known), tag) == std::end(known)) return "pf";
         }

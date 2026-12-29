@@ -42,28 +42,35 @@ std::wstring parse_eula_summary(const std::vector<uint8_t>& d) {
 }
 
 // ABIX (BankIndexDataV0): audio-bank index -- per-language lists of bank ASND
-// filenames (fileIds). Note ABIX is PF v1 => 32-bit pointers.
+// filenames (fileIds). Both the original PF v1 and newer PF v5 exist.
 std::wstring parse_abix_summary(const std::vector<uint8_t>& d) {
     castlemist::core::PackfileReader r; size_t root;
-    if (!castlemist::core::is_packfile(d, "ABIX") || !castlemist::core::open_chunk(d, "BIDX", r, root)) return {};
+    if (!core::is_packfile(d, "ABIX")) return {};
+    if (!core::open_chunk(d, "BIDX", r, root) || root < 8 || r.u16(root-8) != 0)
+        return L"Missing or unsupported ABIX bank index.";
     size_t langOff; uint32_t langCnt = r.array(root, langOff);
     std::wstring s = L"GW2 audio bank index (ABIX / BankIndexDataV0)\r\n";
     s += std::to_wstring(langCnt) + L" language slot(s)";
     s += (r.pointer_size() == 4) ? L"  (PF v1, 32-bit ptrs)\r\n\r\n" : L"  (PF v5, 64-bit ptrs)\r\n\r\n";
     const size_t langStride = r.array_ptr_size();               // BankLanguageDataV0 = one array_ptr
     uint32_t total = 0;
-    uint32_t nn = langCnt < 24 ? langCnt : 24;
-    for (uint32_t i = 0; i < nn; ++i) {
+    if (langCnt > 64 || !r.bytes().has(langOff, langCnt * langStride))
+        return s + L"Incomplete language table.\r\n";
+    size_t remaining = d.size() / r.pointer_size();
+    for (uint32_t i = 0; i < langCnt; ++i) {
         size_t le = langOff + (size_t)i * langStride;
         size_t fnOff; uint32_t fnCnt = r.array(le, fnOff);
         wchar_t hdr[64];
         swprintf(hdr, 64, L"[%ls]  %u bank file(s)\r\n", castlemist::core::language_name(i), fnCnt);
         s += hdr;
-        uint32_t fn = fnCnt < 64 ? fnCnt : 64;
-        for (uint32_t j = 0; j < fn; ++j) {
+        if (fnCnt > remaining || !r.bytes().has(fnOff, size_t(fnCnt)*r.pointer_size()))
+            return s + L"Incomplete bank table.\r\n";
+        remaining -= fnCnt;
+        for (uint32_t j = 0; j < fnCnt; ++j) {
             size_t fe = fnOff + (size_t)j * r.pointer_size();    // BankFileNameDataV0 = one filename
             uint32_t fid = r.fileref(fe);
-            if (fid) { s += L"    fileId " + std::to_wstring(fid) + L"\r\n"; total++; }
+            if (total >= 250000) return s + L"Preview truncated.\r\n";
+            if (fid) { s += L"    File ID " + std::to_wstring(fid) + L"\r\n"; total++; }
         }
     }
     if (total == 0) s += L"(no bank files referenced in this build)\r\n";

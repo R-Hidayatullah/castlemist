@@ -27,9 +27,10 @@ void zoom(float factor) { g_dist = std::clamp(g_dist * factor, 0.2f, 20.0f); }
 void reset_view() {
     // In the fly view "reset" means re-frame the free camera on the scene; the
     // orbit state is meaningless there.
-    if (g_mode == RenderMode::MapFly && g_scene_mode) { fly_frame_scene(); return; }
-    g_rot = identity();
-    g_dist = 1.7f;
+    if (g_mode == RenderMode::MapFly && scene_shown()) { fly_frame_scene(); return; }
+    const bool model = g_has_model && !scene_shown();
+    g_rot = model ? g_modelOrientation : identity();
+    g_dist = model ? 2.4f : 1.7f;
 }
 
 // Draws every scene instance at its world transform. Orbit camera around the

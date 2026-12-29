@@ -147,6 +147,34 @@ CM_TEST(dat, descriptor_tables) {
     }
 }
 
+CM_TEST(dat, material_index_and_scene_reports) {
+    struct Fixture { uint32_t id; const char* tag; const wchar_t* field; };
+    const Fixture cases[] = {
+        {121696, "ABIX", L"File ID "}, {22740, "AMAT", L"BGFX v1"},
+        {811523, "AMAT", L"BGFX v2"}, {2875, "AMAT", L"BGFX v3"},
+        {353881, "anic", L"Model bindings"}, {482659, "CINP", L"Tracks "}
+    };
+    for (auto [id, tag, field] : cases) {
+        auto e = extract_base(id);
+        if (!castlemist::core::is_packfile(e.decompressed, tag)) SKIP("preview fixture changed");
+        CHECK(e.text_preview.find(field) != std::wstring::npos);
+        if (!std::strcmp(tag, "CINP")) {
+            CHECK(e.kind == PreviewKind::Cinematic);
+            std::memcpy(e.decompressed.data()+8, "CSCN", 4);
+            CHECK(castlemist::extract::parse_cscn_summary(e.decompressed).find(L"Groups ") != std::wstring::npos);
+        }
+    }
+}
+
+CM_TEST(dat, amsp_resolves_samples_on_demand) {
+    auto e = extract_base(3277);
+    if (!castlemist::core::is_packfile(e.decompressed, "AMSP")) SKIP("sound script fixture changed");
+    CHECK(e.kind == PreviewKind::Audio);
+    CHECK(e.audio_sources.size() > 512);
+    CHECK(e.audio_clips.empty());
+    if (!e.audio_sources.empty()) CHECK(!load_audio_source(shared_dat(), e.audio_sources.front()).empty());
+}
+
 CM_TEST(dat, afnt_basic_latin_preview) {
     using namespace castlemist::core;
     auto& dat = shared_dat();

@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <map>
 #include <memory>
 #include <string_view>
 
@@ -22,12 +24,19 @@ struct Component {
     uint32_t hideFlags = 0;
 };
 
+struct FaceBone {
+    uint64_t region, bone;
+    float minimum, maximum;
+    std::array<float, 3> scale, translate;
+};
+
 struct Race {
     std::wstring name;
     uint64_t token, inherits;
     uint32_t skeleton;
     std::vector<Component> files;
     std::array<uint32_t, 6> pattern{};
+    std::map<uint64_t, std::vector<FaceBone>> faceBones{};
 };
 
 struct Region {
@@ -113,6 +122,7 @@ inline Catalog readCatalog(const std::vector<uint8_t>& bytes) {
         }
     }
     size_t races = 0;
+    size_t boneBudget = 250000; // Also bounds repeated references to the same array.
     count = table(root + 36, 224, 128, races);
     for (unsigned i = 0; i < count; ++i) {
         size_t p = races + i*224, files = 0;
@@ -122,6 +132,32 @@ inline Catalog readCatalog(const std::vector<uint8_t>& bytes) {
             L"SylvariMale", L"SylvariFemale"};
         if (std::find(std::begin(playable), std::end(playable), name) == std::end(playable)) continue;
         Race race{name, r.bytes().u64(p+8), r.bytes().u64(p+192), r.fileref(p+140), {}};
+        // Face tokens and scales are parallel arrays with different counts.
+        // Variant suffixes select geometry, but share the same local pose.
+        size_t faces = 0, scales = 0;
+        auto faceCount = std::min(table(p+92, 8, 512, faces), table(p+80, 24, 512, scales));
+        for (unsigned j = 0; j < faceCount; ++j) {
+            size_t regions = 0;
+            auto regionCount = table(scales+j*24, 24, 32, regions);
+            for (unsigned k = 0; k < regionCount; ++k) {
+                size_t region = regions+k*24, bones = 0;
+                auto boneCount = table(region+12, 53, 32, bones);
+                if (boneCount > boneBudget) return {};
+                boneBudget -= boneCount;
+                for (unsigned l = 0; l < boneCount; ++l) {
+                    size_t b = bones+l*53;
+                    FaceBone bone{r.bytes().u64(region), r.bytes().u64(b), r.f32(b+13), r.f32(b+9), {}, {}};
+                    auto valid = [](float f) { return std::isfinite(f) && std::abs(f) <= 4; };
+                    bool ok = bone.region && bone.bone && valid(bone.minimum) && valid(bone.maximum);
+                    for (int axis = 0; axis < 3; ++axis) {
+                        bone.scale[axis] = r.f32(b+29+4*axis);
+                        bone.translate[axis] = r.f32(b+41+4*axis);
+                        ok &= valid(bone.scale[axis]) && valid(bone.translate[axis]);
+                    }
+                    if (ok) race.faceBones[r.bytes().u64(faces+j*8) & 0x0fffffffffffffffULL].push_back(bone);
+                }
+            }
+        }
         size_t patterns = 0;
         if (table(p+148, 48, 1024, patterns))
             for (size_t k = 0; k < race.pattern.size(); ++k)

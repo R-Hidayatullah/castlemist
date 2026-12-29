@@ -48,7 +48,7 @@ void update_video_ui(bool reset) {
     // this is a plain .srt-style lookup: show the cue whose window contains the
     // playback head, nothing otherwise.
     int want = -1;
-    if (g_app->video_subs_on) {
+    if (g_app->video_subs_on && !g_app->scene_timeline) {
         for (size_t i = 0; i < g_app->video_subs.size(); ++i) {
             const SubtitleLine& l = g_app->video_subs[i];
             if (pos + 1e-3 >= l.time && pos < l.end_time) { want = static_cast<int>(i); break; }
@@ -240,14 +240,13 @@ std::wstring cinematic_info_text(const ExtractedEntry& e, const std::wstring& er
         swprintf(b, 256, L"  movie %zu: fileId %u\r\n", i + 1, e.cinp_video_ids[i]);
         s += b;
     }
+    s += L"\r\n" + e.text_preview;
     for (uint32_t fid : e.cinp_other_ids) {
         swprintf(b, 256, L"  asset  : fileId %u\r\n", fid);
         s += b;
     }
     if (e.cinp_video_ids.empty()) {
-        s += L"\r\nThis is an IN-ENGINE cinematic: it directs actors, cameras and\r\n"
-             L"sound on a timeline rather than playing a pre-rendered movie, so\r\n"
-             L"there is nothing to play back here.\r\n";
+        s += L"\r\nNo playable movie was resolved. In-engine scenes support timeline inspection only.\r\n";
         if (e.cinp_text_resources > 0 && e.subtitles.empty()) {
             s += L"Its dialogue slots carry no inline text -- the lines live in the\r\n"
                  L"localized string packs, reached by a token this browser cannot\r\n"

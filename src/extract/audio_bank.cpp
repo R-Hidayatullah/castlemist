@@ -40,10 +40,10 @@ std::vector<uint32_t> parse_amsp_sound_ids(const std::vector<uint8_t>& bytes,
             }
             const auto sounds = root.rows("metaSound");
             size_t budget = 500000;
-            for (size_t i = 0; i < sounds.count && budget && ids.size() < 512; ++i) {
+            for (size_t i = 0; i < sounds.count && budget; ++i) {
                 --budget;
                 const auto files = sounds.record(i).rows("fileName");
-                for (size_t j = 0; j < files.count && budget && ids.size() < 512; ++j, --budget) {
+                for (size_t j = 0; j < files.count && budget; ++j, --budget) {
                     const auto id = files.record(j).file("fileName");
                     if (id && seen.insert(id).second) ids.push_back(id);
                 }
@@ -86,35 +86,59 @@ std::vector<uint32_t> model_sound_files(Gw2Dat& dat, uint32_t script, const nloh
     return sounds;
 }
 
-// Load the AMSP's referenced ASND sounds into result.audio_clips. Returns true if any
-// playable sound was found. Builds a fileId->baseId map once (O(1) lookups).
 bool build_amsp_audio(const std::vector<uint8_t>& amsp, const std::string& dat_path, ExtractedEntry& result) {
-    std::vector<uint32_t> ids = parse_amsp_sound_ids(amsp, tpl::get_or_auto_load().get());
-    if (ids.empty() || dat_path.empty()) return false;
-    Gw2Dat dat;
-    try { load_dat_file(dat, dat_path); } catch (const std::exception&) { return false; }
-    std::unordered_map<uint32_t, uint32_t> fid2base;
-    fid2base.reserve(dat.mft_file_id_data_list.size() * 2);
-    for (const auto& e : dat.mft_file_id_data_list) fid2base[e.file_id] = e.base_id;
-
-    for (uint32_t fid : ids) {
-        auto it = fid2base.find(fid);
-        if (it == fid2base.end()) continue;
-        uint32_t base = it->second;
-        if (base == 0 || base - 1 >= dat.mft_data_list.size()) continue;
-        std::vector<uint8_t> bytes;
+    auto doc = tpl::get_or_auto_load();
+    std::vector<uint32_t> scripts;
+    auto ids = parse_amsp_sound_ids(amsp, doc.get(), &scripts);
+    std::set<uint32_t> seen(ids.begin(), ids.end()), visited;
+    std::wstring summary = L"AMSP sound script\r\n";
+    if (!dat_path.empty() && !scripts.empty()) {
         try {
-            const MftData& e = dat.mft_data_list[base - 1];
-            std::vector<uint8_t> raw = read_entry_bytes(dat.file_info.file_path, e);
-            bytes = castlemist::cmp::decode_archive_payload_with_policy(raw, e.extra_bytes());
-        } catch (const std::exception&) { continue; }
-        if (bytes.empty()) continue;
-        for (auto& c : castlemist::audio::extract(bytes.data(), bytes.size())) {
-            AudioClipCPU cc; cc.codec = castlemist::audio::codecName(c.codec); cc.data = std::move(c.data);
-            result.audio_clips.push_back(std::move(cc));
-        }
+            Gw2Dat dat;
+            load_dat_file(dat, dat_path);
+            for (size_t i = 0; i < scripts.size() && visited.size() < 32 && ids.size() < 50000; ++i) {
+                if (!visited.insert(scripts[i]).second) continue;
+                const auto base = get_by_base_id(dat, scripts[i]);
+                if (!base || base > dat.mft_data_list.size()) continue;
+                try {
+                    auto bytes = decompress_by_index(dat, base - 1);
+                    std::vector<uint32_t> refs;
+                    for (auto id : parse_amsp_sound_ids(bytes, doc.get(), &refs))
+                        if (seen.insert(id).second) ids.push_back(id);
+                    for (auto id : refs) if (scripts.size() < 4096) scripts.push_back(id);
+                } catch (const std::exception&) { /* Keep the direct sounds. */ }
+            }
+        } catch (const std::exception&) {}
     }
-    return !result.audio_clips.empty();
+    summary += std::to_wstring(ids.size()) + L" sample files\r\n";
+    if (!scripts.empty()) {
+        summary += L"\r\nShared scripts\r\n";
+        std::set<uint32_t> listed;
+        for (auto id : scripts) if (listed.insert(id).second)
+            summary += L"    File ID " + std::to_wstring(id) + L"\r\n";
+    }
+    if (!ids.empty()) {
+        summary += L"\r\nSamples\r\n";
+        for (auto id : ids) summary += L"    File ID " + std::to_wstring(id) + L"\r\n";
+    } else {
+        summary += L"No sample links resolved. Check the script version and shared references.\r\n";
+    }
+    result.text_preview = std::move(summary) + L"\r\n" + core::chunk_listing(amsp);
+    if (dat_path.empty() || ids.empty()) return false;
+    result.audio_sources = std::move(ids);
+    return true;
 }
 
 } // namespace castlemist::extract
+
+std::vector<AudioClipCPU> load_audio_source(Gw2Dat& dat, uint32_t file_id) {
+    std::vector<AudioClipCPU> clips;
+    auto base = get_by_base_id(dat, file_id);
+    if (!base || base > dat.mft_data_list.size()) return clips;
+    try {
+        auto bytes = castlemist::extract::decompress_by_index(dat, base-1);
+        for (auto& clip : castlemist::audio::extract(bytes.data(), bytes.size()))
+            clips.push_back({castlemist::audio::codecName(clip.codec), std::move(clip.data)});
+    } catch (const std::exception&) {}
+    return clips;
+}

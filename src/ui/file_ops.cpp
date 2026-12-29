@@ -121,7 +121,7 @@ void do_open_loose_file(HWND hwnd) {
         L"Video (Bink)\0*.bik;*.bk2\0"
         L"Audio\0*.mp3;*.ogg;*.wav;*.flac;*.asnd;*.abnk;*.amsp;*.abix\0"
         L"Fonts and browser data\0*.afnt;*.glyphs;*.ttf;*.woff;*.eot;*.swf;*.pak;*.dat;*.bin\0"
-        L"Maps, models and animation\0*.pf;*.mapc;*.area;*.pimg;*.mpsd;*.mmet;*.hvkc;*.cmac;*.prlt;*.modl;*.anic;*.emoc;*.star;*.cinp\0"
+        L"Maps, models and animation\0*.pf;*.mapc;*.area;*.pimg;*.mpsd;*.mmet;*.hvkc;*.cmac;*.prlt;*.modl;*.amat;*.anic;*.emoc;*.star;*.cinp;*.cscn\0"
         L"Text and localization\0*.txt;*.html;*.js;*.css;*.xml;*.svg;*.php;*.json;*.strs;*.txtm;*.txtv;*.txtvoice;*.eula;*.cntc\0"
         L"Asset manifests\0*.armf;*.mfst;*.pf\0"
         L"All Files\0*.*\0";

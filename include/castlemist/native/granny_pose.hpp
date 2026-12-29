@@ -89,6 +89,10 @@ inline std::unordered_map<std::string, int> trackIndexByName(const Anim& clip) {
     return byName;
 }
 
+struct LocalFactors {
+    float scale[3] = {1,1,1}, translation[3] = {1,1,1};
+};
+
 /// Composes every bone's model-space transform at time @p t.
 ///
 /// @param clip  The clip to sample, or nullptr for the pure bind pose.
@@ -99,7 +103,8 @@ inline void composePose(const std::vector<PoseBone>& bones,
                         const Anim* clip,
                         float t,
                         std::vector<PoseXform>& out,
-                        const std::unordered_map<std::string, int>* byName = nullptr) {
+                        const std::unordered_map<std::string, int>* byName = nullptr,
+                        const std::vector<LocalFactors>* factors = nullptr) {
     using namespace detail;
     out.assign(bones.size(), PoseXform{});
 
@@ -128,6 +133,13 @@ inline void composePose(const std::vector<PoseBone>& bones,
             }
         }
 
+        if (factors && i < factors->size()) {
+            const auto& f = (*factors)[i];
+            for (int k = 0; k < 3; ++k) {
+                pos[k] *= f.translation[k];
+                for (int column = 0; column < 3; ++column) ss[3*k+column] *= f.scale[k];
+            }
+        }
         float R[9]; poseQuatToM3(quat, R);
         float L[9]; poseM3Mul(R, ss, L);
 

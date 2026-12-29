@@ -50,8 +50,8 @@ void layout_children(int client_w, int client_h) {
     const int middle_x = x;
     MoveWindow(g_app->hwnd_tab, middle_x, 0, middle_w, kTabHeight, TRUE);
 
-    const int content_y = kTabHeight;
-    const int content_h = std::max(0, usable_h - content_y);
+    int content_y = kTabHeight;
+    int content_h = std::max(0, usable_h - content_y);
     int sel = TabCtrl_GetCurSel(g_app->hwnd_tab);
     MiddleTab tab = (sel == 0)   ? MiddleTab::Compressed
                      : (sel == 1) ? MiddleTab::Decompressed
@@ -87,8 +87,9 @@ void layout_children(int client_w, int client_h) {
     // ...but only once the stream is actually open; if the Bink runtime is
     // missing or refused the file we fall through to the text surface, which
     // carries the header details plus the reason.
-    bool show_video =
-        show_preview && (ek == PreviewKind::Video || ek == PreviewKind::Cinematic) && castlemist::vid::is_open();
+    const bool movie = show_preview && ek == PreviewKind::Cinematic && castlemist::vid::is_open();
+    bool show_video = show_preview && ((movie && !g_app->scene_timeline) ||
+        (ek == PreviewKind::Video && castlemist::vid::is_open()));
     bool show_image = show_preview && (ek == PreviewKind::Image || show_video);
     bool map_entry = show_preview && !content_mode && ek == PreviewKind::Map &&
                      g_app->current_entry.map != nullptr;
@@ -97,12 +98,19 @@ void layout_children(int client_w, int client_h) {
     // scene is live, not only while a map entry happens to be selected. That is
     // what lets you flip back to the map (and fly it) with a model still loaded.
     bool show_map = map_entry || (show_preview && !character && !content_mode &&
-                                  !manifest_browser_active() && castlemist::render::scene_active());
+                                  !manifest_browser_active() && castlemist::render::scene_shown());
     bool show_model = show_preview && ((ek == PreviewKind::Model && se.model != nullptr) || show_map);
     bool show_audio = show_preview && ek == PreviewKind::Audio;
     // strs gets its own table surface instead of the plain-text control.
     bool show_strs = show_preview && ek == PreviewKind::Strs;
-    bool show_text = show_preview && !character && !show_image && !show_model && !show_audio && !show_strs;
+    bool show_text = show_preview && !character && !show_image && !show_model && !show_strs;
+    const bool report = show_text && (ek == PreviewKind::Text || ek == PreviewKind::Cinematic ||
+                                       (show_audio && !se.audio_sources.empty()));
+    ShowWindow(g_app->hwnd_report_query, report ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_report_find, report ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_report_open, report && g_app->dat_loaded ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_scene_timeline, movie ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_audio_source, show_audio && !se.audio_sources.empty() ? SW_SHOW : SW_HIDE);
     // cntc browser tables: Types | Entries (side by side, top) + Assets (below).
     // All three are always visible in content mode -- the asset table is a real
     // pane in the left column now, not a dropdown floating over the preview toolbar.
@@ -233,7 +241,8 @@ void layout_children(int client_w, int client_h) {
     ShowWindow(g_app->hwnd_layer_zone, show_map ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_layer_coll, show_map && !(native_map&&use_bgfx) ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_layer_terrain, show_map ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_app->hwnd_show_map, show_map ? SW_SHOW : SW_HIDE);
+    const bool map_toggle = show_map || (show_model && !content_mode && render::scene_active());
+    ShowWindow(g_app->hwnd_show_map, map_toggle ? SW_SHOW : SW_HIDE);
     // The inset preview belongs to the orbit map view; the fly view has no pick.
     ShowWindow(g_app->hwnd_map_preview, (show_map && !fly_view_active() && !use_bgfx) ? SW_SHOW : SW_HIDE);
 
@@ -302,6 +311,23 @@ void layout_children(int client_w, int client_h) {
             }
             return rows * kToolbarHeight;
         };
+        if (report || movie) {
+            std::vector<TB> controls;
+            if (movie) {
+                SetWindowTextW(g_app->hwnd_scene_timeline, show_video ? L"Timeline" : L"Movie");
+                controls.push_back({g_app->hwnd_scene_timeline, 80, kButtonH, 0});
+            }
+            if (report) {
+                if (show_audio) controls.push_back({g_app->hwnd_audio_source, 160, 320, 0});
+                const int w = std::clamp(pane_w - 200 - (movie ? 80 : 0) - (show_audio ? 160 : 0), 120, 280);
+                controls.push_back({g_app->hwnd_report_query, w, kButtonH, 0});
+                controls.push_back({g_app->hwnd_report_find, 76, kButtonH, 0});
+                if (g_app->dat_loaded) controls.push_back({g_app->hwnd_report_open, 98, kButtonH, 0});
+            }
+            const int height = layout_toolbar(controls);
+            content_y += height;
+            content_h = std::max(0, content_h - height);
+        }
         auto place_button = [&](HWND h, int slot) {
             MoveWindow(h, pane_x + kGap + (kButtonW + kGap) * slot, content_y + 3, kButtonW, kButtonH, TRUE);
         };
@@ -373,11 +399,11 @@ void layout_children(int client_w, int client_h) {
             tb.push_back({g_app->hwnd_model_reset, kButtonW, kButtonH, 0});
             if (show_variant) tb.push_back({g_app->hwnd_model_variant, 260, comboH, 0});
             if (has_parts) tb.push_back({g_app->hwnd_model_parts, kButtonW, kButtonH, 0});
+            if (map_toggle) tb.push_back({g_app->hwnd_show_map, kButtonW, kButtonH, 0});
             if (character) {
                 tb.push_back({g_app->hwnd_mode_gw2bgfx, 116, kButtonH, 0});
                 tb.push_back({g_app->hwnd_model_speed, 112, comboH, 0});
             } else if (show_map) {
-                tb.push_back({g_app->hwnd_show_map, kButtonW, kButtonH, 0});
                 tb.push_back({g_app->hwnd_layer_prop, kButtonW, kButtonH, 0});
                 tb.push_back({g_app->hwnd_layer_terrain, kButtonW, kButtonH, 0});
                 tb.push_back({g_app->hwnd_layer_zone, kButtonW, kButtonH, 0});

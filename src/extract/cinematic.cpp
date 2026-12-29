@@ -2,11 +2,18 @@
 /// @brief CINP/CSCN cinematics: subtitles, referenced movies and scene summary.
 
 #include "internal.h"
+#include "asset_layout.h"
+#include "castlemist/format/struct_template.h"
+#include "castlemist/native/packfile_schema.hpp"
+#include "castlemist/extract/composite.h"
+#include "castlemist/core/text.h"
 
 #include <algorithm>
 #include <cstring>
 #include <map>
 #include <span>
+#include <sstream>
+#include <unordered_set>
 #include <unordered_map>
 
 #include "castlemist/native/cmp_decompress_method0.hpp"
@@ -62,7 +69,7 @@ struct CscnLayout {
 CscnLayout cscn_layout(const castlemist::core::PackfileReader& r, size_t root) {
     CscnLayout L;
     L.version = static_cast<int>(r.u16(root - 16 + 8)); // chunk version @ chunkStart+8
-    if (L.version < 30) return L;                       // pre-v30 shapes not modelled
+    if (L.version < 30 || L.version > 36) return L;
     const size_t AP = static_cast<size_t>(r.array_ptr_size());
     const size_t PTR = static_cast<size_t>(r.pointer_size());
     L.seq_arr = root + 8;                       // after qword startingSequence
@@ -230,6 +237,8 @@ void collect_cscn_filerefs(const std::vector<uint8_t>& d, std::vector<std::pair<
     if (!castlemist::core::open_chunk(d, "CSCN", r, root)) return;
     CscnLayout L = cscn_layout(r, root);
     if (!L.ok || !L.has_prop_fileref) return; // pre-v32 PropertyData has no filename
+    std::unordered_set<uint32_t> seen;
+    size_t budget = 100000;
     const size_t kSeq = L.seq_stride;
     const size_t kGroup = L.group_stride;
     const size_t kProp = L.prop_stride;
@@ -246,14 +255,13 @@ void collect_cscn_filerefs(const std::vector<uint8_t>& d, std::vector<std::pair<
             size_t p_off = 0;
             uint32_t p_count = r.array(grp + 12, p_off); // prop comes before track
             for (uint32_t pi = 0; pi < p_count && pi < 256; ++pi) {
+                if (!budget-- || out.size() >= 4096) return;
                 size_t prop = p_off + pi * kProp;
                 if (prop + kProp > r.size()) break;
                 uint32_t fid = r.fileref(prop + 8);
-                bool seen = false;
-                for (const auto& p : out) if (p.first == fid) { seen = true; break; }
                 // The sequence index is kept because each sequence plays its own
                 // movie -- that is how a movie's subtitles are told apart.
-                if (fid && !seen) out.emplace_back(fid, static_cast<int>(si));
+                if (fid && seen.insert(fid).second) out.emplace_back(fid, static_cast<int>(si));
             }
         }
     }
@@ -266,7 +274,14 @@ void cscn_counts(const std::vector<uint8_t>& d, int& version, uint32_t& sequence
     if (!castlemist::core::open_chunk(d, "CSCN", r, root)) return;
     CscnLayout L = cscn_layout(r, root);
     version = L.version;
-    if (!L.ok) return;
+    if (!L.ok) {
+        if (version >= 6 && version < 30) {
+            size_t start;
+            auto count = r.array(root+8, start);
+            if (count <= 100000) sequences = count;
+        }
+        return;
+    }
     size_t off = 0;
     sequences = r.array(L.seq_arr, off);
     textRes = r.array(L.text_arr, off);
@@ -297,15 +312,74 @@ bool peek_is_bink_fileid(Gw2Dat& dat, uint32_t file_id) {
 }
 
 std::wstring parse_cscn_summary(const std::vector<uint8_t>& d) {
-    if (!castlemist::core::is_packfile(d, "CSCN")) return {};
-    castlemist::core::PackfileReader r; size_t root;
-    uint32_t ver = 0;
-    if (castlemist::core::open_chunk(d, "CSCN", r, root)) ver = r.u16(root - 16 + 8); // chunk version @ chunkStart+8
-    std::wstring s = L"GW2 cinematic scene (CSCN / SceneDataV" + std::to_wstring(ver) + L")\r\n";
-    s += L"A cutscene/scene packfile: entities, camera/animation tracks, physics and\r\n"
-         L"referenced model/skeleton sub-files. Chunk layout:\r\n\r\n";
-    s += castlemist::core::chunk_listing(d);
-    return s;
+    if (!core::is_packfile(d, "CSCN") && !core::is_packfile(d, "CINP")) return {};
+    using namespace asset;
+    core::PackfileHeader h;
+    std::wostringstream s;
+    s << L"CSCN scene timeline\r\n";
+    if (!core::read_header(d, h)) return s.str() + L"Invalid packfile header.";
+    auto label = [](uint64_t id) {
+        return id ? core::from_ascii(composite::componentName(id)) : std::wstring(L"(unnamed)");
+    };
+    for (const auto& c : core::chunks(d)) {
+        if (std::memcmp(c.name, "CSCN", 4)) continue;
+        try {
+            auto doc = tpl::get_or_auto_load();
+            auto type = doc ? schema::chunk_type(*doc,"CINP","CSCN",std::to_string(c.version)) : "";
+            if (type.empty() && (c.version < 30 || c.version > 36))
+                return s.str() + L"Load a matching structure template for this scene version.\r\n" + core::chunk_listing(d);
+            Chunk chunk(d, h.pointer_size, c, type.empty() ? nullptr : doc.get());
+            Record root{chunk, chunk.layout(type.empty() ? Name("Scene") : Name(type)), c.root};
+            auto shots = root.rows("sequence");
+            s << L"Starting sequence    " << label(root.token("startingSequence")) << L"\r\n";
+            size_t lines = 4096;
+            for (size_t i = 0; i < shots.count && lines; ++i) {
+                --lines;
+                auto shot = shots.record(i);
+                auto groups = shot.rows("trackGroup");
+                s << L"\r\n" << i+1 << L"    " << label(shot.token("name")) << L"    " << shot.real("length")
+                  << L" s    Groups " << groups.count << L"\r\n";
+                for (auto field : {"map", "clientMap"}) {
+                    if (!shot.has(field)) continue;
+                    auto map = chunk.wstring(shot.address(field, "wchar_ptr"), 180);
+                    if (!map.empty()) s << L"    " << map << L"\r\n";
+                }
+                for (size_t j = 0; j < groups.count && lines; ++j) {
+                    --lines;
+                    auto group = groups.record(j);
+                    auto tracks = group.rows("track");
+                    s << L"    " << label(group.token("name")) << L"    Tracks " << tracks.count;
+                    uint64_t curves = 0, flags = 0, triggers = 0;
+                    const size_t shown = std::min<size_t>(tracks.count, 128);
+                    for (size_t k = 0; k < shown; ++k) {
+                        auto track = tracks.record(k);
+                        auto keys = [&](Name field) {
+                            return track.has(field) ? chunk.u32(track.address(field, "array_ptr")) : 0u;
+                        };
+                        curves += keys("curveKey");
+                        flags += keys("flagKey");
+                        triggers += keys("triggerKey");
+                    }
+                    if (shown != tracks.count) s << L" (first " << shown << L")";
+                    s << L"    Curve keys " << curves << L"    Flags " << flags << L"    Triggers " << triggers;
+                    if (c.version >= 32 && group.has("prop")) {
+                        auto properties = group.rows("prop");
+                        for (size_t k = 0; k < properties.count && k < 32; ++k) {
+                            auto prop = properties.record(k);
+                            if (prop.has("pathVal"))
+                                if (auto file = prop.file("pathVal")) s << L"    File ID " << file;
+                        }
+                    }
+                    s << L"\r\n";
+                }
+            }
+            if (!lines) s << L"Preview truncated.\r\n";
+        } catch (const InvalidChunk&) { s << L"Incomplete scene data.\r\n"; }
+          catch (const InvalidLayout&) { s << L"Unsupported scene layout.\r\n"; }
+          catch (const nlohmann::json::exception&) { s << L"Incomplete scene template.\r\n"; }
+        return s.str();
+    }
+    return s.str() + L"Missing CSCN chunk.\r\n" + core::chunk_listing(d);
 }
 
 

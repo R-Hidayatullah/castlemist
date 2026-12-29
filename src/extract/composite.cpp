@@ -152,6 +152,12 @@ Atlas assemble(Gw2Dat& dat, const Catalog& catalog, const Component& piece, int 
             }
         }
         if (layer->type == 6) rects = {{0, 0, 1024, 512}};
+        // Helmets can share the mask region (7). Full sheets already store
+        // this detail at its atlas coordinates, which vary by race/layout.
+        if (layer->type == 11 && image.width == 1024 && image.height == 1024) {
+            const auto& mask = catalog.layouts[layer->layout][7];
+            rects.insert(rects.end(), mask.begin(), mask.end());
+        }
         if (layer->type == 8 || layer->type == 10) {
             auto& extra = catalog.layouts[layer->layout][layer->type == 8 ? 3 : 4];
             rects.insert(rects.end(), extra.begin(), extra.end());

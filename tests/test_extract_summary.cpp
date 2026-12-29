@@ -11,6 +11,7 @@
 #include "internal.h"
 #include "castlemist/extract/dye.h"
 
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -209,6 +210,22 @@ CM_TEST(summaries, describe_their_own_container) {
     CHECK_FALSE(parse_cscn_summary(packfile("CSCN", "CSCN")).empty());
 }
 
+CM_TEST(cscn, scene_sequences_are_available_in_both_containers) {
+    for (auto tag : {"CINP", "CSCN"}) {
+        auto scene = packfile(tag, "CSCN", 144);
+        scene[20] = 36;
+        scene[36] = 1; // sequence count
+        scene[40] = 60; // relative pointer to offset 100
+        scene[136] = 0;
+        scene[138] = 0x40;
+        scene[139] = 0x40; // 3.0 seconds
+        auto report = parse_cscn_summary(scene);
+        CHECK(report.find(L"3 s    Groups 0") != std::wstring::npos);
+        scene[40] = 120;
+        CHECK(parse_cscn_summary(scene).find(L"Incomplete scene data") != std::wstring::npos);
+    }
+}
+
 CM_TEST(cscn, subtitle_extraction_declines_non_cinematics) {
     std::vector<SubtitleLine> out;
     CHECK_FALSE(parse_cscn_subtitles({}, out));
@@ -275,8 +292,15 @@ CM_TEST(star, bounds_checked_sky_chart_and_atlas) {
         f[36] = 16; // one star at 52
         f[36 + ptr] = uint8_t(40 - ptr); // atlas filename at 76
         f[77] = f[79] = 1;
+        const float azimuth = 0.001f;
+        std::memcpy(f.data()+52, &azimuth, sizeof(azimuth));
         auto preview = extract_loose_file(f, "");
         CHECK(preview.is_image);
+        CHECK_EQ(preview.chart_stars.size(), 1u);
+        CHECK_NEAR(preview.chart_stars.front().x, 512.504f, 0.001f);
+        CHECK_NEAR(preview.chart_stars.front().y, 8.f, 0.001f);
+        CHECK_EQ(preview.chart_stars.front().sigma, .5f);
+        CHECK_EQ(preview.preview_pixels.size(), 1024u * 1024u * 4u);
         CHECK(preview.text_preview.find(L"Atlas file ID: 1 ") != std::wstring::npos);
         f[36 + ptr] = 100;
         CHECK_FALSE(extract_loose_file(f, "").is_image);

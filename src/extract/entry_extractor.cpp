@@ -182,11 +182,16 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t ext
     // CINP cinematic script: the thing that actually ties a movie to its dialogue.
     // Preview it as a video player -- the referenced Bink(s) plus the subtitles
     // read straight off this timeline (no CINP scan needed, we ARE the CINP).
-    if (castlemist::core::is_packfile(result.decompressed, "CINP") && castlemist::core::has_chunk(result.decompressed, "CSCN")) {
+    if (core::is_packfile(result.decompressed, "CINP") || core::is_packfile(result.decompressed, "CSCN")) {
+        result.text_preview = parse_cscn_summary(result.decompressed);
+        if (!core::has_chunk(result.decompressed, "CSCN")) {
+            result.kind = PreviewKind::Text;
+            return result;
+        }
         std::vector<std::pair<uint32_t, int>> refs;
         collect_cscn_filerefs(result.decompressed, refs);
         parse_cscn_subtitles(result.decompressed, result.subtitles);
-        if (!refs.empty() && !dat_path.empty()) {
+        if (!refs.empty() && !already_plain && !dat_path.empty()) {
             Gw2Dat dat;
             try {
                 load_dat_file(dat, dat_path);
@@ -201,7 +206,7 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t ext
             } catch (const std::exception&) {
                 for (const auto& [fid, seq] : refs) result.cinp_other_ids.push_back(fid);
             }
-        }
+        } else for (const auto& ref : refs) result.cinp_other_ids.push_back(ref.first);
         cscn_counts(result.decompressed, result.cinp_version, result.cinp_sequences,
                     result.cinp_text_resources);
         // A CINP is ALWAYS previewed as a cinematic now. Most of them are in-engine
@@ -266,31 +271,18 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t ext
         return result;
     }
 
-    // ASND audio packfile (or raw audio) with an embedded MP3/Ogg -> playable audio.
-    // AMSP sound-pool metadata has no embedded samples, so extract() returns empty
-    // and we fall through to the generic handling.
+    if (core::is_packfile(result.decompressed, "AMSP")) {
+        result.kind = build_amsp_audio(result.decompressed, already_plain ? std::string{} : dat_path, result)
+            ? PreviewKind::Audio : PreviewKind::Text;
+        return result;
+    }
     if (castlemist::audio::isAudio(result.decompressed.data(), result.decompressed.size())) {
-        bool isAmsp = result.decompressed.size() >= 12 &&
-                      std::memcmp(result.decompressed.data() + 8, "AMSP", 4) == 0;
-        if (isAmsp) {
-            // AMSP sound bank: the audio lives in external ASND entries it references.
-            if (build_amsp_audio(result.decompressed, dat_path, result)) {
-                result.kind = PreviewKind::Audio;
-                return result;
-            }
-        } else {
-            // ASND / ABNK bank / raw asnd: the audio is embedded.
-            auto clips = castlemist::audio::extract(result.decompressed.data(), result.decompressed.size());
-            if (!clips.empty()) {
-                result.kind = PreviewKind::Audio;
-                for (auto& c : clips) {
-                    AudioClipCPU cc;
-                    cc.codec = castlemist::audio::codecName(c.codec);
-                    cc.data = std::move(c.data);
-                    result.audio_clips.push_back(std::move(cc));
-                }
-                return result;
-            }
+        auto clips = castlemist::audio::extract(result.decompressed.data(), result.decompressed.size());
+        if (!clips.empty()) {
+            result.kind = PreviewKind::Audio;
+            for (auto& c : clips)
+                result.audio_clips.push_back({castlemist::audio::codecName(c.codec), std::move(c.data)});
+            return result;
         }
     }
 
@@ -322,7 +314,6 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t ext
         std::wstring summary;
         if      (castlemist::core::is_packfile(dec, "eula")) summary = parse_eula_summary(dec);
         else if (castlemist::core::is_packfile(dec, "ABIX")) summary = parse_abix_summary(dec);
-        else if (castlemist::core::is_packfile(dec, "CSCN")) summary = parse_cscn_summary(dec);
         else if (castlemist::core::is_packfile(dec, "txtm") || castlemist::core::is_packfile(dec, "txtv") || castlemist::core::is_packfile(dec, "txtV"))
             summary = parse_textpack_summary(dec, dat_path);
         if (!summary.empty()) {
