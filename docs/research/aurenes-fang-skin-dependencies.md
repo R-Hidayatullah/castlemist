@@ -17,7 +17,7 @@ Find the file relocations in this object's range using `fileIndices`. Resolve ea
 | ---: | ---: | ---: | --- | --- |
 | +48 | 2596928 | 653912 | MODL | Main sword model |
 | +72 | 2596929 | 545366 | AMSP | Draw and stow sound package |
-| +88 | 2596930 | 77925 | ATEU | Texture, use unverified |
+| +88 | 2596930 | 77925 | ATEU | Skin icon, [matched to the API](asset-names.md#direct-cntc-fields) |
 | +224 | 2596931 | 653909 | MODL | Additional model |
 | +256 | 2596932 | 653918 | MODL | Additional model |
 | +288 | 2596933 | 653917 | MODL | Additional model |

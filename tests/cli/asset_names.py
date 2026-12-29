@@ -18,25 +18,31 @@ def pack(tag, chunk, data, version=0, wide=True):
 def archive(path):
     # Root fileRefs[0] = 101. Two records share the reference and localized
     # name: a skin and a type-30 homestead decoration (public ID 959).
-    data_start = 188
-    main = bytearray(data_start + 112 + 152)
-    for field, count, pos in [(2, 1, 136), (3, 2, 148), (6, 2, 180), (10, 264, data_start)]:
+    # The title has its own text ID but no file fixups.
+    data_start = 204
+    main = bytearray(data_start + 112 + 152 + 48)
+    for field, count, pos in [(2, 1, 136), (3, 3, 148), (6, 2, 196), (10, 312, data_start)]:
         off = 4 + 12 * field
         struct.pack_into('<IQ', main, off, count, pos - off - 4)
     struct.pack_into('<QHH', main, 136, 8, 0x164, 0x100)
     struct.pack_into('<II', main, 148, 66, 0)
     struct.pack_into('<II', main, 164, 30, 112)
-    struct.pack_into('<2I', main, 180, 48, 112 + 48)
+    struct.pack_into('<II', main, 180, 73, 264)
+    struct.pack_into('<2I', main, 196, 48, 112 + 64)
     struct.pack_into('<II', main, data_start + 16, 66, 23)
     struct.pack_into('<I', main, data_start + 104, 3)
     struct.pack_into('<II', main, data_start + 112 + 16, 30, 24)
     struct.pack_into('<I', main, data_start + 112 + 40, 959)
     struct.pack_into('<I', main, data_start + 112 + 144, 3)
+    struct.pack_into('<II', main, data_start + 264 + 16, 73, 25)
+    struct.pack_into('<I', main, data_start + 264 + 44, 2)
 
     # Two slots per file. The first file is missing, the second is file 103.
     txtm = struct.pack('<IIQIQ2QHH', 2, 1, 8, 2, 8, 0, 8, 0x166, 0x100)
     name = 'Étoile'.encode('utf-16le')
-    strs = b'strs' + struct.pack('<HHBBHHBB', 6, 1, 3, 0, 6 + len(name), 0, 16, 0) + name
+    title = 'Explorer'.encode('utf-16le')
+    strs = b'strs' + struct.pack('<HHBB', 6 + len(title), 0, 16, 0) + title
+    strs += struct.pack('<HHBB', 6 + len(name), 0, 16, 0) + name
     geom = bytearray(100)
     struct.pack_into('<III', geom, 0, 1, 4, 4)
     struct.pack_into('<Q', geom, 12 + 28, 3 + (1 << 5) + (20 << 10))  # cat
@@ -65,7 +71,10 @@ def check(indexer, names, directory):
     with closing(sqlite3.connect(out)) as con:
         row = con.execute('SELECT * FROM names WHERE base_id=5').fetchone()
         assert row[3:] == ('101,102', None, 'Étoile', 'cat', 'FurA'), row
-        assert con.execute('SELECT * FROM localized').fetchall() == [(3, 103, 1, 'Étoile')]
+        assert con.execute('SELECT * FROM localized ORDER BY text_id').fetchall() == [
+            (2, 103, 0, 'Explorer'), (3, 103, 1, 'Étoile')]
+        assert con.execute('SELECT type,role FROM refs ORDER BY type').fetchall() == [
+            (30, 'model'), (66, 'model')]
         assert con.execute('SELECT file_ids,content_names FROM names WHERE base_id=6').fetchone() == (None, None)
     # An icon-less API definition must still import under numeric type 30
     # and acquire the model reference from CNTC (not an API render URL).

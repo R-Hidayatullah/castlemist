@@ -153,7 +153,12 @@ Larger work that needs more reverse engineering.
 - [ ] Cloth: confirm how a coarse proxy drives the visible mesh
 
 **Content**
-- [ ] Map more `cntc` record fields (icon, model, name) for each content type
+- [x] Map [`cntc` record fields by type](docs/research/asset-names.md#direct-cntc-fields)
+      on build 211934. The 45 types include 38 with name text IDs, 23 with
+      icons and 10 with primary models. Skin records also expose additional models.
+- [ ] Verify indirect references across packs, starting with minipet species
+      at +48 and items at +72. Identify the object types behind the model
+      fields on types 146, 183, 199 and 256.
 
 **Sound and cinematics**
 - [ ] Resolve AMSP sound handler IDs and synchronize cues with animation

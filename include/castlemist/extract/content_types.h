@@ -34,6 +34,10 @@ struct ContentObject {
     uint32_t id = 0;                 ///< Internal uid at +20.
     uint32_t data_id = 0;            ///< Public id at +40 for supported API types.
     std::vector<uint32_t> assets;    ///< Referenced dat asset fileIds (model, textures, sounds).
+    uint32_t name_text_id = 0;       ///< Global txtm ID, independent of the local slug.
+    uint32_t icon_file_id = 0;       ///< Resolved direct reference, zero if unavailable.
+    uint32_t model_file_id = 0;      ///< Primary model, independent of file fixup order.
+    std::vector<uint32_t> additional_model_file_ids; ///< Other distinct skin models.
 
     /// @brief The object's identifier slug, e.g. `"vl8Av.4gynM"`.
     ///
@@ -50,8 +54,7 @@ struct ContentObject {
 
 /// @brief Human label for a GW2 content type number.
 ///
-/// IDA-verified where known (e.g. `CONTENT_TYPE_MINIPET == 48`); unknown types
-/// come back as `"Type N"`.
+/// Unknown types return nullptr so the caller can display `"Type N"`.
 const char* content_type_name(uint32_t type);
 
 /// @brief True when @p s has the shape of a cntc identifier slug (`xxxxx.yyyyy`).

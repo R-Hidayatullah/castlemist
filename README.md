@@ -256,7 +256,11 @@ python tools/gw2_api.py --refresh
 ```
 
 Filter by **cntc** to browse individual records and select their assets.
-Meshes take preview priority. **STAR** shows a sky chart with the zenith
+The browser shows [mapped icons, models and name text IDs](docs/research/asset-names.md#direct-cntc-fields).
+It previews the primary model first and keeps other assets selectable.
+Rebuild `gw2_names.db` to include names for records without assets.
+
+**STAR** shows a sky chart with the zenith
 at the centre. Scroll over a star to zoom in around the pointer. Stars are
 drawn at screen resolution from their original positions, with sizes based
 on their atlas coordinates. The info panel lists the atlas file ID and star count.

@@ -480,10 +480,21 @@ CM_TEST(dat, recognises_a_cntc_content_datastore) {
 
     // Most objects carry an identifier slug; those that do not are the ones
     // whose only strings are shared human labels.
-    size_t with_slug = 0;
-    for (const ContentObject& o : e.content_objects)
+    size_t with_slug = 0, named_skins = 0;
+    for (const ContentObject& o : e.content_objects) {
         if (!o.name.empty()) ++with_slug;
+        if (o.type != 66) continue;
+        if (o.name_text_id && o.icon_file_id && o.model_file_id) ++named_skins;
+        if (o.data_id == 10702) { // Aurene's Fang, if still in this shard
+            CHECK_EQ(o.name_text_id, 998570u);
+            CHECK_EQ(o.icon_file_id, 2596930u);
+            CHECK_EQ(o.model_file_id, 2596928u);
+            CHECK(o.additional_model_file_ids ==
+                  std::vector<uint32_t>({2596931, 2596932, 2596933, 2596934, 2596935}));
+        }
+    }
     CHECK(with_slug > 0);
+    CHECK(named_skins > 0);
 }
 
 // Models need the struct template; without it the entry is still recognised as

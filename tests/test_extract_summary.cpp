@@ -269,6 +269,7 @@ CM_TEST(cntc, file_zero_is_a_table_index_and_uid_is_not_a_public_id) {
     f[164] = 66;
     f[180] = 48;
     f[184] = 52;
+    f[188 + 16] = 66;
     f[188 + 20] = 25;
     f[188 + 40] = 35;
     f[188 + 52] = 9; // past the shared file table
@@ -278,9 +279,53 @@ CM_TEST(cntc, file_zero_is_a_table_index_and_uid_is_not_a_public_id) {
     CHECK_EQ(objects.front().data_id, 35u);
     CHECK_EQ(objects.front().assets.size(), size_t{1});
     CHECK_EQ(objects.front().assets.front(), 1200313u);
-    CHECK(parse_cntc_objects(f, 10).front().assets.empty());
+    CHECK_EQ(objects.front().model_file_id, 1200313u);
+    CHECK_EQ(objects.front().icon_file_id, 0u);
+    auto loose = parse_cntc_objects(f, 10);
+    CHECK(loose.front().assets.empty());
+    CHECK_EQ(loose.front().model_file_id, 0u);
     f[32 + 6 * 12] = 255;
     CHECK(parse_cntc_objects(f, 10, {1200313}).empty());
+}
+
+CM_TEST(cntc, skin_roles_use_the_shared_table_and_preserve_generic_assets) {
+    constexpr uint32_t data = 204, size = 312;
+    auto f = packfile("cntc", "Main", data - 28 + size);
+    f[2] = 5;
+    auto write = [&](size_t at, uint32_t v) { std::memcpy(f.data() + at, &v, 4); };
+    auto array = [&](uint32_t slot, uint32_t n, uint32_t start) {
+        uint32_t field = 32 + slot * 12;
+        write(field, n);
+        write(field + 4, start - field - 4);
+    };
+    array(3, 1, 164);
+    array(6, 6, 180);
+    array(10, size, data);
+    write(164, 66);
+    write(data + 16, 66);
+    write(data + 56, 216);
+    write(data + 64, 3);
+    write(data + 104, 998570);
+    const uint32_t offsets[] = {48, 72, 88, 224, 256, 288};
+    for (size_t i = 0; i < 6; ++i) {
+        write(180 + 4 * i, offsets[i]);
+        write(data + offsets[i], uint32_t(i));
+    }
+    std::vector<uint32_t> files{21, 22, 23, 24, 24, 21};
+    auto obj = parse_cntc_objects(f, 1, files).at(0);
+    CHECK_EQ(obj.name_text_id, 998570u);
+    CHECK_EQ(obj.model_file_id, 21u);
+    CHECK_EQ(obj.icon_file_id, 23u);
+    CHECK(obj.additional_model_file_ids == std::vector<uint32_t>{24});
+    CHECK(obj.assets == std::vector<uint32_t>({21, 22, 23, 24}));
+    files = {0, 22};
+    obj = parse_cntc_objects(f, 1, files).at(0);
+    CHECK(!obj.icon_file_id && !obj.model_file_id && obj.additional_model_file_ids.empty());
+    CHECK(obj.assets == std::vector<uint32_t>{22});
+    write(data + 64, UINT32_MAX);
+    obj = parse_cntc_objects(f, 1, {21, 22, 23, 24}).at(0);
+    CHECK(obj.additional_model_file_ids.empty());
+    CHECK_EQ(obj.assets.size(), size_t{4});
 }
 
 CM_TEST(star, bounds_checked_sky_chart_and_atlas) {

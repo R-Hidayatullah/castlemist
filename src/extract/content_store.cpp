@@ -100,10 +100,20 @@ std::vector<ContentObject> parse_cntc_objects(const std::vector<uint8_t>& d, siz
         obj.type = rec.type;
         obj.id = rec.uid;
         obj.data_id = rec.data_id;
+        obj.name_text_id = rec.name_text_id;
+        auto resolve = [&](uint32_t i) { return i < table.size() ? table[i] : 0u; };
+        if (rec.icon_index) obj.icon_file_id = resolve(*rec.icon_index);
+        if (rec.model_index) obj.model_file_id = resolve(*rec.model_index);
         std::unordered_set<uint32_t> seen;
+        for (uint32_t i : rec.additional_model_indices) {
+            auto file = resolve(i);
+            if (file && file != obj.model_file_id && seen.insert(file).second)
+                obj.additional_model_file_ids.push_back(file);
+        }
+        seen.clear();
         for (uint32_t i : rec.file_indices)
-            if (i < table.size() && table[i] && seen.insert(table[i]).second)
-                obj.assets.push_back(table[i]);
+            if (auto file = resolve(i); file && seen.insert(file).second)
+                obj.assets.push_back(file);
         for (auto& str : rec.strings) {
             if (obj.name.empty() && is_content_slug(str)) obj.name = std::move(str);
             else if (obj.labels.size() < 12) obj.labels.push_back(std::move(str));
@@ -186,26 +196,6 @@ bool is_content_slug(const std::string& s) {
     return true;
 }
 
-// Human label for a GW2 content type number. Only the chat-link-relevant types
-// are named (IDA-verified); others fall back to "Type N" at the call site.
 const char* content_type_name(uint32_t type) {
-    // Item/Outfit/Skin/Minipet are IDA-verified (CONTENT_TYPE_* asserts in the
-    // client). The remaining labels are read off a live cntc type table for this
-    // build (T3D content browser); type 35/51/48 there match the IDA constants,
-    // which cross-validates the rest. Unknown types fall through to "Type N".
-    switch (type) {
-    case 0: return "Achievement";
-    case 1: return "Achievement Category";
-    case 12: return "Crafting Recipe";
-    case 27: return "Guild Upgrade";
-    case 35: return "Item";
-    case 45: return "Map";
-    case 48: return "Minipet";
-    case 51: return "Outfit";
-    case 64: return "Skill";
-    case 66: return "Skin";
-    case 67: return "Species";
-    case 302: return "Mount skin";
-    default: return nullptr;
-    }
+    return castlemist::core::content_fields(type).label;
 }

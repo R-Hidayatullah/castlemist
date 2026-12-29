@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cwchar>
 #include <cstdio>
+#include <unordered_map>
 
 namespace castlemist::ui {
 
@@ -19,6 +20,7 @@ static bool portal_mode() {
 // Portal starts can list over a thousand assets. Sort the displayed labels
 // without re-querying SQLite on every comparison.
 static std::vector<std::wstring> asset_kinds;
+static std::unordered_map<uint32_t, std::wstring> localized_names;
 
 void render_content_sub() {
     ExtractedEntry& e = g_app->content_sub;
@@ -121,7 +123,12 @@ void populate_content_master() {
     header(g_app->hwnd_content_child, 2, portal ? L"Map GUID / ID" : L"Name / slug");
     header(g_app->hwnd_content_child, 3, portal ? L"Start #" : L"UID");
     header(g_app->hwnd_content_child, 4, portal ? L"Position and radius" : L"Labels");
+    ListView_SetColumnWidth(g_app->hwnd_content_child, 5, portal ? 0 : 100);
+    // Keep the name ID next to its display name without moving the portal fields.
+    int order[] = {0, 1, 2, 5, 3, 4};
+    ListView_SetColumnOrderArray(g_app->hwnd_content_child, 6, order);
     asset_kinds.clear();
+    localized_names.clear();
     // Items often carry only their icon. Include mesh variants of default_skin.
     for (auto& o : objs) {
         if (portal || o.type != 35) continue;
@@ -160,6 +167,8 @@ static std::wstring object_name(const ContentObject& o) {
     if (portal_mode()) return std::wstring(o.name.begin(), o.name.end());
     auto it = g_app->api.names.find(db::ApiCatalog::key(o.type, o.data_id));
     if (it != g_app->api.names.end()) return it->second;
+    if (auto name = localized_names.find(o.name_text_id); name != localized_names.end())
+        return name->second;
     return std::wstring(o.name.begin(), o.name.end());
 }
 
@@ -175,15 +184,19 @@ void on_content_master_select(int idx) {
     SendMessageW(cb, WM_SETREDRAW, FALSE, 0);
     ListView_DeleteAllItems(cb);
     g_app->content_child_objidx.clear();
+    std::vector<uint32_t> text_ids;
     for (int i = 0; i < static_cast<int>(objs.size()); ++i) {
         if (objs[i].type != type) continue;
         g_app->content_child_objidx.push_back(i);
+        if (objs[i].name_text_id && !g_app->api.names.contains(db::ApiCatalog::key(type, objs[i].data_id)))
+            text_ids.push_back(objs[i].name_text_id);
+    }
+    localized_names = db::content_names(text_ids);
+    for (int i : g_app->content_child_objidx) {
         wchar_t idw[24], naw[24];
         idw[0] = 0;
         if (objs[i].data_id || portal_mode()) swprintf(idw, 24, L"%u", objs[i].data_id);
         swprintf(naw, 24, L"%zu", objs[i].assets.size());
-        // Id slug + the readable labels, so the row says what the object IS instead
-        // of being a bare number. (The slug is the identity; labels are the context.)
         std::wstring cn = object_name(objs[i]);
         std::string joined;
         for (const auto& l : objs[i].labels) {
@@ -192,7 +205,11 @@ void on_content_master_select(int idx) {
             if (joined.size() > 120) break;
         }
         std::wstring lw(joined.begin(), joined.end());
-        lv_add_row(cb, i, idw, naw, cn.c_str(), std::to_wstring(objs[i].id).c_str(), lw.c_str()); // lParam = content_objects idx
+        int row = lv_add_row(cb, i, idw, naw, cn.c_str(), std::to_wstring(objs[i].id).c_str(), lw.c_str());
+        if (objs[i].name_text_id) {
+            auto id = std::to_wstring(objs[i].name_text_id);
+            ListView_SetItemText(cb, row, 5, id.data());
+        }
     }
     SendMessageW(cb, WM_SETREDRAW, TRUE, 0);
     ListView_DeleteAllItems(g_app->hwnd_content_asset_list);
@@ -230,25 +247,42 @@ const std::vector<uint32_t>& selected_entry_assets() {
 }
 
 // DETAIL trigger: an entry (object) was picked -> fill the asset table and preview
-// its first asset. oi = index into content_objects (the entry row's lParam).
+// its primary model when present. oi = index into content_objects (the entry row's lParam).
 // Selecting a different asset row re-renders that asset (see on_content_asset_select).
 void on_content_child_select(int oi) {
     const auto& objs = g_app->current_entry.content_objects;
     if (oi < 0 || oi >= static_cast<int>(objs.size())) return;
     g_app->content_obj_sel = oi;
-    const auto& assets = objs[oi].assets;
+    const auto& obj = objs[oi];
+    const auto& assets = obj.assets;
     // Fill the asset table: one row per asset (index + fileId + classified kind).
     HWND ac = g_app->hwnd_content_asset_list;
     SendMessageW(ac, WM_SETREDRAW, FALSE, 0);
     ListView_DeleteAllItems(ac);
     asset_kinds.clear();
-    int selected = -1;
+    int selected = 0, best = 0;
     for (int i = 0; i < static_cast<int>(assets.size()); ++i) {
         wchar_t num[16], fid[24];
         swprintf(num, 16, L"%d", i + 1);
         swprintf(fid, 24, L"%u", assets[i]);
         auto kind = content_asset_kind(assets[i]);
-        if (selected < 0 && kind == L"Model (MODL)") selected = i;
+        const bool primary = assets[i] == obj.model_file_id;
+        const auto& models = obj.additional_model_file_ids;
+        const bool extra = std::find(models.begin(), models.end(), assets[i]) != models.end();
+        const bool icon = assets[i] == obj.icon_file_id;
+        // A verified mesh still wins over an item icon when the model comes
+        // from the API's default skin. A loose DAT may have no kind metadata.
+        const bool mesh = kind == L"Model (MODL)" || (kind == L"asset" && (primary || extra));
+        int priority = 0;
+        if (mesh) priority = primary ? 4 : 3;
+        else if (kind != L"(missing)") priority = icon ? 2 : 1;
+        if (priority > best) { best = priority; selected = i; }
+        if (primary || extra || icon) {
+            std::wstring role = icon ? L"Icon" : primary ? L"Primary model" : L"Additional model";
+            if (kind == L"asset") kind = role;
+            else if (kind == L"Model (MODL)" && !icon) kind = role + L" (MODL)";
+            else kind = role + L" / " + kind;
+        }
         lv_add_row(ac, i, num, fid, kind.c_str()); // lParam = asset index
         asset_kinds.push_back(std::move(kind));
     }
@@ -277,6 +311,7 @@ void on_content_child_select(int oi) {
                  tn ? tn : "Type", objs[oi].type, objs[oi].id,
                  cn.empty() ? L"(none)" : cn.c_str());
         std::wstring info(buf);
+        if (obj.name_text_id) info += L"Name text ID  " + std::to_wstring(obj.name_text_id) + L"\r\n";
         if (!objs[oi].labels.empty()) {
             info += L"\r\nString fields (shared parameter / condition names):\r\n";
             for (const auto& l : objs[oi].labels) {
@@ -296,7 +331,7 @@ void on_content_child_select(int oi) {
     }
     // Prefer a mesh when present. LVN_ITEMCHANGED drives the actual load
     // (single code path, same as the user clicking a different asset).
-    ListView_SetItemState(ac, std::max(0, selected), LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    ListView_SetItemState(ac, selected, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
 }
 
 // The selected asset row changed -> render the chosen asset of the current entry.
@@ -337,6 +372,7 @@ int CALLBACK content_lv_compare(LPARAM l1, LPARAM l2, LPARAM lpctx) {
         else if (c->col == 2) r = _wcsicmp(object_name(A).c_str(), object_name(B).c_str());
         else if (c->col == 3) r = static_cast<long long>(A.id) - B.id;
         else if (c->col == 4) r = A.labels < B.labels ? -1 : A.labels > B.labels ? 1 : 0;
+        else if (c->col == 5) r = static_cast<long long>(A.name_text_id) - B.name_text_id;
         else r = static_cast<long long>(A.data_id) - B.data_id;
     } else { // Assets: col0 = index, col1 = fileId, col2 = kind
         const auto& assets = selected_entry_assets();

@@ -267,6 +267,25 @@ ApiCatalog load_api_catalog() {
     return read_catalog(g_db, g_archive_names);
 }
 
+std::unordered_map<uint32_t, std::wstring> content_names(const std::vector<uint32_t>& text_ids) {
+    std::unordered_map<uint32_t, std::wstring> names;
+    if (!g_db || !g_archive_names || text_ids.empty()) return names;
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(g_db, "SELECT name FROM recovered.localized WHERE text_id=?",
+                           -1, &st, nullptr) != SQLITE_OK) return names;
+    std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> stmt(st, sqlite3_finalize);
+    for (auto id : text_ids) {
+        if (!id || names.contains(id)) continue;
+        sqlite3_bind_int64(st, 1, id);
+        if (sqlite3_step(st) == SQLITE_ROW) {
+            auto text = static_cast<const wchar_t*>(sqlite3_column_text16(st, 0));
+            if (text && *text) names.emplace(id, text);
+        }
+        sqlite3_reset(st);
+    }
+    return names;
+}
+
 BrowserData read_browser_data(const std::wstring& path) {
     const auto utf8 = std::filesystem::path(path).u8string();
     sqlite3* connection = nullptr;

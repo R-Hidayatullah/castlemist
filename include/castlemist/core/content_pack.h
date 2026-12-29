@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -12,12 +13,23 @@ namespace castlemist::core {
 // (content_map.cpp and content_schema.h). Index zero is a valid file reference.
 constexpr uint32_t content_root_file_id = 1282830;
 
+// Byte offsets from the start of a PF64 object. Zero means unmapped.
+struct ContentFields {
+    const char* label = nullptr;
+    uint32_t name = 0, icon = 0, model = 0;
+};
+ContentFields content_fields(uint32_t type);
+
 struct ContentRecord {
     uint32_t type, uid, data_id;
     std::vector<uint32_t> file_indices;
     std::vector<std::string> strings;
     // Global txtm ID, independent of the pack's local string fixups.
     uint32_t name_text_id = 0;
+    // Only file fixups can populate these fields. Slot zero is valid even
+    // when the shared table lives in another pack.
+    std::optional<uint32_t> icon_index, model_index;
+    std::vector<uint32_t> additional_model_indices;
     // Opt-in snapshot fingerprint of serialized object bytes (file-index
     // fixups are zeroed; resolved File IDs are compared separately).
     uint64_t snapshot_hash = 0;

@@ -33,6 +33,7 @@ void parse_cntc(const std::vector<uint8_t>& d, std::vector<uint32_t>& files,
     auto pack = core::read_content_pack(d);
     if (!pack.files.empty()) files = std::move(pack.files);
     for (auto& obj : pack.records) {
+        if (obj.file_indices.empty()) continue;
         const bool public_id = obj.type == CONTENT_TYPE_ITEM || obj.type == CONTENT_TYPE_SKIN ||
                                obj.type == CONTENT_TYPE_OUTFIT;
         const uint32_t id = public_id ? obj.data_id : obj.uid;

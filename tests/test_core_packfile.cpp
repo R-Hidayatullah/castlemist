@@ -88,6 +88,76 @@ CM_TEST(packfile, content_name_ids_are_type_specific_and_bounded_by_each_record)
     CHECK_EQ(result.records[1].name_text_id, 700u);
     CHECK_EQ(result.records[2].name_text_id, 0u); // item +128 would read the next type
     CHECK_EQ(result.records[3].name_text_id, 0u);
+    CHECK(result.records[0].model_index == 0u);
+    CHECK(!result.records[0].icon_index); // +88 contains zero but has no file fixup
+    CHECK(!result.records[1].model_index);
+    CHECK(!result.records[2].icon_index);
+    CHECK(!result.records[3].model_index);
+}
+
+CM_TEST(packfile, content_fields_require_matching_types_and_in_record_fixups) {
+    // The same +64 slot means an icon, a model or neither depending on type.
+    constexpr uint32_t data = 220, stride = 160;
+    std::vector<uint8_t> main(data + 4 * stride);
+    auto write = [&](size_t p, uint32_t v) { std::memcpy(main.data() + p, &v, 4); };
+    auto array = [&](size_t i, uint32_t count, uint32_t start) {
+        write(4 + i * 12, count);
+        write(8 + i * 12, start - (8 + i * 12));
+    };
+    array(3, 4, 136);
+    array(6, 5, 200);
+    array(10, 4 * stride, data);
+    const uint32_t types[] = {35, 30, 38, 30};
+    for (uint32_t i = 0; i < 4; ++i) {
+        write(136 + i * 16, types[i]);
+        write(140 + i * 16, stride * i);
+        write(200 + i * 4, stride * i + 64);
+        write(data + stride * i + 16, i == 3 ? 35 : types[i]);
+        write(data + stride * i + 64, i);
+        write(data + stride * i + 128, 99);
+        write(data + stride * i + 144, 77);
+    }
+    write(216, stride + 152); // unsorted decoration icon
+    write(data + stride + 152, 9);
+    auto result = read_content_pack(make_packfile("cntc", true, {{"Main", main}}));
+    CHECK_EQ(result.records.size(), size_t{4});
+    const auto& r = result.records;
+    CHECK(r[0].icon_index == 0u && !r[0].model_index);
+    CHECK(r[1].model_index == 1u && r[1].icon_index == 9u);
+    CHECK_EQ(r[1].name_text_id, 77u);
+    CHECK(!r[2].model_index && !r[2].icon_index);
+    CHECK_EQ(r[2].name_text_id, 99u);
+    CHECK(!r[3].model_index && !r[3].icon_index && !r[3].name_text_id);
+    CHECK(r[3].file_indices == std::vector<uint32_t>{3});
+
+    write(216, 2 * stride - 2); // would straddle two objects
+    result = read_content_pack(make_packfile("cntc", true, {{"Main", main}}));
+    CHECK(!result.records[1].icon_index);
+    CHECK_EQ(result.records[1].file_indices.size(), size_t{1});
+    CHECK(!read_content_pack(make_packfile("cntc", false, {{"Main", main}})).valid);
+}
+
+CM_TEST(packfile, content_keeps_name_only_records_and_rejects_file_slots_as_text) {
+    std::vector<uint8_t> main(156 + 48);
+    auto write = [&](size_t p, uint32_t v) { std::memcpy(main.data() + p, &v, 4); };
+    write(40, 1); write(44, 136 - 44);
+    write(124, 48); write(128, 156 - 128);
+    write(136, 73); write(156 + 16, 73);
+    write(156 + 44, 314);
+    auto result = read_content_pack(make_packfile("cntc", true, {{"Main", main}}));
+    CHECK_EQ(result.records.size(), size_t{1});
+    CHECK_EQ(result.records.front().name_text_id, 314u);
+    CHECK(result.records.front().file_indices.empty());
+    write(76, 1); write(80, 152 - 80); write(152, 44);
+    result = read_content_pack(make_packfile("cntc", true, {{"Main", main}}));
+    CHECK_EQ(result.records.front().name_text_id, 0u);
+    CHECK_EQ(result.records.front().file_indices.front(), 314u);
+
+    write(136, 146); write(156 + 16, 146);
+    write(152, 40); write(156 + 40, 27);
+    result = read_content_pack(make_packfile("cntc", true, {{"Main", main}}));
+    CHECK(result.records.front().model_index == 27u);
+    CHECK_EQ(result.records.front().data_id, 0u);
 }
 
 CM_TEST(packfile, rejects_non_packfiles) {

@@ -48,6 +48,8 @@ struct ApiCatalog {
     static uint64_t key(uint32_t type, uint32_t id) { return (uint64_t(type) << 32) | id; }
 };
 ApiCatalog load_api_catalog(); // API first, then local content names and model hints
+// Resolve global name IDs for one content selection, including objects without assets.
+std::unordered_map<uint32_t, std::wstring> content_names(const std::vector<uint32_t>& text_ids);
 std::wstring api_references(uint32_t base_id);
 std::wstring archive_references(uint32_t base_id);
 bool has_manifests();

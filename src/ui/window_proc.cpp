@@ -1112,9 +1112,10 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         lv_add_col(g_app->hwnd_content_child, 2, L"Name / slug", 186);
         lv_add_col(g_app->hwnd_content_child, 3, L"UID", 70);
         lv_add_col(g_app->hwnd_content_child, 4, L"Labels", 320);
+        lv_add_col(g_app->hwnd_content_child, 5, L"Name text ID", 100);
         lv_add_col(g_app->hwnd_content_asset_list, 0, L"#", 36);
         lv_add_col(g_app->hwnd_content_asset_list, 1, L"FileId", 90);
-        lv_add_col(g_app->hwnd_content_asset_list, 2, L"Kind", 110);
+        lv_add_col(g_app->hwnd_content_asset_list, 2, L"Kind", 240);
         // strs string table -> its own report table (one row per string record).
         g_app->hwnd_strs_list = CreateWindowExW(
             WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"", lv_style, 0, 0, 0, 0, hwnd,

@@ -109,19 +109,24 @@ void content(sqlite3* db, Archive& archive) {
     if (!root) throw std::runtime_error("Missing root content pack");
     auto files = core::content_files(archive.read(root, in));
     if (files.empty()) throw std::runtime_error("Missing shared content file table");
-    Query ref(db, "INSERT INTO refs VALUES(?,?,?,?,?,?,?)");
+    Query ref(db, "INSERT INTO refs VALUES(?,?,?,?,?,?,?,?)");
     std::unordered_set<Id> wanted;
     for (auto base : archive.packs) {
         auto pack = core::read_content_pack(archive.read(base, in));
         if (!pack.valid) throw std::runtime_error("Invalid cntc at base " + std::to_string(base));
         for (const auto& obj : pack.records) {
+            if (obj.name_text_id) wanted.insert(obj.name_text_id);
             std::set<Id> seen;
             for (Id index : obj.file_indices) {
                 if (index >= files.size() || !files[index] || !seen.insert(files[index]).second) continue;
                 Id target = get_by_base_id(dat, files[index]);
                 if (!target) continue;
-                ref.run(target, files[index], base, obj.type, obj.uid, obj.data_id, obj.name_text_id);
-                if (obj.name_text_id) wanted.insert(obj.name_text_id);
+                std::string role;
+                if (index == obj.icon_index) role = "icon";
+                else if (index == obj.model_index) role = "model";
+                else if (std::find(obj.additional_model_indices.begin(), obj.additional_model_indices.end(),
+                                   index) != obj.additional_model_indices.end()) role = "additional model";
+                ref.run(target, files[index], base, obj.type, obj.uid, obj.data_id, obj.name_text_id, role);
             }
         }
     }
@@ -210,7 +215,7 @@ void build(sqlite3* db, const std::filesystem::path& index, bool scan_models) {
         CREATE INDEX by_base ON file_ids(base_id);
         CREATE TABLE api(base_id INTEGER, file_id INTEGER, type, data_id, name TEXT);
         CREATE TABLE refs(base_id INTEGER, file_id INTEGER, pack_base INTEGER,
-                          type INTEGER, uid INTEGER, data_id INTEGER, text_id INTEGER);
+                          type INTEGER, uid INTEGER, data_id INTEGER, text_id INTEGER, role TEXT NOT NULL);
         CREATE TABLE localized(text_id INTEGER PRIMARY KEY, strs_file_id INTEGER, slot INTEGER, name TEXT);
         CREATE TABLE hints(base_id INTEGER PRIMARY KEY, mesh_tokens TEXT, material_names TEXT);
         CREATE TABLE model_uses(base_id INTEGER, file_id INTEGER, model_base INTEGER, role TEXT);

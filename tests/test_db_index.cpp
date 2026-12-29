@@ -203,7 +203,7 @@ CM_TEST(index_db, archive_names_show_in_the_list_and_search_without_overriding_t
         INSERT INTO refs VALUES (100,66,12,42,2440959),(100,35,9,43,2440959);
         INSERT INTO refs VALUES (100,30,15,0,2440959),(101,30,16,0,2440959);
         CREATE TABLE localized(text_id, name);
-        INSERT INTO localized VALUES (42,'Grove'),(43,'Other alias');
+        INSERT INTO localized VALUES (42,'Grove'),(43,'Other alias'),(44,'Title without assets');
         CREATE TABLE hints(base_id,mesh_tokens,material_names);
         INSERT INTO hints VALUES (100,'leaf','bark'),(101,'','shimmer');
     )");
@@ -217,6 +217,9 @@ CM_TEST(index_db, archive_names_show_in_the_list_and_search_without_overriding_t
     CHECK(catalog.labels.at(100) == L"Grove [cntc]");
     CHECK(catalog.labels.at(101) == L"shimmer [material]");
     CHECK(catalog.names.at(ApiCatalog::key(66, 12)) == L"Grove");
+    auto by_text = content_names({0, 44, 44, 99});
+    CHECK_EQ(by_text.size(), size_t{1});
+    CHECK(by_text.at(44) == L"Title without assets");
     CHECK(archive_references(100).find(L"leaf [mesh]") != std::wstring::npos);
     ContentFilter filter;
     auto results = [&]() { return query_base_ids("", "", filter, 0, false, false, 10); };
@@ -243,6 +246,7 @@ CM_TEST(index_db, archive_names_show_in_the_list_and_search_without_overriding_t
     names.exec("UPDATE meta SET value='456' WHERE key='dat_size'");
     CHECK(open(index.wpath(), err));
     CHECK(archive_references(100).empty());
+    CHECK(content_names({44}).empty());
     CHECK_EQ(load_api_catalog().labels.size(), size_t{1});
 }
 

@@ -34,7 +34,7 @@ SELECT * FROM names WHERE base_id = 727870;
 SELECT * FROM names WHERE base_id = (SELECT base_id FROM file_ids WHERE file_id = 2759096);
 
 -- Search names reported by game records, excluding anything already labeled by the API.
-SELECT DISTINCT r.base_id, r.file_id, l.name, r.type, r.data_id,
+SELECT DISTINCT r.base_id, r.file_id, r.role, l.name, r.type, r.data_id,
        r.pack_base, r.uid, l.text_id, l.strs_file_id, l.slot
 FROM refs r JOIN localized l USING(text_id)
 WHERE l.name LIKE '%Conqueror%'
@@ -55,6 +55,9 @@ can point to several models, icons and effects. Several objects can use
 one file. Query `refs` for the evidence behind a summary, including records
 with no available text. `pack_base`, `type` and `uid` identify the source.
 Treat `data_id` at +40 as a public ID only for types with verified mappings.
+New catalogs store `icon`, `model`, `additional model` or an empty string in
+`refs.role`. Rebuild an older catalog to query roles. For a record without
+assets, look up the browser's **Name text ID** directly in `localized`.
 
 ## How the lookup works
 
@@ -80,14 +83,97 @@ For example, skin 11120 references file 2759096 (base 727870). The dword
 at +104 is 1045964. With 1024 strings per file, English file index 1021
 resolves to file ID 2678770 and slot 460 reads **Divine Conqueror Outfit**.
 
+## Direct cntc fields
+
+The [reader](../../src/core/content_pack.cpp) uses these byte offsets from
+the start of each 64-bit object. A dash means no verified direct field.
+The type in the index and the copy at +16 must agree. Name fields contain
+global text IDs. Icon and model fields must have a file fixup at that exact
+offset, even when the stored table index is zero. Other fixups remain in the
+asset list. The browser prefers the primary model, then another mesh, then
+the icon. The ID at +20 and the local identifier slug stay separate.
+
+| Type | Object | Name | Icon | Primary model |
+| ---: | --- | ---: | ---: | ---: |
+| 0 | Achievement | 104 | 48 | — |
+| 1 | Achievement category | 68 | 48 | — |
+| 8 | Collection category | 80 | — | — |
+| 9 | Color | 72 | — | — |
+| 10 | Ranger pet | — | 48 | — |
+| 11 | Continent | 44 | — | — |
+| 14 | Currency | 64 | 72 | — |
+| 23 | Glider | 44 | 56 | — |
+| 24 | Guild mission | 48 | — | — |
+| 25 | Guild permission | 56 | — | — |
+| 27 | Guild upgrade | 48 | 64 | 264 |
+| 30 | Homestead decoration | 144 | 152 | 64 |
+| 35 | Item | 128 | 64 | — |
+| 38 | Jade bot skin | 128 | 120 | — |
+| 42 | Conjured doorway | 44 | 56 | 64 |
+| 44 | Mail carrier | 88 | 80 | — |
+| 45 | Map | 360 | — | — |
+| 48 | Minipet | — | 64 | — |
+| 51 | Outfit | 60 | 48 | — |
+| 52 | Point of interest | 64 | — | — |
+| 54 | PvP amulet | 64 | 72 | — |
+| 55 | Finisher | — | 56 | — |
+| 56 | PvP hero skin | 56 | 88 | — |
+| 57 | Quest | 44 | — | — |
+| 59 | Expansion | 60 | — | — |
+| 60 | Region | 96 | — | — |
+| 62 | Wizard's Vault objective | 44 | — | — |
+| 63 | Sector | 48 | — | — |
+| 64 | Skill | 52 | 80 | — |
+| 66 | Skin | 104 | 88 | 48 |
+| 67 | Species | 404 | — | 240 |
+| 68 | Story | 44 | — | — |
+| 73 | Title | 44 | — | — |
+| 74 | Mastery region | 44 | — | — |
+| 75 | Mastery | 80 | — | — |
+| 77 | Trait | 100 | 80 | — |
+| 81 | WvW ability | 56 | 48 | — |
+| 82 | WvW objective | 64 | — | — |
+| 146 | Unknown | — | — | 40 |
+| 183, 199 | Unknown | — | — | 120 |
+| 256 | Unknown | — | — | 48 |
+| 302 | Mount skin or skiff | 76 | 56 | 64 |
+| 386 | Specialization | 44 | 136 | — |
+| 410 | Novelty | 44 | 56 | — |
+
+For skins, +56 points to the content offset of the object plus 216.
+The count at +64 describes 32-byte entries. Each additional model has a
+file fixup at +224 + 32 × entry number, starting at zero. The reader checks
+the array fits the object. A model can repeat in multiple slots. For
+[Aurene's Fang](aurenes-fang-skin-dependencies.md), skin 10702, the name
+text ID is 998570, the icon is file 2596930 and the main model is file
+2596928. Files 2596931–2596935 are additional models.
+
 ## Evidence and limits
+
+On 2026-12-29 the local index for build **211934** contained 32 cntc packs.
+Across 45 types, the reader found 187,974 nonzero name IDs, 181,175 icon
+references, 67,878 primary models and 5,497 additional skin model slots.
+Counts include reused IDs. All mapped icons resolved to textures and all
+mapped models to MODL files with GEOM. A name ID can still point to an
+unavailable string.
+
+To distinguish an icon from another texture, match the resolved file ID to
+the API icon for the same object. This gave 10,807 skin matches, 4,726
+skills, 995 minis and 81 specializations. For jade bots and doorways, the
+corresponding unlock items supply matching icons. PvP hero skins also have
+nested API icons. Map art and mastery backgrounds stay unclassified.
+Items may inherit models through a default skin. Minipets reference species
+and items at +48 and +72. Neither reference is a direct model or name.
 
 To locate the fields, compare public IDs at +40 with same-type English API
 objects and look for a repeated offset whose dword resolves to the matching
 name. Thousands of distinct records agreed at +104 for skins and +128 for
 items. This also verified types omitted from the importer, including guild
 upgrades (+48), homestead decorations (+144) and traits (+100). See
-[`name_offset`](../../src/core/content_pack.cpp) for the mappings. The
+[`content_fields`](../../src/core/content_pack.cpp) for the mappings. New
+matches include stories (+44), titles (+44) and jade bots (+128).
+For types without a numeric API match, labels are inferred from groups of
+readable names, such as the 55 region names at +96 in type 60. The
 [NPC browser](gw2-npc-browser.md) also verifies species names at +404
 using readable STRS records and their adjacent descriptions.
 Offsets are empirical for this build's 64-bit cntc layout. Recheck them
