@@ -13,6 +13,7 @@
 /// castlemist::render is untouched by this file.
 
 #include "castlemist/render/gw2bgfx_view.h"
+#include "castlemist/render/path_trace.h"
 
 #ifndef CASTLEMIST_HAVE_BGFX
 
@@ -29,6 +30,9 @@ void clear_paper_doll_background() {}
 void reset_paper_doll_view() {}
 void refresh_paper_doll_surface() {}
 bool set_model(Gw2Dat&, uint32_t, std::string& error) { error = kUnavailable; return false; }
+bool set_trace_model(Gw2Dat&, uint32_t, pathtrace::Mesh&, std::string& error) { error = kUnavailable; return false; }
+void reset_trace_view(const pathtrace::Mesh&) {}
+bool capture_trace_frame(pathtrace::Frame&) { return false; }
 bool set_map(const Gw2Dat&, const MapScene&, std::string& error) { error=kUnavailable; return false; }
 bool has_map() { return false; }
 void set_map_layer(int, bool) {}
@@ -126,6 +130,7 @@ const std::string& last_status() { return kUnavailable; }
 #include <bgfx/bgfx.h>
 #include <bgfx/platform.h>
 #include <bx/math.h>
+#include <glm/gtc/type_ptr.hpp>
 
 #include "castlemist/extract/entry_extractor.h"
 #include "castlemist/extract/texture_source.h"
@@ -169,6 +174,7 @@ constexpr uint32_t kAssetSamplerFlags = BGFX_SAMPLER_MIN_ANISOTROPIC | BGFX_SAMP
 constexpr bgfx::ViewId kOpaqueView = 0;
 constexpr bgfx::ViewId kDepthView = 1;
 constexpr bgfx::ViewId kPreviewView = 2;
+constexpr float kVerticalFov = 60.f;
 
 /// Reset flags for the surface. Deliberately NOT `BGFX_RESET_VSYNC`.
 ///
@@ -2024,7 +2030,36 @@ void set_mount_colors(const extract::DyeColors& colors) {
     if (has_mount_dyes()) g.body->mount->colors = colors;
 }
 
-static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& error) {
+// Only the separate renderer needs CPU geometry. Use the successful draws to
+// exclude missing shaders, distance proxies, invisible parts and effect cards.
+static void collectTraceMesh(const Part& body, const std::vector<mdl::GeosetRaw>& sets,
+                             pathtrace::Mesh& mesh) {
+    std::unordered_set<size_t> visible;
+    for (const auto& d : body.draws) {
+        if (d.visible && !d.particles && !d.samplesScene && !d.samplesDepth &&
+            (d.state & BGFX_STATE_WRITE_Z) && !(d.state & BGFX_STATE_BLEND_MASK) &&
+            body.visibility.rest.shown(d.visBone))
+            visible.insert(d.meshIndex);
+    }
+    for (const auto& gs : sets) {
+        if (!visible.contains(gs.sourceIndex) || !(gs.fvf & GR_FVF_POSITION) ||
+            gs.stride() < 12) continue;
+        const auto position = [&](uint16_t index) {
+            glm::vec3 p;
+            std::memcpy(&p.x, gs.vertexBytes.data() + size_t(index) * gs.stride(), 12);
+            return p;
+        };
+        const auto& indices = gs.indices;
+        for (size_t i = 2; i < indices.size(); i += 3) {
+            const auto a = indices[i-2], b = indices[i-1], c = indices[i];
+            if (std::max({a, b, c}) < gs.vertexCount)
+                mesh.push_back({position(a), position(b), position(c)});
+        }
+    }
+}
+
+static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& error,
+                     pathtrace::Mesh* traceMesh = nullptr) {
     if (!g.inited) { error = "bgfx surface not initialised"; return false; }
     destroyDraws();
     openTrace();
@@ -2158,6 +2193,7 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
         g.status = error;
         return false;
     }
+    if (traceMesh) collectTraceMesh(*body, geosets, *traceMesh);
     // Small UI overlays depend on a host surface and animated opacity.
     // Show the textured geometry when it is the entire standalone asset.
     if (race < 0 && body->draws.size() == 1 && g.radius < 5 && g.clips.empty()) {
@@ -2205,6 +2241,42 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
 
 bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
     return loadBase(dat, mft_index, -1, error);
+}
+
+bool set_trace_model(Gw2Dat& dat, uint32_t mft_index, pathtrace::Mesh& mesh, std::string& error) {
+    mesh.clear();
+    if (!loadBase(dat, mft_index, -1, error, &mesh)) return false;
+    reset_trace_view(mesh);
+    return true;
+}
+
+void reset_trace_view(const pathtrace::Mesh& mesh) {
+    reset_view();
+    RECT rect{};
+    if (mesh.empty() || !GetClientRect(g.hwnd, &rect) || !rect.right || !rect.bottom) return;
+    float proj[16];
+    bx::mtxProj(proj, kVerticalFov, float(rect.right) / rect.bottom, .02f, 9.f, false);
+    // The standard trackball pivots about g.centre. Solve the perspective
+    // divide for the smallest distance that keeps all vertices inside 84%
+    // of each screen dimension. Leave room for effects beyond the solid mesh.
+    auto fit = [&] {
+        float distance = 0, depth = 0, span = 0;
+        auto point = [&](const glm::vec3& vertex) {
+            const auto p = bx::mul(bx::Vec3(vertex.x, vertex.y, vertex.z), g.world);
+            const float x = std::abs(p.x - g.centre[0]), y = std::abs(p.y - g.centre[1]);
+            const float z = p.z - g.centre[2];
+            depth = std::max(depth, std::abs(z));
+            span = std::max({span, x, y});
+            distance = std::max(distance, std::max(x * proj[0], y * proj[5]) / .84f - z);
+        };
+        for (const auto& t : mesh) { point(t.a); point(t.b); point(t.c); }
+        if (std::isfinite(distance)) g.distMul = std::clamp(distance / g.radius, 1.6f, 20.f);
+        return depth > 1.5f * span;
+    };
+    if (fit()) {
+        orbit(1.15f, .12f);
+        fit();
+    }
 }
 
 bool create_character(Gw2Dat& dat, int race, std::string& error) {
@@ -2591,7 +2663,7 @@ bool encodeSceneDepth(float nearZ, float farZ) {
 }
 } // namespace
 
-void render() {
+static void renderFrame(pathtrace::Frame* capture) {
     if (!g.inited) return;
 
     // WM_SIZE may arrive while the old host is still active. Always use the
@@ -2669,8 +2741,20 @@ void render() {
         trace(" slot 12 background depth %g encoded %g\n", zf, encoded);
     }
     const float aspect = float(g.width) / float(g.height > 0 ? g.height : 1);
-    bx::mtxProj(proj, 60.0f, aspect, zn, zf, bgfx::getCaps()->homogeneousDepth);
+    bx::mtxProj(proj, kVerticalFov, aspect, zn, zf, bgfx::getCaps()->homogeneousDepth);
     bx::mtxMul(viewProj, view, proj);
+    if (capture) {
+        float modelView[16];
+        bx::mtxMul(modelView, g.world, view);
+        capture->modelToView = glm::make_mat4(modelView) / g.radius;
+        capture->modelToView[3][3] = 1;
+        capture->scaleX = proj[0];
+        capture->scaleY = proj[5];
+        capture->nearZ = zn / g.radius;
+        capture->farZ = zf / g.radius;
+        capture->width = g.width;
+        capture->height = g.height;
+    }
 
     // GW2's shaders want the transpose of what bx builds: bx is row-vector
     // (`v * M`), GW2's HLSL multiplies `mul(M, v)`. Uploaded as bx builds them,
@@ -3125,6 +3209,19 @@ void render() {
     }
     finishFrame();
     g.trace.reset();
+}
+
+void render() { renderFrame(nullptr); }
+
+bool capture_trace_frame(pathtrace::Frame& frame) {
+    if (!has_model() || g.map || g.movement || g.race >= 0 || g.clipIndex >= 0) return false;
+    render(); // Flush any pending swapchain resize before requesting readback.
+    request_frame();
+    renderFrame(&frame);
+    if (g_callback.pixels.empty() ||
+        g_callback.pixels.size() != size_t(frame.width) * frame.height) return false;
+    frame.bgra = std::move(g_callback.pixels);
+    return true;
 }
 
 } // namespace castlemist::gw2bgfxview

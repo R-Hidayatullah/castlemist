@@ -57,6 +57,34 @@ meshes get their own checkboxes. Manual choices carry across preview modes.
 **Reset parts** restores the current clip's visibility. Choosing another
 variant, animation or model also clears manual changes.
 
+### Render a model in a separate window
+
+With an archive open, choose **Tools > Model Renderer** in a Game 1:1 build.
+The window starts with the selected archive model when available. Choose
+**File ID** or **Base ID**, enter a number and press Enter. You can also
+paste `file:1875296` or `base:562477`. An explicit prefix overrides the
+dropdown. Base IDs start at one and can change after a game update.
+
+Drag to orbit and scroll to zoom. **Reset view** restores the starting
+camera. Turn **Path tracing** off to see the unmodified Game 1:1 preview.
+With tracing on, the window shows that preview while you move, then freezes
+a frame and refines the lighting at 8, 32 or 128 samples per pixel.
+**Save PNG** exports the latest completed pass at the viewport resolution.
+The browser remains usable and changing its selection leaves the render alone.
+
+You can also launch the window directly without opening the browser or an index.
+
+```powershell
+.\build\release\bin\castlemist.exe --model-renderer "C:\Games\Guild Wars 2\Gw2.dat" file:1875296
+```
+
+The archive's AMAT shaders supply the visible colors. A CPU tracer follows
+up to three diffuse bounces through opaque bind-pose geometry under a studio
+sky. It estimates reflected color from the captured frame and uses neutral
+gray for hidden surfaces. Transparent effects, particles and shader-driven
+deformation can differ from the traced geometry. A model without traceable
+geometry stays in Game 1:1. This mode needs the same data pack as Preview.
+
 ### Checking model playback
 
 Choose **Game 1:1** to use the archive's AMAT shaders. Select a clip to

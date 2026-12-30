@@ -3,6 +3,7 @@
 
 #include "detail/app_state.h"
 #include "detail/manifest_browser.h"
+#include "detail/model_renderer_window.h"
 
 #include "castlemist/core/text.h"
 #include "castlemist/native/cmp_decompress_method0.hpp"
@@ -88,6 +89,7 @@ HMENU build_menu() {
 
     HMENU tools_menu = CreatePopupMenu();
     if (castlemist::gw2bgfxview::available()) {
+        AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_MODEL_RENDERER, L"Model &Renderer...");
         AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_CHARACTER, L"&Character Creation...");
         AppendMenuW(tools_menu, MF_SEPARATOR, 0, nullptr);
     }
@@ -1455,6 +1457,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             return 0;
         case ID_TOOLS_NPC_BROWSER:
             open_npc_browser(hwnd);
+            return 0;
+        case ID_TOOLS_MODEL_RENDERER:
+            launch_model_renderer(hwnd);
             return 0;
         case ID_TOOLS_MANIFEST_BROWSER:
             open_manifest_browser();

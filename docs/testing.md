@@ -77,6 +77,13 @@ Additional fixtures are opt-in.
 | `GW2_TEST_BGFX_DAT` | Optional [rendering checks](research/bgfx-character.md) against your archive. Some also need `GW2_TEST_API_INDEX`. |
 | `GW2_TEST_FRAME_PREFIX` | Output prefix for optional frame captures |
 
+Run `build\debug\bin\cm_test_render.exe path_trace` for the model renderer.
+The synthetic tests cover light occlusion, cancellation, progress and PNG
+export. With `GW2_TEST_BGFX_DAT` set, the Direct3D test resolves file ID
+1875296 and compares coverage at two camera angles. Setting
+`GW2_TEST_FRAME_PREFIX` also writes `game.png` and `traced.png` with that
+prefix. The `model_renderer` group in `cm_test_ui` checks ID resolution.
+
 The archive tests use [curated entry IDs](research/curated-test-ids.txt). They are
 **baseIds** (MFT index + 1), not fileIds — mixing the two up is the most common
 reason a "known good" id suddenly resolves to something else.

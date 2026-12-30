@@ -6,6 +6,7 @@
 /// requests still run in order so a map or base ID uses the intended archive.
 
 #include "detail/app_state.h"
+#include "detail/model_renderer_window.h"
 
 #include "castlemist/core/env.h"
 #include "castlemist/core/text.h"
@@ -110,6 +111,16 @@ int run(HINSTANCE hInstance, int cmd_show) {
                              ICC_LISTVIEW_CLASSES | ICC_TAB_CLASSES | ICC_PROGRESS_CLASS | ICC_BAR_CLASSES |
                                  ICC_TREEVIEW_CLASSES | ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&icc);
+
+    int argc = 0;
+    auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv && argc >= 2 && wcscmp(argv[1], L"--model-renderer") == 0) {
+        const int result = run_model_renderer(cmd_show, argc, argv);
+        LocalFree(argv);
+        release_display_fonts();
+        return result;
+    }
+    if (argv) LocalFree(argv);
 
     castlemist::hex::register_class(hInstance);
     castlemist::ui::register_splitter_class(hInstance);

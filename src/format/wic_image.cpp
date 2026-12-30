@@ -21,6 +21,30 @@ void ensure_com_initialized() {
 
 } // namespace
 
+bool save_opaque_png(const wchar_t* path, int width, int height, std::vector<uint32_t> pixels) {
+    if (!path || width <= 0 || height <= 0 || pixels.size() != size_t(width) * height ||
+        pixels.size() > UINT32_MAX / 4) return false;
+    ensure_com_initialized();
+    for (auto& p : pixels) p |= 0xff000000;
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapEncoder> encoder;
+    ComPtr<IWICBitmapFrameEncode> frame;
+    WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+    return SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                      IID_PPV_ARGS(&factory))) &&
+           SUCCEEDED(factory->CreateStream(&stream)) &&
+           SUCCEEDED(stream->InitializeFromFilename(path, GENERIC_WRITE)) &&
+           SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) &&
+           SUCCEEDED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) &&
+           SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) &&
+           SUCCEEDED(frame->Initialize(nullptr)) && SUCCEEDED(frame->SetSize(width, height)) &&
+           SUCCEEDED(frame->SetPixelFormat(&format)) && format == GUID_WICPixelFormat32bppBGRA &&
+           SUCCEEDED(frame->WritePixels(height, width * 4, UINT(pixels.size() * 4),
+                                        reinterpret_cast<BYTE*>(pixels.data()))) &&
+           SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
+}
+
 std::optional<WicImage> decode(const uint8_t* data, size_t size) {
     if (data == nullptr || size == 0) {
         return std::nullopt;

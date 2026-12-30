@@ -1,7 +1,25 @@
 #include "test_framework.h"
 #include "detail/manifest_lookup.h"
+#include "detail/model_renderer_window.h"
 
 using namespace castlemist::ui;
+
+CM_TEST(model_renderer, resolves_aliases_and_rejects_invalid_or_missing_ids) {
+    Gw2Dat dat;
+    dat.mft_data_list.resize(5);
+    dat.mft_file_id_data_list = {{1, 5}, {41, 3}, {42, 3}, {45, 8}};
+    auto base = [&](const wchar_t* text, bool file = false) {
+        return resolve_model_base(dat, parse_manifest_id(text), file);
+    };
+    CHECK_EQ(base(L"1"), 1u);
+    CHECK_EQ(base(L"1", true), 5u);
+    CHECK_EQ(base(L"5"), 5u);
+    CHECK_EQ(base(L"41", true), 3u);
+    CHECK_EQ(base(L" File: 42 "), 3u);
+    CHECK_EQ(base(L"base:1", true), 1u);
+    for (auto text : {L"0", L"-1", L"6", L"file:2", L"file:45", L"asset:1", L"4294967296", L"1x"})
+        CHECK_EQ(base(text), 0u);
+}
 
 CM_TEST(manifest_lookup, scopes_distinguish_asset_file_and_archive_base_ids) {
     auto portal = [](ManifestId id) { return id.matches(81639, 2892432, 402651); };

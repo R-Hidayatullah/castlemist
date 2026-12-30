@@ -9,6 +9,7 @@
 /// same WM_COMMAND, so one of them quietly stops working.
 
 #include "test_framework.h"
+#include "detail/model_renderer_window.h"
 
 #include "detail/app_state.h"
 #include "detail/character_lookup.h"
@@ -311,6 +312,7 @@ const Id kIds[] = {
     {"ID_FILE_OPEN_INDEX", ID_FILE_OPEN_INDEX},
     {"ID_TOOLS_DECODE_LINK", ID_TOOLS_DECODE_LINK},
     {"ID_TOOLS_CHARACTER", ID_TOOLS_CHARACTER},
+    {"ID_TOOLS_MODEL_RENDERER", ID_TOOLS_MODEL_RENDERER},
     {"ID_TOOLS_DECODE_TOKEN", ID_TOOLS_DECODE_TOKEN},
     {"ID_VIEW_THEME_DARK", ID_VIEW_THEME_DARK},
     {"ID_VIEW_THEME_LIGHT", ID_VIEW_THEME_LIGHT},

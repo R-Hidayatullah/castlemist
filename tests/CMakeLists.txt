@@ -132,6 +132,7 @@ castlemist_add_test(sim
 
 castlemist_add_test(render
     SOURCES test_render_math.cpp test_render_terrain.cpp test_render_preview_rig.cpp test_render_character.cpp test_render_native_map_plan.cpp
+            test_path_trace.cpp
     DEPS    castlemist::render
     PRIVATE_HEADERS "${PROJECT_SOURCE_DIR}/src/render")
 
