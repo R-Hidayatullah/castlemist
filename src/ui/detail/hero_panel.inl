@@ -399,7 +399,7 @@ LRESULT CALLBACK heroProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         if(hit(closeBox)) { closeHero(dlg); return 0; }
         if (view::character_race()>=0) for (size_t i=0; i<std::size(randomBoxes); ++i)
             if (hit(randomBoxes[i])) { heroCommand(dlg,IDC_RANDOM_EQUIPMENT+int(i)); return 0; }
-        if(hit(exploreBox) && view::character_race()>=0) { exploreCharacter(hwnd); return 0; }
+        if(hit(exploreBox) && view::character_race()>=0) { exploreCharacter(hwnd,s); return 0; }
         if(hit(optionsBox)||hit(navDyes)||hit(navOptions)) heroTools(dlg);
         else if(hit(navEquipment)) heroSelect(dlg,Slot::Chest);
         else if(hit(filterBox)) heroFilterMenu(hwnd,dlg,screen);

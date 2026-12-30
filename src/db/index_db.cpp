@@ -217,6 +217,14 @@ static ApiCatalog read_catalog(sqlite3* connection, bool recovered) {
         while (sqlite3_step(st) == SQLITE_ROW) {
             bool content = sqlite3_column_type(st, 0) == SQLITE_INTEGER;
             auto type = content ? uint32_t(sqlite3_column_int64(st, 0)) : 0;
+            // Existing imports store these endpoint names as TEXT. Their
+            // public IDs match cntc +40 (verified against the icon slots).
+            if (!content) {
+                const std::string_view endpoint = col_text(st, 0);
+                if (endpoint == "minis") type = 48;
+                if (endpoint == "novelties") type = 410;
+                content = type != 0;
+            }
             auto id = content ? uint32_t(sqlite3_column_int64(st, 1)) : 0;
             auto name = static_cast<const wchar_t*>(sqlite3_column_text16(st, 2));
             if (!name || !*name) continue;

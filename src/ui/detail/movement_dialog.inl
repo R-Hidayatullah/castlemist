@@ -12,19 +12,93 @@ struct MovementDialog {
     bool dodge = false, jump = false;
     WPARAM lastKey = 0;
     ULONGLONG lastPress = 0;
+    std::atomic<bool> cancel = false;
+    std::future<extract::ExplorerData> loading;
+    std::optional<extract::ExplorerData>* cache = nullptr;
+    ExplorerLists lists;
+    std::vector<ExplorerChoice> emotes;
+    int propSource = 0;
 };
 
 struct ModelControl {
     view::Companion type;
-    int combo, button;
+    int combo, button, search, count, modelOnly;
+    uint32_t initial;
     const wchar_t* add;
     const wchar_t* remove;
 };
 constexpr ModelControl modelControls[] = {
-    {view::Companion::Mount,IDC_MOVE_MOUNT,IDC_MOVE_RIDE,L"Ride",L"Dismount"},
-    {view::Companion::Mini,IDC_MOVE_MINI,IDC_MOVE_FOLLOW,L"Add",L"Remove"},
-    {view::Companion::Chair,IDC_MOVE_CHAIR,IDC_MOVE_SIT,L"Use",L"Stand"}
+    {view::Companion::Mount,IDC_MOVE_MOUNT,IDC_MOVE_RIDE,IDC_MOVE_FIND_MOUNT,IDC_MOVE_COUNT_MOUNT,
+     IDC_MOVE_MOUNT_ONLY,1749836,L"Ride",L"Dismount"},
+    {view::Companion::Mini,IDC_MOVE_MINI,IDC_MOVE_FOLLOW,IDC_MOVE_FIND_MINI,IDC_MOVE_COUNT_MINI,
+     0,26096,L"Add",L"Remove"},
+    {view::Companion::Chair,IDC_MOVE_CHAIR,IDC_MOVE_SIT,IDC_MOVE_FIND_NOVELTY,IDC_MOVE_COUNT_NOVELTY,
+     IDC_MOVE_NOVELTY_ONLY,70005,L"Use",L"Stand"}
 };
+
+view::Companion activeType(const ModelControl& c, const MovementDialog& state) {
+    return state.propSource==c.combo ? view::Companion::Prop : c.type;
+}
+
+bool modelOnly(HWND dlg, const ModelControl& c) {
+    return c.modelOnly && IsDlgButtonChecked(dlg,c.modelOnly)==BST_CHECKED;
+}
+
+void filterExplorer(HWND dlg, int search, int combo, const std::vector<ExplorerChoice>& rows,
+                    int count = 0, uint32_t initial = 0) {
+    wchar_t text[129]{};
+    GetDlgItemTextW(dlg,search,text,int(std::size(text)));
+    std::wstring query = text;
+    HWND list = GetDlgItem(dlg,combo);
+    SendMessageW(list,WM_SETREDRAW,FALSE,0);
+    SendMessageW(list,CB_RESETCONTENT,0,0);
+    const auto exact = query.empty() ? initial : characterLookup(query).id;
+    int best = -1, priority = -1, shown = 0;
+    for (const auto& entry : rows) {
+        if (!entry.matches(query)) continue;
+        auto index = SendMessageW(list,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(entry.label.c_str()));
+        if (index<0) continue;
+        SendMessageW(list,CB_SETITEMDATA,index,reinterpret_cast<LPARAM>(&entry));
+        const int score = entry.priority(query,count ? exact : 0);
+        if (score>priority) {
+            best = int(index);
+            priority = score;
+        }
+        ++shown;
+    }
+    SendMessageW(list,CB_SETCURSEL,best,0);
+    SendMessageW(list,WM_SETREDRAW,TRUE,0);
+    InvalidateRect(list,nullptr,TRUE);
+    if (count) {
+        auto label = std::to_wstring(shown)+L" / "+std::to_wstring(rows.size());
+        SetDlgItemTextW(dlg,count,label.c_str());
+    } else EnableWindow(GetDlgItem(dlg,IDC_EMOTES),shown>0);
+}
+
+const ExplorerChoice* selectedChoice(HWND dlg, int combo) {
+    auto index = SendDlgItemMessageW(dlg,combo,CB_GETCURSEL,0,0);
+    if (index==CB_ERR) return nullptr;
+    auto data = SendDlgItemMessageW(dlg,combo,CB_GETITEMDATA,index,0);
+    return data==CB_ERR ? nullptr : reinterpret_cast<const ExplorerChoice*>(data);
+}
+
+void finishExplorer(HWND dlg, MovementDialog& state) {
+    auto& cache = *state.cache;
+    if (state.loading.valid()) {
+        try { cache = state.loading.get(); }
+        catch (const std::exception&) { cache.reset(); }
+    }
+    state.lists = cache ? explorerLists(cache->catalog,g_app->api,cache->names)
+                        : explorerLists({},g_app->api,{});
+    for (size_t i=0; i<std::size(modelControls); ++i) {
+        const auto& c = modelControls[i];
+        filterExplorer(dlg,c.search,c.combo,state.lists[i],c.count,c.initial);
+        EnableWindow(GetDlgItem(dlg,c.combo),TRUE);
+        EnableWindow(GetDlgItem(dlg,c.button),TRUE);
+    }
+    if (!cache || cache->catalog.missing_packs)
+        SetDlgItemTextW(dlg,IDC_MOVE_MESSAGE,L"Some content packs are unavailable. You can still enter a model file ID.");
+}
 
 void movementLabels(HWND dlg, MovementDialog& state) {
     const auto status = view::movement_status();
@@ -46,11 +120,16 @@ void movementLabels(HWND dlg, MovementDialog& state) {
                      L" / 100     Dodges   " + std::to_wstring(state.endurance/50);
         SetDlgItemTextW(dlg,IDC_MOVE_ENDURANCE,label.c_str());
     }
+    if (state.loading.valid()) return;
     for (auto& c : modelControls) {
-        const bool active = view::companion_file(c.type) != 0;
+        const auto type = activeType(c,state);
+        const bool active = view::companion_file(type) != 0;
         if (bool(IsWindowEnabled(GetDlgItem(dlg,c.combo))) == active) {
             EnableWindow(GetDlgItem(dlg,c.combo),!active);
-            SetDlgItemTextW(dlg,c.button,active ? c.remove : c.add);
+            EnableWindow(GetDlgItem(dlg,c.search),!active);
+            if (c.modelOnly) EnableWindow(GetDlgItem(dlg,c.modelOnly),!active);
+            const auto add = modelOnly(dlg,c) ? L"Show" : c.add;
+            SetDlgItemTextW(dlg,c.button,!active ? add : type==view::Companion::Prop ? L"Hide" : c.remove);
         }
     }
 }
@@ -137,23 +216,33 @@ INT_PTR CALLBACK movementProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         MapWindowPoints(nullptr,dlg,reinterpret_cast<POINT*>(&box),2);
         state->left = box.left;
         ShowWindow(marker,SW_HIDE);
-        auto add = [&](int id, const wchar_t* name, uint32_t file) {
-            auto label = std::wstring(name)+L"  "+std::to_wstring(file);
-            auto row = SendDlgItemMessageW(dlg,id,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
-            SendDlgItemMessageW(dlg,id,CB_SETITEMDATA,row,file);
+        auto prepare = [&](int search, int combo, const wchar_t* hint) {
+            SendDlgItemMessageW(dlg,search,EM_SETLIMITTEXT,128,0);
+            SendDlgItemMessageW(dlg,search,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(hint));
+            SendDlgItemMessageW(dlg,combo,CB_SETDROPPEDWIDTH,state->left*2,0);
+            SendDlgItemMessageW(dlg,combo,CB_LIMITTEXT,256,0);
         };
-        add(IDC_MOVE_MOUNT,L"Raptor",1749836);
-        add(IDC_MOVE_MOUNT,L"Springer",1750673);
-        add(IDC_MOVE_MOUNT,L"Spooky Springer",1862505);
-        add(IDC_MOVE_MINI,L"Rabbit",26096);
-        add(IDC_MOVE_MINI,L"Cat",2418392);
-        add(IDC_MOVE_CHAIR,L"Stool",70005);
-        add(IDC_MOVE_CHAIR,L"Bench",57789);
         for (auto& c : modelControls) {
-            SendDlgItemMessageW(dlg,c.combo,CB_SETCURSEL,0,0);
-            SendDlgItemMessageW(dlg,c.combo,CB_SETDROPPEDWIDTH,215,0);
-            SendDlgItemMessageW(dlg,c.combo,CB_LIMITTEXT,32,0);
+            prepare(c.search,c.combo,L"Search by name, #ID or model file ID");
+            SetDlgItemTextW(dlg,c.count,L"Loading...");
+            EnableWindow(GetDlgItem(dlg,c.combo),FALSE);
+            EnableWindow(GetDlgItem(dlg,c.button),FALSE);
         }
+        if (!*state->cache) {
+            try {
+                state->loading = std::async(std::launch::async,extract::load_explorer_catalog,
+                    g_app->data_gw2.file_info.file_path,std::cref(state->cancel));
+            } catch (const std::system_error&) { /* keep custom file IDs available */ }
+        }
+        if (!state->loading.valid()) finishExplorer(dlg,*state);
+        prepare(IDC_MOVE_FIND_EMOTE,IDC_MOVE_EMOTE_LIST,L"Search emotes");
+        for (const auto& [label,clip] : emoteClips(extract::emote_tokens(g_app->data_gw2),
+                                                   view::animation_count(),view::animation_name))
+            state->emotes.push_back({core::from_ascii(label),0,uint32_t(clip)});
+        filterExplorer(dlg,IDC_MOVE_FIND_EMOTE,IDC_MOVE_EMOTE_LIST,state->emotes);
+        SetDlgItemTextW(dlg,IDC_MOVE_MATERIAL,view::movement_status().gameTerrain ?
+            L"Game 1:1 shaders   /   Character and terrain" :
+            L"Game 1:1 character   /   Fallback terrain");
         constexpr const char* shortcuts[] = {"ugesit08","ugelaugh","ugewave","ugedance08"};
         for (int j=0; j<4; ++j) {
             for (int i=0; i<view::animation_count(); ++i) {
@@ -190,6 +279,8 @@ INT_PTR CALLBACK movementProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         return TRUE;
     case WM_TIMER: {
         if (wp != 1) return FALSE;
+        if (state->loading.valid() && state->loading.wait_for(std::chrono::seconds(0))==std::future_status::ready)
+            finishExplorer(dlg,*state);
         const auto now = GetTickCount64();
         const float dt = state->lastTick ? std::min(.1f,float(now-state->lastTick)*.001f) : 0.f;
         state->lastTick = now;
@@ -219,14 +310,32 @@ INT_PTR CALLBACK movementProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND: {
         const int id = LOWORD(wp);
         if (id == IDCANCEL) { EndDialog(dlg,0); return TRUE; }
+        if (HIWORD(wp)==EN_CHANGE) {
+            if (id==IDC_MOVE_FIND_EMOTE) {
+                filterExplorer(dlg,id,IDC_MOVE_EMOTE_LIST,state->emotes);
+                return TRUE;
+            }
+            for (size_t i=0; i<std::size(modelControls); ++i) {
+                const auto& c = modelControls[i];
+                if (id!=c.search) continue;
+                if (!state->loading.valid()) filterExplorer(dlg,id,c.combo,state->lists[i],c.count,c.initial);
+                return TRUE;
+            }
+        }
         if (HIWORD(wp) != BN_CLICKED) return FALSE;
+        for (const auto& c : modelControls) if (c.modelOnly && c.modelOnly==id) {
+            SetDlgItemTextW(dlg,c.button,modelOnly(dlg,c) ? L"Show" : c.add);
+            return TRUE;
+        }
         state->autoRun = false;
         std::string error;
         if (id == IDC_MOVE_RESET) view::reset_movement();
         else if (id == IDC_EMOTES || id == IDC_MOVE_IDLE ||
                  (id >= IDC_MOVE_EMOTE_FIRST && id < IDC_MOVE_EMOTE_FIRST+4)) {
             int clip = -1;
-            if (id == IDC_EMOTES) clip = choose_emote(GetDlgItem(dlg,id),true);
+            if (id == IDC_EMOTES) {
+                if (auto choice = selectedChoice(dlg,IDC_MOVE_EMOTE_LIST)) clip = int(choice->id);
+            }
             else if (id != IDC_MOVE_IDLE) clip = state->quick[id-IDC_MOVE_EMOTE_FIRST];
             if ((clip >= 0 || id == IDC_MOVE_IDLE) && !view::movement_emote(clip))
                 error = "Return to land to use an emote.";
@@ -235,22 +344,25 @@ INT_PTR CALLBACK movementProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                                   [&](const auto& entry) { return entry.button == id; });
             if (c == std::end(modelControls)) return FALSE;
             uint32_t file = 0;
-            if (!view::companion_file(c->type)) {
-                auto row = SendDlgItemMessageW(dlg,c->combo,CB_GETCURSEL,0,0);
-                if (row != CB_ERR) file = uint32_t(SendDlgItemMessageW(dlg,c->combo,CB_GETITEMDATA,row,0));
-                else {
-                    wchar_t text[33]{};
+            auto type = activeType(*c,*state);
+            if (!view::companion_file(type)) {
+                if (modelOnly(dlg,*c)) type = view::Companion::Prop;
+                if (auto choice = selectedChoice(dlg,c->combo)) {
+                    file = choice->file;
+                    if (choice->prop) type = view::Companion::Prop;
+                    if (!file) error = "This collectible has no standalone preview model in the archive.";
+                } else {
+                    wchar_t text[257]{};
                     GetDlgItemTextW(dlg,c->combo,text,int(std::size(text)));
-                    wchar_t* end = nullptr;
-                    auto value = std::wcstoull(text,&end,10);
-                    if (!value || value > UINT32_MAX || *end)
-                        error = "Select a preset or type a model file ID.";
-                    else file = uint32_t(value);
+                    const auto lookup = characterLookup(text);
+                    if (!lookup.skinLink) file = lookup.id;
+                    if (!file) error = "Select a match or type a model file ID in the list.";
                 }
             }
             if (error.empty()) {
                 auto cursor = SetCursor(LoadCursorW(nullptr,IDC_WAIT));
-                view::set_companion(g_app->data_gw2,c->type,file,error);
+                if (view::set_companion(g_app->data_gw2,type,file,error) && type==view::Companion::Prop)
+                    state->propSource = file ? c->combo : 0;
                 SetCursor(cursor);
             }
         }
@@ -262,6 +374,7 @@ INT_PTR CALLBACK movementProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_CLOSE: EndDialog(dlg,0); return TRUE;
     case WM_DESTROY: {
+        state->cancel = true;
         KillTimer(dlg,1);
         auto surface = state->surface;
         if (GetParent(surface) == dlg) {
@@ -278,13 +391,14 @@ INT_PTR CALLBACK movementProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     return FALSE;
 }
 
-void exploreCharacter(HWND owner) {
+void exploreCharacter(HWND owner, Editor& editorState) {
     std::string error;
-    if (!view::begin_movement(error)) {
+    if (!view::begin_movement(g_app->data_gw2,error)) {
         MessageBoxW(owner,core::from_ascii(error).c_str(),L"Explore",MB_ICONWARNING);
         return;
     }
     MovementDialog state;
+    state.cache = &editorState.explorer;
     state.surface = g_app->hwnd_model_bgfx;
     state.parent = GetParent(state.surface);
     GetWindowRect(state.surface,&state.previous);

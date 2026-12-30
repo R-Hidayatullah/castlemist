@@ -163,7 +163,9 @@ skills, 995 minis and 81 specializations. For jade bots and doorways, the
 corresponding unlock items supply matching icons. PvP hero skins also have
 nested API icons. Map art and mastery backgrounds stay unclassified.
 Items may inherit models through a default skin. Minipets reference species
-and items at +48 and +72. Neither reference is a direct model or name.
+and items at +48 and +72. The [Explore reader](character-movement.md#explorer-catalogs)
+follows these references across packs. See the [CSV comparison](explorer/README.md)
+for mounts, minis and novelties absent from the API snapshot.
 
 To locate the fields, compare public IDs at +40 with same-type English API
 objects and look for a repeated offset whose dword resolves to the matching

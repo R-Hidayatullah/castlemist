@@ -130,13 +130,14 @@ struct MovementInput {
     float turn = 0;
     bool steer = false, freeLook = false, dodge = false, combat = false;
 };
-enum class Companion { Mount, Mini, Chair };
-bool begin_movement(std::string& error);
+enum class Companion { Mount, Mini, Chair, Prop };
+bool begin_movement(Gw2Dat& dat, std::string& error);
 void end_movement();
 bool movement_active();
 struct MovementStatus {
     int sideClip = -1;
     int endurance = 100;
+    bool gameTerrain = false;
 };
 MovementStatus movement_status();
 void move_character(MovementInput input, float seconds);

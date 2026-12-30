@@ -59,7 +59,7 @@ std::vector<WardrobeEntry> wardrobe(int, Slot) { return {}; }
 uint32_t wardrobe_variant(uint32_t file) { return file; }
 int character_race() { return -1; }
 bool create_character(Gw2Dat&, int, std::string& error) { error = kUnavailable; return false; }
-bool begin_movement(std::string& error) { error = kUnavailable; return false; }
+bool begin_movement(Gw2Dat&, std::string& error) { error = kUnavailable; return false; }
 void end_movement() {}
 bool movement_active() { return false; }
 MovementStatus movement_status() { return {}; }
@@ -105,6 +105,7 @@ const std::string& last_status() { return kUnavailable; }
 #else
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -396,6 +397,7 @@ struct SceneActor {
     granny::PoseBlend blend;
     uint32_t file = 0;
     float scale = 1;
+    float centre[3]{};
     int seat = -1;
     detail::MotionClips names;
     std::vector<granny::Anim> clips;
@@ -403,6 +405,8 @@ struct SceneActor {
 
 struct MovementScene {
     detail::MeadowScene meadow;
+    std::unique_ptr<Part> terrain;
+    CharacterMode previousMode = CharacterMode::Game;
     granny::PoseBlend blend;
     granny::PoseLayer side;
     int sideClip = -1;
@@ -1057,7 +1061,8 @@ bool hasDetailedGeometry(const std::vector<mdl::GeosetRaw>& geosets) {
 bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                 const std::vector<mdl::GeosetRaw>& geosets, const mdl::Skeleton& rig,
                 Part& part, std::string& error, const PreparedMapModel* prepared = nullptr,
-                const std::vector<uint8_t>* morphSource = nullptr) {
+                const std::vector<uint8_t>* morphSource = nullptr,
+                std::span<const bgfx::TextureHandle> controls = {}) {
     // boneBindings token64 -> skeleton index, via the engine's own bone-name
     // tokenizer. Built once for the model and shared by every geoset.
     std::unordered_map<uint64_t, int> tokMap;
@@ -1402,7 +1407,9 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                         const int channel = extract::composite::channel(tex.blitId);
                         if (!fileId && channel == 0) fileId = part.item.baseAtlas;
                         if (!fileId && channel == 1) fileId = part.item.normalAtlas;
-                        if (fileId) {
+                        if (s.textureIndex < controls.size() && bgfx::isValid(controls[s.textureIndex])) {
+                            h = controls[s.textureIndex];
+                        } else if (fileId) {
                             h = loadTexture(fileId, channel == 0 ||
                                 (channel < 0 && stage[0] == 'P' && slot == 0 && s.textureIndex == 0));
                         } else if (channel >= 0 && bgfx::isValid(part.atlas[channel])) {
@@ -1586,6 +1593,7 @@ void orderDraws() {
         g.skinnedDraws += part.skinned;
         g.rigidDraws += part.rigid;
     };
+    if (g.movement && g.movement->terrain) append(*g.movement->terrain);
     if (g.body) append(*g.body);
     if (g.movement)
         for (auto& [type, actor] : g.movement->actors) append(actor->part);
@@ -1883,6 +1891,7 @@ int character_race() { return g.race; }
 CharacterMode character_mode() { return g.mode; }
 
 bool set_character_mode(CharacterMode mode) {
+    if (g.movement && mode != CharacterMode::Game) return false;
     if (!g.inited || g.race < 0 || mode < CharacterMode::Full || mode > CharacterMode::Game) return false;
     if (mode <= CharacterMode::Wireframe && !g.preview.prepare(g.status)) return false;
     bgfx::setDebug(mode == CharacterMode::Wireframe ? BGFX_DEBUG_WIREFRAME : BGFX_DEBUG_NONE);
@@ -2751,6 +2760,9 @@ void render() {
                           scene.actors.contains(Companion::Mini),water);
     };
     if (g.movement) {
+        auto& scene = *g.movement;
+        if (scene.terrain)
+            scene.meadow.shadows(scene.terrain->atlas[1],scene.player,scene.actors.contains(Companion::Mini));
         drawMeadow(kPreviewView,false);
         if (captureScene) drawMeadow(kOpaqueView,false);
     }
@@ -2959,6 +2971,17 @@ void render() {
                 auto eg = kEngineUniforms.find(u.name);
                 if (eg != kEngineUniforms.end()) {
                     Vec4 value = eg->second;
+                    if (g.movement && part==g.movement->terrain.get()) {
+                        // The archive VS applies exponential fog in view
+                        // distance. Match the sky on both sides of the lake.
+                        const float depth = detail::Meadow::smooth(-eye[1]/24.f);
+                        if (u.name=="FogColorFar")
+                            value = {{.80f-.74f*depth,.86f-.50f*depth,.82f-.38f*depth,1}};
+                        else if (u.name=="FogParam0") {
+                            const float k = .00155f+.0095f*depth;
+                            value = {{k,-k*(410.f-365.f*depth),0,0}};
+                        }
+                    }
                     // Shader uses the material programs with a neutral preview
                     // light. Game 1:1 keeps the measured paper-doll rig.
                     // A standalone prop has no character backlight or its

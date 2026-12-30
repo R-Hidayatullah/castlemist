@@ -74,23 +74,6 @@ std::vector<uint32_t> voice_ids(const Catalog& c,uint32_t id) {
     return out;
 }
 
-// A species row denotes one creature. Leave other formatting and the raw
-// Text / Voice results untouched, including unrecognized or incomplete tags.
-std::wstring singular_name(std::wstring text) {
-    size_t pos=0;
-    while ((pos=text.find(L'[',pos))!=std::wstring::npos) {
-        if (text.compare(pos,3,L"[s]")==0) {
-            text.erase(pos,3);
-        } else if (text.compare(pos,5,L"[pl:\"")==0) {
-            auto end=text.find(L'"',pos+5);
-            if (end!=std::wstring::npos && end+1<text.size() && text[end+1]==L']')
-                text.erase(pos,end+2-pos);
-            else ++pos;
-        } else ++pos;
-    }
-    return text;
-}
-
 SpeciesNames read_names(Gw2Dat& dat,const Catalog& c,size_t slot,const Progress& p,
                         const std::atomic<bool>* cancel,const PackedTextReader& packed) {
     SpeciesNames out;

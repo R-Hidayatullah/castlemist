@@ -13,6 +13,7 @@
 #include "detail/app_state.h"
 #include "detail/character_lookup.h"
 #include "detail/emotes.h"
+#include "detail/explorer.h"
 #include "detail/character_import.h"
 #include "detail/wardrobe.h"
 #include "castlemist/native/gw2model.hpp"
@@ -22,6 +23,45 @@
 #include <vector>
 
 using namespace castlemist::ui;
+
+CM_TEST(explorer, lists_keep_distinct_ids_model_variants_and_entries_without_models) {
+    using namespace castlemist;
+    db::ApiCatalog api;
+    api.names[db::ApiCatalog::key(302,3)] = L"Springer";
+    api.icons[db::ApiCatalog::key(302,3)] = 123;
+    api.names[db::ApiCatalog::key(48,3)] = L"Mini White Rabbit";
+    core::ExplorerCatalog catalog;
+    catalog.items = {
+        {302,3,0,0,3,{1750673}}, {302,13,11,0,3,{1750673}},
+        {48,3,0,0,0,{23000}}, {48,33,0,0,0,{}},
+        {410,3,12,0,4,{50000,50001}}, {410,4,13,0,0,{90000}}
+    };
+    auto lists = explorerLists(catalog,api,{{11,L"Golden"},{12,L"Elixir"},{13,L"Throne"}});
+    int skins=0, variants=0;
+    for (const auto& row : lists[0]) if (row.file==1750673) {
+        CHECK(row.matches(L"rInGe"));
+        CHECK((row.priority(L"springer",0)==2)==row.matches(L"#3"));
+        ++skins;
+    }
+    CHECK_EQ(skins,2);
+    ExplorerChoice publicSkin{L"Springer  #3",1750673,3,false,true};
+    ExplorerChoice variant{L"Springer  #8",1750658,8};
+    CHECK(publicSkin.priority(L"springer",0)>variant.priority(L"springer",0));
+    for (const auto& row : lists[2]) {
+        if (row.matches(L"tonic")) {
+            CHECK(row.prop && row.matches(L"lixi") && row.matches(L"5000"));
+            ++variants;
+        }
+        if (row.file==90000) CHECK(!row.prop && row.matches(L"chair"));
+    }
+    CHECK_EQ(variants,2);
+    CHECK(std::any_of(lists[1].begin(),lists[1].end(),[](const auto& r){
+        return r.matches(L"white rabbit") && r.matches(L"#3") && r.file==23000;
+    }));
+    CHECK(std::any_of(lists[1].begin(),lists[1].end(),[](const auto& r){
+        return !r.file && r.matches(L"#33") && !r.matches(L"#3");
+    }));
+}
 
 CM_TEST(character_import, active_tab_skin_dye_holes_and_weapon_set) {
     using namespace castlemist;

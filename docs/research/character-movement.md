@@ -125,6 +125,53 @@ a trailing target on terrain or water with its own pose clock. Rabbit
 models use file IDs directly. The preview has no account unlock checks,
 movement abilities, collision against props or scripted novelty behavior.
 
+## Explorer catalogs
+
+The [archive comparison](explorer/README.md) lists the 536 records absent
+from the local API import on build 211934. Explore scans the archive in a
+worker on first use and caches the results for the editor session. It uses
+the API name if present, then the readable English name from the text
+manifest, then the category and ID. Filters apply independently. A leading
+`#` selects an exact collectible ID. Each emote choice comes from matching
+the archive's `emoc` tokens against clips on the current character rig.
+
+The PF64 object links below are offsets within the target content data
+array. A local fixup stays in the current pack. An external fixup supplies
+the target pack ordinal relative to file 1282830. Both the index and the
+target object's +16 type must match. The reader checks the file fixup
+before resolving a model slot, including slot zero.
+
+| Object | Link to preview or name |
+| --- | --- |
+| Mount skin 302 | +64 model. +48 links to type 298, whose +160 points to the family's default skin |
+| Mini 48 | +48 links to species 67 and its +240 model. +72 links to item 35 and its +128 name text ID |
+| Novelty 410 | +72 selects chair, instrument, held item, toy or tonic. +112 and +120 describe a local array of pointers to type 183 |
+| Preview 183 | +120 can be a model slot. Groups with +40 equal to 1 use the array at +96 and count at +104 for their children |
+
+Of 2,301 content IDs, 2,251 resolved to one or more models. The remaining
+48 minis, mount skin 511 and novelty 334 stay searchable. A model reference
+alone does not guarantee a usable seat or rig. Skimmer uses `ummsprintf`
+when `ummrunf` is absent. Model-only previews scale the mesh bounds to fit
+beside the player. A multi-model tonic lists its distinct models separately.
+
+## Explore shaders
+
+Entering Explore selects **Game 1:1** for the duration of the preview.
+The player, equipment and companions retain their own archive material
+programs. The ground uses AMAT file 184988 through the same bgfx effect
+selection and submission path. Setting `CASTLEMIST_BGFX_TRACE` to a log
+path captured opaque pass 0, variant 0, VS 5 and PS 81 on build 211934.
+The generated mesh provides signed float
+normal, tangent and bitangent vectors and two UV sets. The four color and
+normal pairs come from the first terrain patch of map file 1513607.
+The blend and brightness maps use the preview's own path, shoreline and
+contact shadows. The ground also participates in the opaque scene capture.
+
+This verifies use of the archive programs. The generated surface, tiling,
+fog, lighting, neutral reflection cube, sky, trees and water still differ
+from a live map. Missing terrain inputs select the labeled procedural
+fallback. Other map preview modes are independent of Explore.
+
 ## Checking playback
 
 Run the `movement` group in `cm_test_render.exe`. The controller tests

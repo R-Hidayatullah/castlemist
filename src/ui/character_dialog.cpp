@@ -2,6 +2,8 @@
 #include "detail/app_state.h"
 #include "detail/character_ids.h"
 #include "detail/character_lookup.h"
+#include "detail/emotes.h"
+#include "detail/explorer.h"
 #include "detail/hero_art.h"
 #include "detail/hero_texture.h"
 
@@ -10,9 +12,11 @@
 #include "detail/character_import.h"
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <random>
 
 #include "castlemist/core/text.h"
+#include "castlemist/extract/explorer.h"
 #include "castlemist/extract/composite.h"
 #include "castlemist/render/gw2bgfx_view.h"
 
@@ -48,6 +52,7 @@ constexpr uint32_t types[] = {0, cmap::CONTENT_TYPE_SKIN, cmap::CONTENT_TYPE_OUT
 constexpr int wardrobeSource = 4;
 
 struct Editor {
+    std::optional<extract::ExplorerData> explorer;
     std::vector<WardrobeChoice> wardrobe, results;
     std::vector<const WardrobeChoice*> visible;
     std::array<WardrobeChoice, size_t(Slot::Count)> worn{};
@@ -1235,7 +1240,7 @@ INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         case IDC_RANDOM_CHARACTER:
         case IDC_RANDOM_EQUIPMENT:
         case IDC_RANDOM_WEAPONS: randomizeCharacter(dlg, LOWORD(wp)); break;
-        case IDC_MOVEMENT: exploreCharacter(dlg); break;
+        case IDC_MOVEMENT: exploreCharacter(dlg,editor(dlg)); break;
         case IDC_LOAD_CHARACTER: importCharacter(dlg); break;
         case IDC_EMOTES: {
             const int clip = choose_emote(GetDlgItem(dlg, IDC_EMOTES), true);

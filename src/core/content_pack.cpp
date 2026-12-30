@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <unordered_map>
 
 namespace castlemist::core {
 
@@ -211,5 +212,144 @@ ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strin
     }
     pack.valid = true;
     return pack;
+}
+
+// In PF64 cntc, a reference is an offset into the target pack's data array.
+// External fixups carry the target pack ordinal, local fixups stay in this
+// pack. File slots, public IDs and offsets can all have the same value.
+ExplorerCatalog read_explorer_catalog(const std::function<std::vector<uint8_t>(uint32_t)>& load) {
+    constexpr unsigned packCount = 32;
+    using Key = uint64_t;
+    auto key = [](uint32_t pack, uint32_t offset) { return (Key(pack) << 32) | offset; };
+    struct Node {
+        uint32_t type, id, name = 0, model = 0;
+        Key target = UINT64_MAX;
+    };
+    struct Pending {
+        ExplorerItem item;
+        Key owner, itemName;
+        std::vector<Key> previews;
+    };
+    ExplorerCatalog result;
+    std::unordered_map<Key,Node> nodes;
+    std::unordered_map<Key,std::vector<Key>> groups;
+    std::vector<Pending> pending;
+    std::vector<uint32_t> files;
+    for (unsigned pack = 0; pack < packCount; ++pack) {
+        auto bytes = load(content_root_file_id + pack);
+        Main m(bytes);
+        Array index, local, external, slots, data;
+        if (!m.root || (!pack && !m.files(files)) || !m.array(3,16,index) ||
+            !m.array(4,4,local) || !m.array(5,8,external) ||
+            !m.array(6,4,slots) || !m.array(10,1,data)) {
+            ++result.missing_packs;
+            continue;
+        }
+        const auto& r = m.r;
+        std::vector<std::pair<uint32_t,uint32_t>> objects, refs;
+        std::vector<uint32_t> fixes;
+        objects.reserve(index.count);
+        refs.reserve(size_t(local.count)+external.count);
+        for (size_t i=0; i<index.count; ++i) {
+            const auto p = index.start + 16*i;
+            objects.emplace_back(r.u32(p+4),r.u32(p));
+        }
+        for (size_t i=0; i<local.count; ++i) refs.emplace_back(r.u32(local.start+4*i),pack);
+        for (size_t i=0; i<external.count; ++i) {
+            const auto p = external.start + 8*i;
+            refs.emplace_back(r.u32(p),r.u32(p+4));
+        }
+        for (size_t i=0; i<slots.count; ++i) fixes.push_back(r.u32(slots.start+4*i));
+        std::sort(objects.begin(),objects.end());
+        std::sort(refs.begin(),refs.end());
+        std::sort(fixes.begin(),fixes.end());
+        for (size_t i=0; i<objects.size(); ++i) {
+            auto [start,type] = objects[i];
+            if (type!=35 && type!=48 && type!=67 && type!=183 && type!=298 && type!=302 && type!=410)
+                continue;
+            const auto end = i+1 < objects.size() ? objects[i+1].first : data.count;
+            if (end > data.count || end <= start || end-start < 44) continue;
+            const auto size = end-start;
+            auto field = [&](uint32_t off) {
+                return off <= size-4 ? r.u32(data.start+start+off) : 0u;
+            };
+            if (field(16)!=type) continue;
+            auto ref = [&](uint32_t off) -> Key {
+                if (off > size-8 || field(off+4)) return UINT64_MAX;
+                auto it = std::lower_bound(refs.begin(),refs.end(),std::pair{start+off,0u});
+                if (it==refs.end() || it->first!=start+off || it->second>=packCount) return UINT64_MAX;
+                return key(it->second,field(off));
+            };
+            auto list = [&](uint32_t off) {
+                std::vector<Key> links;
+                const auto pos = field(off), count = field(off+8);
+                if (!count || count>256 || pos<start || pos>end || count>(end-pos)/8 ||
+                    ref(off)!=key(pack,pos)) return links;
+                for (uint32_t j=0; j<count; ++j) links.push_back(ref(pos-start+8*j));
+                return links;
+            };
+            auto file = [&](uint32_t off) {
+                const auto slot = field(off);
+                return off && off<=size-4 && slot<files.size() &&
+                       std::binary_search(fixes.begin(),fixes.end(),start+off) ? files[slot] : 0u;
+            };
+            const auto owner = key(pack,start);
+            const auto fields = content_fields(type);
+            auto& node = nodes[owner] = Node{type,field(40)};
+            if (fields.name) node.name = field(fields.name);
+            node.model = file(fields.model);
+            if (type==183 && field(40)==1) groups[owner] = list(96);
+            if (type==298) node.target = ref(160);
+            if (type!=48 && type!=302 && type!=410) continue;
+            if (!node.id) continue;
+            auto& row = pending.emplace_back();
+            row.owner = owner;
+            auto& item = row.item;
+            item.type = type;
+            item.id = node.id;
+            item.name_text_id = node.name;
+            item.icon = file(fields.icon);
+            if (type==410) {
+                item.family = field(72);
+                row.previews = list(112);
+            } else {
+                node.target = ref(48);
+                if (type==48) row.itemName = ref(72);
+            }
+        }
+    }
+    auto find = [&](Key k, uint32_t type) -> const Node* {
+        auto it = nodes.find(k);
+        return it!=nodes.end() && it->second.type==type ? &it->second : nullptr;
+    };
+    for (auto& row : pending) {
+        auto& item = row.item;
+        const auto& owner = nodes.at(row.owner);
+        auto add = [&](uint32_t file) {
+            if (file && std::find(item.models.begin(),item.models.end(),file)==item.models.end())
+                item.models.push_back(file);
+        };
+        if (item.type==302) {
+            add(owner.model);
+            if (auto mount = find(owner.target,298))
+                if (auto skin = find(mount->target,302)) item.family = skin->id;
+        } else if (item.type==48) {
+            if (auto unlock = find(row.itemName,35)) item.name_text_id = unlock->name;
+            if (auto species = find(owner.target,67)) {
+                add(species->model);
+                if (!item.name_text_id) item.name_text_id = species->name;
+            }
+        } else {
+            for (auto preview : row.previews) {
+                if (auto part = find(preview,183)) add(part->model);
+                // Some previews group several props. Offer each for inspection.
+                if (auto it=groups.find(preview); it!=groups.end())
+                    for (auto child : it->second)
+                        if (auto part = find(child,183)) add(part->model);
+            }
+        }
+        result.items.push_back(std::move(item));
+    }
+    return result;
 }
 } // namespace castlemist::core

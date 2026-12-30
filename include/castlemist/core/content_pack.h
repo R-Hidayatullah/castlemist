@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -47,5 +48,19 @@ struct ContentPack {
 ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strings = false,
                               bool snapshot_records = false, uint32_t only_type = UINT32_MAX);
 std::vector<uint32_t> content_files(const std::vector<uint8_t>& bytes);
+
+struct ExplorerItem {
+    uint32_t type = 0, id = 0, name_text_id = 0, icon = 0;
+    uint32_t family = 0; // default skin ID for mounts, slot for novelties
+    std::vector<uint32_t> models;
+};
+
+struct ExplorerCatalog {
+    std::vector<ExplorerItem> items;
+    unsigned missing_packs = 0;
+};
+
+// Reads one pack at a time. The callback takes a stable cntc file ID.
+ExplorerCatalog read_explorer_catalog(const std::function<std::vector<uint8_t>(uint32_t)>& load);
 
 } // namespace castlemist::core

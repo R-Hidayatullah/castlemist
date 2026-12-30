@@ -6,6 +6,7 @@
 /// pointer) are hard to find in real data and trivial to write by hand.
 
 #include "test_framework.h"
+#include "npc_fixture.h"
 
 #include "castlemist/core/content_pack.h"
 #include "castlemist/core/packfile.h"
@@ -59,6 +60,71 @@ std::vector<uint8_t> make_packfile(const char* container, bool wide64,
 
 } // namespace
 
+CM_TEST(packfile, explorer_follows_typed_fixups_and_preserves_unresolved_collectibles) {
+    namespace f = npc_fixture;
+    constexpr uint32_t data = 440;
+    auto pack = [&](std::vector<std::pair<uint32_t,uint32_t>> records, uint32_t size) {
+        f::Blob b(data+size);
+        f::arr(b,4+3*12,uint32_t(records.size()),168,8);
+        for (size_t i=0; i<records.size(); ++i) {
+            auto [offset,type] = records[i];
+            f::le(b,168+i*16,type);
+            f::le(b,172+i*16,offset);
+            f::le(b,data+offset+16,type);
+            f::le(b,data+offset+40,10+i);
+        }
+        f::arr(b,4+10*12,size,data,8);
+        return b;
+    };
+    auto root = pack({{0,302},{128,48},{256,410},{432,183},{600,298},{800,35},{960,183}},1120);
+    f::arr(root,4+2*12,2,136,8);
+    f::ptr(root,136,152,8); f::ref(root,152,700);
+    f::ptr(root,144,156,8); f::ref(root,156,701);
+    const uint32_t links[][2] = {
+        {48,600},{600+160,0},{128+72,800},{256+112,256+144},
+        {256+144,432},{256+152,960},{256+160,432}
+    };
+    f::arr(root,4+4*12,std::size(links),288,8);
+    for (size_t i=0; i<std::size(links); ++i) {
+        f::le(root,288+4*i,links[i][0]);
+        f::le(root,data+links[i][0],links[i][1]);
+    }
+    f::arr(root,4+5*12,1,328,8);
+    f::le(root,328,128+48); f::le(root,332,1); // species at offset zero in pack 1
+    f::arr(root,4+6*12,3,344,8);
+    f::le(root,344,64); f::le(root,348,432+120); f::le(root,352,960+120);
+    f::le(root,data+64,1);
+    f::le(root,data+960+120,1);
+    f::le(root,data+800+128,999);
+    f::le(root,data+256+72,4);
+    f::le(root,data+256+120,3);
+    auto second = pack({{0,67}},416);
+    f::arr(second,4+6*12,1,344,8);
+    f::le(second,344,240);
+    auto read = [&] {
+        return read_explorer_catalog([&](uint32_t file) {
+            if (file==content_root_file_id) return f::pack("cntc","Main",3,8,root);
+            if (file==content_root_file_id+1) return f::pack("cntc","Main",3,8,second);
+            return f::Blob{};
+        });
+    };
+    auto result = read();
+    CHECK_EQ(result.missing_packs,30u);
+    CHECK_EQ(result.items.size(),size_t(3));
+    CHECK_EQ(result.items[0].family,10u);
+    CHECK_EQ(result.items[0].models.at(0),701u);
+    CHECK_EQ(result.items[1].name_text_id,999u);
+    CHECK_EQ(result.items[1].models.at(0),700u);
+    CHECK_EQ(result.items[2].family,4u);
+    CHECK(result.items[2].models==std::vector<uint32_t>({700,701}));
+
+    f::le(root,332,0); // points to a skin, not a species
+    f::le(root,data+256+120,5); // spills into the next object
+    f::le(root,data+64,2); // out-of-range slot
+    result = read();
+    CHECK_EQ(result.items.size(),size_t(3));
+    for (const auto& item : result.items) CHECK(item.models.empty());
+}
 CM_TEST(packfile, content_name_ids_are_type_specific_and_bounded_by_each_record) {
     // Four records, each containing one file fixup. Index zero is valid.
     constexpr uint32_t data = 216;

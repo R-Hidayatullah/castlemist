@@ -139,6 +139,21 @@ std::vector<std::vector<uint32_t>> read_bank_index(const std::vector<uint8_t>& b
     }
     return out;
 }
+std::wstring singular_name(std::wstring text) {
+    size_t pos=0;
+    while ((pos=text.find(L'[',pos))!=std::wstring::npos) {
+        if (text.compare(pos,3,L"[s]")==0) {
+            text.erase(pos,3);
+        } else if (text.compare(pos,5,L"[pl:\"")==0) {
+            auto end=text.find(L'"',pos+5);
+            if (end!=std::wstring::npos && end+1<text.size() && text[end+1]==L']')
+                text.erase(pos,end+2-pos);
+            else ++pos;
+        } else ++pos;
+    }
+    return text;
+}
+
 std::vector<TextRecord> read_raw_strings(const std::vector<uint8_t>& bytes, uint32_t max_slots) {
     core::Bytes r(bytes);
     require(r.magic("strs"), "Invalid strs magic");

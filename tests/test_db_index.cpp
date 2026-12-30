@@ -340,6 +340,8 @@ CM_TEST(index_db, mount_fur_and_wardrobe_icon_roles) {
         INSERT INTO api_assets VALUES(302,15,2440959,''),(66,2,2440959,''),
             (66,2,10001,'icon'),(66,2,10002,'details.icon');
         INSERT INTO api_objects VALUES(66,2,'Chainmail Chestpiece',0,NULL,'Armor/Coat'),
+            ('minis',15,'Mini Cat',0,NULL,NULL),
+            ('novelties',15,'Toy',0,NULL,NULL),
             (302,15,'Spooky Springer',0,'{"default":[null,{"color_id":15,"material":"fur"}]}',NULL),
             (9,15,'Charcoal',0,'{"fur":{"brightness":3,"contrast":1,"hue":50,"saturation":0,"lightness":1}}',NULL);
     )");
@@ -351,6 +353,9 @@ CM_TEST(index_db, mount_fur_and_wardrobe_icon_roles) {
     CHECK_EQ(api.equipment.size(), size_t{1});
     CHECK_EQ(api.equipment[0].kind, std::string("Armor/Coat"));
     CHECK_EQ(api.icons.at(ApiCatalog::key(66, 2)), 10001u);
+    CHECK(api.names.at(ApiCatalog::key(302,15))==L"Spooky Springer");
+    CHECK(api.names.at(ApiCatalog::key(48,15))==L"Mini Cat");
+    CHECK(api.names.at(ApiCatalog::key(410,15))==L"Toy");
 }
 
 CM_TEST(index_db, opening_a_missing_file_reports_an_error) {

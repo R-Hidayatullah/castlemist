@@ -12,9 +12,50 @@
 
 #include <unordered_set>
 #include "castlemist/core/content_pack.h"
+#include "castlemist/core/npc_data.h"
+#include "castlemist/extract/explorer.h"
 #include "castlemist/core/packfile.h"
 
 namespace castlemist::extract {
+
+ExplorerData load_explorer_catalog(const std::string& path, const std::atomic<bool>& cancel) {
+    Gw2Dat dat;
+    load_dat_file(dat,path);
+    ExplorerData data;
+    data.catalog = core::read_explorer_catalog([&](uint32_t file) {
+        return cancel ? std::vector<uint8_t>{} : load_modl_bytes_by_fileid(dat,file);
+    });
+    if (cancel) return {};
+    // Read each relevant English STRS page once, including on installations
+    // without an API import or a separate names database.
+    npc::TextManifest manifest;
+    try { manifest = npc::read_manifest(load_modl_bytes_by_fileid(dat,110865)); }
+    catch (const std::runtime_error&) { return data; }
+    if (!manifest.span) return data;
+    std::vector<uint32_t> ids;
+    for (const auto& item : data.catalog.items)
+        if (item.name_text_id) ids.push_back(item.name_text_id);
+    std::sort(ids.begin(),ids.end());
+    std::vector<npc::TextRecord> page;
+    uint32_t last = 0;
+    for (auto id : ids) {
+        if (cancel) return {};
+        const auto file = manifest.file_for(id,0);
+        if (!file) continue;
+        if (file!=last) {
+            last = file;
+            page.clear();
+            try { page = npc::read_raw_strings(load_modl_bytes_by_fileid(dat,file),manifest.span); }
+            catch (const std::runtime_error&) { continue; }
+        }
+        auto slot = id%manifest.span;
+        if (slot>=page.size()) continue;
+        const auto& text = page[slot].text;
+        if (!text.empty() && text.front()!=L'<')
+            data.names.try_emplace(id,npc::singular_name(text));
+    }
+    return data;
+}
 
 // ---- cntc (content datastore) ---------------------------------------------
 // A "cntc" packfile (PF v5, 64-bit ptrs, single chunk "Main" = PackContent) is GW2's

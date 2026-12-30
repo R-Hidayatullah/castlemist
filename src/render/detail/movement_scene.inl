@@ -1,5 +1,80 @@
 // Included by gw2bgfx_view.cpp to share its archive loader and GPU draw list.
 namespace {
+// Use the same material selection, shader bytes, sampler states and engine
+// constants as the equipped character. The two control maps belong to this
+// generated heightfield, so a map's PIMG coordinates would be incorrect.
+std::unique_ptr<Part> movementTerrain(Gw2Dat& dat) {
+    using detail::Meadow;
+    auto tpl = castlemist::tpl::get_or_auto_load();
+    if (!tpl) return {};
+    auto part = std::make_unique<Part>();
+    part->independent = true;
+    bx::mtxIdentity(part->world);
+    mdl::Model model;
+    auto& material = model.materials.emplace_back();
+    material.materialFile = 184988;
+    // Four diffuse / normal pairs from the first patch of map file 1513607.
+    material.textures = {{194522},{290177},{291819},{191062},{},{},
+                         {194524},{290179},{1513590},{191064}};
+    constexpr int cells = Meadow::cells;
+    constexpr float step = Meadow::step;
+    static_assert((cells+1)*(cells+1) <= UINT16_MAX);
+    struct Vertex { float p[3], n[3], t[3], b[3], control[2], detail[2]; };
+    std::vector<mdl::GeosetRaw> meshes(1);
+    auto& mesh = meshes.front();
+    mesh.fvf = GR_FVF_POSITION | GR_FVF_NORMAL | GR_FVF_TANGENT | GR_FVF_BITANGENT | 0x300;
+    mesh.vertexCount = (cells+1)*(cells+1);
+    mesh.vertexBytes.resize(mesh.vertexCount*sizeof(Vertex));
+    mesh.indices.reserve(cells*cells*6);
+    for (int j=0; j<=cells; ++j) for (int i=0; i<=cells; ++i) {
+        const float x = i*step-Meadow::edge, z = j*step-Meadow::edge;
+        const auto n = bx::normalize(bx::Vec3(Meadow::vertex(x-step,z)-Meadow::vertex(x+step,z),
+                                              2*step,Meadow::vertex(x,z-step)-Meadow::vertex(x,z+step)));
+        const auto t = bx::normalize(bx::Vec3(n.y,-n.x,0));
+        const auto b = bx::cross(t,n);
+        const Vertex v{{x,Meadow::vertex(x,z),z},{n.x,n.y,n.z},{t.x,t.y,t.z},{b.x,b.y,b.z},
+                       {float(i)/cells,float(j)/cells},{i*.125f,j*.125f}};
+        const int k = j*(cells+1)+i;
+        std::memcpy(mesh.vertexBytes.data()+k*sizeof(v),&v,sizeof(v));
+        if (i<cells && j<cells)
+            for (int index : {k,k+cells+1,k+1,k+1,k+cells+1,k+cells+2})
+                mesh.indices.push_back(uint16_t(index));
+    }
+    constexpr int side = detail::MeadowScene::controlSize;
+    std::vector<uint8_t> weights(side*side*4);
+    for (int j=0; j<side; ++j) for (int i=0; i<side; ++i) {
+        const float x = ((i+.5f)*2/side-1)*Meadow::edge, z = ((j+.5f)*2/side-1)*Meadow::edge;
+        const float y = Meadow::height(x,z);
+        const float trail = std::abs(x-48*std::sin(z*.008f));
+        const float path = 1-Meadow::smooth((trail-28)/42);
+        const float shore = 1-Meadow::smooth((y-3)/42);
+        const float hill = Meadow::smooth((y-110)/96);
+        // The terrain shader weights detail textures D,C,B,A by RGBA.
+        auto w = weights.data()+4*(j*side+i);
+        w[0] = uint8_t(255*path*(1-shore));
+        w[1] = uint8_t(255*shore);
+        w[2] = uint8_t(255*hill);
+        w[3] = uint8_t(255*(1-std::max({hill,shore,path})));
+    }
+    constexpr uint32_t clamp = BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
+    part->atlas[0] = bgfx::createTexture2D(side,side,false,1,bgfx::TextureFormat::RGBA8,clamp,
+                                          bgfx::copy(weights.data(),uint32_t(weights.size())));
+    part->atlas[1] = bgfx::createTexture2D(side,side,false,1,bgfx::TextureFormat::RGBA8,clamp);
+    if (!bgfx::isValid(part->atlas[0]) || !bgfx::isValid(part->atlas[1])) return {};
+    std::vector<uint32_t> modx(side*side,detail::MeadowScene::neutral);
+    bgfx::updateTexture2D(part->atlas[1],0,0,0,0,side,side,bgfx::copy(modx.data(),side*side*4));
+    bgfx::TextureHandle controls[6];
+    for (auto& h : controls) h = BGFX_INVALID_HANDLE;
+    controls[4] = part->atlas[0];
+    controls[5] = part->atlas[1];
+    std::string reason;
+    if (!buildDraws(dat,*tpl,model,meshes,part->rig,*part,reason,nullptr,nullptr,controls) ||
+        part->missingTextures) {
+        trace("Explore terrain unavailable: %s, %d missing textures\n",reason.c_str(),part->missingTextures);
+        return {};
+    }
+    return part;
+}
 void placeActor(float* world, float x, float y, float z, float facing, float scale = 1) {
     // All playable rigs and their riding sockets are -Z up, -Y forward.
     float rotate[16];
@@ -132,6 +207,16 @@ void updateActors(float dt) {
     for (auto& [type, ptr] : scene.actors) {
         auto& actor = *ptr;
         auto& part = actor.part;
+        if (type == Companion::Prop) {
+            poseActor(actor,actor.names.find("ugmidle"),dt);
+            // Show the standalone preview alongside the character. Many
+            // instruments and toys have an off-centre attachment origin.
+            placeActor(part.world,p.x-53*std::cos(p.yaw),p.y+.45f*p.height,
+                       p.z+53*std::sin(p.yaw),p.facing,actor.scale);
+            for (int i=0; i<3; ++i) for (int j=0; j<3; ++j)
+                part.world[12+i] -= part.world[4*j+i]*actor.centre[j];
+            continue;
+        }
         if (type == Companion::Mini) {
             float ground = detail::Meadow::height(p.miniX,p.miniZ);
             float y = std::max(ground, std::min(-8.f,p.y+.3f*p.height));
@@ -143,7 +228,12 @@ void updateActors(float dt) {
             placeActor(part.world,p.miniX,y,p.miniZ,p.miniFacing,actor.scale);
             continue;
         }
-        int clip = actor.names.find(p.seated ? "ugmidle" : p.locomotion());
+        int clip = actor.names.find(p.seated ? "chaira" : p.locomotion());
+        if (clip < 0 && p.seated) clip = actor.names.find("ugmidle");
+        if (clip < 0 && p.mounted && p.moving && !p.airborne) {
+            clip = actor.names.find("ummrunf");
+            if (clip < 0) clip = actor.names.find("ummsprintf"); // Skimmer
+        }
         if (clip < 0) clip = actor.names.find("ummidle");
         poseActor(actor,clip,dt);
         placeActor(part.world,p.x,p.y,p.z,p.facing);
@@ -182,10 +272,10 @@ bool movement_active() { return bool(g.movement); }
 
 MovementStatus movement_status() {
     if (!g.movement) return {};
-    return {g.movement->sideClip,int(g.movement->player.endurance)};
+    return {g.movement->sideClip,int(g.movement->player.endurance),bool(g.movement->terrain)};
 }
 
-bool begin_movement(std::string& error) {
+bool begin_movement(Gw2Dat& dat, std::string& error) {
     error.clear();
     if (g.movement) return true;
     if (!has_model() || g.race < 0 || !has_skeleton()) {
@@ -198,15 +288,21 @@ bool begin_movement(std::string& error) {
         error = "This rig does not have an idle and run animation bank.";
         return false;
     }
-    if (!scene->meadow.build(g.preview,error)) {
+    if (!g.trace) openTrace();
+    trace("Explore ground AMAT 184988\n");
+    scene->terrain = movementTerrain(dat);
+    if (!scene->meadow.build(g.preview,!scene->terrain,error)) {
         if (error.empty()) error = "Could not create the movement surface.";
         return false;
     }
+    scene->previousMode = character_mode();
+    set_character_mode(CharacterMode::Game);
     scene->previousClip = current_animation();
     scene->previousTime = anim_time();
     scene->previousPlaying = is_playing();
     set_playing(false);
     g.movement = std::move(scene);
+    orderDraws();
     reset_movement();
     return true;
 }
@@ -216,7 +312,9 @@ void end_movement() {
     set_animation(g.movement->previousClip);
     set_anim_time(g.movement->previousTime);
     set_playing(g.movement->previousPlaying);
+    const auto mode = g.movement->previousMode;
     g.movement.reset();
+    set_character_mode(mode);
     orderDraws();
     buildWorld();
 }
@@ -277,7 +375,8 @@ bool set_companion(Gw2Dat& dat, Companion type, uint32_t fileId, std::string& er
     if (!g.movement) { error = "Open the movement preview first."; return false; }
     auto& scene = *g.movement;
     auto& player = scene.player;
-    if (type != Companion::Mini && fileId && !player.canPose()) {
+    const bool riding = type == Companion::Mount || type == Companion::Chair;
+    if (riding && fileId && !player.canPose()) {
         error = "Return to land before riding or sitting.";
         return false;
     }
@@ -303,13 +402,26 @@ bool set_companion(Gw2Dat& dat, Companion type, uint32_t fileId, std::string& er
             auto model = ex.extract();
             auto geosets = ex.extractGeosetsRaw();
             resolveRig(dat,*tpl,model,part.rig,part.bones);
-            if (type != Companion::Mini) {
+            if (riding) {
                 actor->seat = detail::find_bone(part.bones,"actionpoint:MountA");
                 if (actor->seat < 0) actor->seat = detail::find_bone(part.bones,"MountA");
                 if (actor->seat < 0) {
                     error = "This model has no MountA seat.";
                     return false;
                 }
+            } else if (type == Companion::Prop) {
+                float lo[3]{FLT_MAX,FLT_MAX,FLT_MAX}, hi[3]{-FLT_MAX,-FLT_MAX,-FLT_MAX};
+                for (const auto& mesh : geosets) if (!mesh.lodProxy)
+                    for (int i=0; i<3; ++i) {
+                        lo[i] = std::min(lo[i],mesh.minB[i]);
+                        hi[i] = std::max(hi[i],mesh.maxB[i]);
+                    }
+                float extent = 1;
+                for (int i=0; i<3; ++i) if (hi[i]>=lo[i]) {
+                    actor->centre[i] = (lo[i]+hi[i])*.5f;
+                    extent = std::max(extent,hi[i]-lo[i]);
+                }
+                actor->scale = std::min(2.f,66.f/extent);
             } else {
                 float extent = 1;
                 for (auto& mesh : geosets) if (!mesh.lodProxy)
@@ -328,7 +440,8 @@ bool set_companion(Gw2Dat& dat, Companion type, uint32_t fileId, std::string& er
                 actor->clips.push_back(std::move(clip));
                 part.visibility.clips.push_back(c.visibility);
             }
-            if (type == Companion::Mount && (actor->names.find("ummrunf") < 0 ||
+            if (type == Companion::Mount && ((actor->names.find("ummrunf") < 0 &&
+                actor->names.find("ummsprintf") < 0) ||
                 scene.names.find("ummidle") < 0 || scene.names.find("ummrunf") < 0)) {
                 error = "The mount or rider is missing riding clips.";
                 return false;
@@ -354,7 +467,7 @@ bool set_companion(Gw2Dat& dat, Companion type, uint32_t fileId, std::string& er
         player.seated = fileId != 0;
         if (fileId) player.mounted = false;
     }
-    if (type != Companion::Mini) {
+    if (riding) {
         player.emote = -1;
         player.stop();
     }

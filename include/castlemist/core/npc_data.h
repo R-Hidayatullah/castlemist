@@ -40,6 +40,8 @@ std::vector<VoiceMapping> read_voices(const std::vector<uint8_t>& bytes);
 std::vector<std::vector<uint32_t>> read_bank_index(const std::vector<uint8_t>& bytes);
 
 struct TextRecord { uint32_t slot = 0; bool locked = false; std::wstring text; };
+// Remove optional plural suffixes from one display name. Preserve unknown tags.
+std::wstring singular_name(std::wstring text);
 std::vector<TextRecord> read_raw_strings(const std::vector<uint8_t>& bytes, uint32_t max_slots);
 
 // These point into the given decoded pack, not to archive offsets. No signature

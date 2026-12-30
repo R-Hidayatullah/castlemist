@@ -376,25 +376,38 @@ scene for keyboard control. **Done** returns to the same equipment and pose.
 | Space | Jump on land or rise in water |
 | Ctrl | Dive in deep water |
 | 1, 2, 3, 4 | Sit, laugh, wave, dance |
-| More emotes, Stop | Play another decoded emote or return to idle |
+| Search emotes, Play, Stop | Play another decoded emote or return to idle |
 | Reset position | Return to the start facing the lake |
 
 Try W+D, then release W to continue strafing right. **Clip** shows both
 animations during a diagonal blend. **Endurance** shows how many dodges
 are ready. Each dodge costs 50 points.
 
-Choose a mount, mini or chair novelty from the lists, or type a **model
-file ID** from the open archive. Remove the current model to change it.
+Explore reads mounts, minis and novelties from the open archive. Each list
+has its own search box. Try `springer`, `orange tabby` or `instrument`.
+Enter `#12` for an exact collectible ID within a category, or search by
+model file ID. The [unlisted records](docs/research/explorer/README.md)
+include IDs missing from the public API snapshot. Multiple preview models
+for one collectible appear as separate choices. **No model** means the
+archive links did not yield a standalone preview.
+
+To try a custom **model file ID**, type it directly into the drop-down.
+Remove the current model to change it. **Model only** shows the selected
+mount or chair beside the player. Instruments, held items, toys and tonics
+use this shared preview position automatically.
 Try Raptor `1749836`, Springer `1750673`, rabbit `26096` or seat `70005`.
 Walking ends a seated pose. Laugh and wave also have chair animations.
 Deep water automatically dismounts the rider.
 
-This is an offline test scene with generated terrain. Ground speeds follow
+Explore switches the character to **Game 1:1** and draws the generated
+ground with the archive's terrain material. The panel reports fallback
+terrain if the required shaders or textures are missing. Sky, water, trees,
+lighting and terrain controls are preview settings. **Done** restores the
+previous rendering mode. Ground speeds follow
 the [GW2 movement table](https://wiki.guildwars2.com/wiki/Movement_Speed).
 Acceleration, jump physics, camera, water depth and mini size are preview
 settings. Mounts need riding clips and a seat socket. Chair novelties
-need a seat socket. The viewer
-does not resolve collectible IDs or run novelty scripts. See the
+need a seat socket. The viewer does not run novelty scripts. See the
 [movement and animation notes](docs/research/character-movement.md).
 
 ## Load an equipped GW2 character

@@ -156,8 +156,10 @@ Larger work that needs more reverse engineering.
 - [x] Map [`cntc` record fields by type](docs/research/asset-names.md#direct-cntc-fields)
       on build 211934. The 45 types include 38 with name text IDs, 23 with
       icons and 10 with primary models. Skin records also expose additional models.
-- [ ] Verify indirect references across packs, starting with minipet species
-      at +48 and items at +72. Identify the object types behind the model
+- [x] Follow [Explore references](docs/research/character-movement.md#explorer-catalogs)
+      across packs, including minipet species at +48 and items at +72.
+- [ ] Resolve the remaining [unlisted records](docs/research/explorer/README.md)
+      without preview models and identify the object types behind the model
       fields on types 146, 183, 199 and 256.
 
 **Sound and cinematics**

@@ -5,14 +5,50 @@
 
 namespace castlemist::gw2bgfxview::detail {
 
-// A small generated scene, using the inspection shader's vertex layout
-// and bindings. The last two triangles form the translucent water surface.
+// Sky, trees and water. Include the procedural ground only when the
+// archive's terrain material or one of its inputs is unavailable.
 struct MeadowScene {
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle details = BGFX_INVALID_HANDLE;
     bgfx::VertexBufferHandle vb = BGFX_INVALID_HANDLE;
     bgfx::IndexBufferHandle ib = BGFX_INVALID_HANDLE;
     uint32_t landCount = 0;
+    static constexpr int controlSize = 512;
+    static constexpr uint32_t neutral = 0xff800098; // modx RGBA, no reflection
+    int shadowX = -1, shadowZ = -1;
+
+    // Only repaint the small part of the brightness map near the player.
+    // This keeps both contact shadows in the archive terrain pass.
+    void shadows(bgfx::TextureHandle modx, const CharacterMotion& p, bool mini) {
+        constexpr int side = 80;
+        constexpr float step = 2*Meadow::edge/controlSize;
+        std::array<uint32_t,side*side> pixels;
+        pixels.fill(neutral);
+        auto upload = [&] {
+            bgfx::updateTexture2D(modx,0,0,uint16_t(shadowX),uint16_t(shadowZ),side,side,
+                                  bgfx::copy(pixels.data(),sizeof(pixels)));
+        };
+        auto origin = [&](float x) {
+            return std::clamp(int((x+Meadow::edge)/step)-side/2,0,controlSize-side);
+        };
+        const int x = origin(p.x), z = origin(p.z);
+        if (shadowX>=0 && (x!=shadowX || z!=shadowZ)) upload();
+        shadowX = x;
+        shadowZ = z;
+        auto shade = [&](float cx, float cz, float rx, float rz) {
+            for (int j=0; j<side; ++j) {
+                const float dz = ((z+j+.5f)*step-Meadow::edge-cz)/rz;
+                if (std::abs(dz)>2.5f) continue;
+                for (int i=0; i<side; ++i) {
+                    const float dx = ((x+i+.5f)*step-Meadow::edge-cx)/rx;
+                    pixels[j*side+i] -= uint32_t(71*std::exp(-dx*dx-dz*dz));
+                }
+            }
+        };
+        if (!p.swimming) shade(p.x,p.z,p.mounted ? 46.f : 21.f,p.mounted ? 34.f : 13.f);
+        if (mini) shade(p.miniX,p.miniZ,10,8);
+        upload();
+    }
 
     ~MeadowScene() {
         if (bgfx::isValid(program)) bgfx::destroy(program);
@@ -73,7 +109,8 @@ float4 main(Surface i) : SV_Target {
         float ripple = sin(.34*dist-4*t)*exp(-dist*.021);
         float shine = smoothstep(.69,.83,swell+.34*ripple);
         float3 c = lerp(float3(.025,.39,.49),float3(.36,.78,.79),swell);
-        return float4(c + .32*shine, .56+.24*shine+.12*underwater);
+        float fog = lerp(smoothstep(410,2650,dist),smoothstep(45,540,dist),underwater);
+        return float4(lerp(c + .32*shine,haze,fog),lerp(.56+.24*shine+.12*underwater,1,fog));
     }
     float3 n = normalize(i.normal);
     float sun = saturate(dot(n,normalize(float3(-.48,.77,.33))));
@@ -106,7 +143,7 @@ float4 main(Surface i) : SV_Target {
 #endif
 )";
 
-    bool build(CharacterPreview& preview, std::string& error) {
+    bool build(CharacterPreview& preview, bool fallbackGround, std::string& error) {
         if (!preview.prepare(error)) return false;
         auto vs = CharacterPreview::compile(true,error,shader);
         auto ps = CharacterPreview::compile(false,error,shader);
@@ -131,7 +168,7 @@ float4 main(Surface i) : SV_Target {
         plane(true);
         constexpr float step = Meadow::step;
         constexpr uint32_t cells = Meadow::cells;
-        for (uint32_t j=0; j<=cells; ++j) for (uint32_t i=0; i<=cells; ++i) {
+        if (fallbackGround) for (uint32_t j=0; j<=cells; ++j) for (uint32_t i=0; i<=cells; ++i) {
             float x = i*step-Meadow::edge, z = j*step-Meadow::edge;
             uint32_t a = uint32_t(vertices.size()), b = a+cells+1;
             vertices.push_back({{x,Meadow::vertex(x,z),z},

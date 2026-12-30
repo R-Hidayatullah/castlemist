@@ -5,6 +5,7 @@
 #include "detail/face_morph.h"
 #include "detail/model_orientation.h"
 #include "castlemist/db/index_db.h"
+#include "castlemist/extract/explorer.h"
 #include "detail/particles.h"
 #include "castlemist/render/model_renderer.h"
 #include "detail/composite.h"
@@ -548,6 +549,24 @@ int different(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b) {
 }
 } // namespace
 
+CM_TEST(movement, archive_catalog_resolves_preview_models_without_an_index) {
+    const char* path = std::getenv("GW2_TEST_BGFX_DAT");
+    if (!path) SKIP("set GW2_TEST_BGFX_DAT for archive catalog test");
+    const std::atomic<bool> cancel = false;
+    auto data = castlemist::extract::load_explorer_catalog(path,cancel);
+    CHECK_EQ(data.catalog.missing_packs,0u);
+    auto has = [&](uint32_t type,uint32_t id,uint32_t file) {
+        for (const auto& e : data.catalog.items) if (e.type==type && e.id==id)
+            return std::find(e.models.begin(),e.models.end(),file)!=e.models.end() &&
+                   data.names.contains(e.name_text_id);
+        return false;
+    };
+    CHECK(has(302,1,1749836));
+    CHECK(has(48,4,25418));
+    CHECK(has(410,2,959091)); // grouped preview
+    CHECK(has(410,12,2027729));
+}
+
 CM_TEST(movement, archive_scene_keeps_equipment_and_restores_portrait) {
     const char* path = std::getenv("GW2_TEST_BGFX_DAT");
     if (!path || !view::available()) SKIP("set GW2_TEST_BGFX_DAT for D3D11 archive test");
@@ -567,9 +586,13 @@ CM_TEST(movement, archive_scene_keeps_equipment_and_restores_portrait) {
     view::set_skin_color(RGB(149,82,61));
     view::set_animation(1);
     view::set_anim_time(.2f);
+    CHECK(view::set_character_mode(view::CharacterMode::Plain));
     auto portrait = frame("motion-portrait");
-    if (!view::begin_movement(error)) std::printf("%s\n",error.c_str());
+    if (!view::begin_movement(dat,error)) std::printf("%s\n",error.c_str());
     CHECK(view::movement_active());
+    CHECK(view::character_mode()==view::CharacterMode::Game);
+    CHECK(view::movement_status().gameTerrain);
+    CHECK_FALSE(view::set_character_mode(view::CharacterMode::Wireframe));
     auto idle = frame("motion-idle");
     CHECK(different(portrait,idle) > 100000);
     using C = view::Companion;
@@ -592,6 +615,11 @@ CM_TEST(movement, archive_scene_keeps_equipment_and_restores_portrait) {
     visibleMini("motion-cat");
     add(C::Mini,26096);
     visibleMini("motion-mini");
+    add(C::Prop,959091);
+    auto prop = frame("motion-instrument");
+    add(C::Prop,0);
+    CHECK(different(prop,frame("motion-no-instrument"))>100);
+    add(C::Chair,2027729);
     add(C::Chair,70005);
     view::orbit(2.5f,0);
     auto chair = frame("motion-chair");
@@ -641,6 +669,11 @@ CM_TEST(movement, archive_scene_keeps_equipment_and_restores_portrait) {
     frame("motion-ride");
     add(C::Mount,1750673);
     frame("motion-springer");
+    for (auto file : {1818803u,1768278u,1996517u,2109104u,2135476u,2563852u})
+        add(C::Mount,file);
+    add(C::Mount,1750290);
+    view::move_character({1},.08f);
+    CHECK_EQ(view::current_animation(),clips.find("ummrunf"));
     view::reset_movement();
     for (int i=0; i<30; ++i) view::move_character({1},.05f);
     CHECK_EQ(view::companion_file(C::Mount),0u);
@@ -652,6 +685,7 @@ CM_TEST(movement, archive_scene_keeps_equipment_and_restores_portrait) {
     CHECK(different(surface,frame("motion-dive"))>1000);
     view::end_movement();
     CHECK_FALSE(view::movement_active());
+    CHECK(view::character_mode()==view::CharacterMode::Plain);
     CHECK_EQ(view::equipped(Slot::Chest).fileId,chest);
     CHECK_EQ(view::current_animation(),1);
     CHECK_NEAR(view::anim_time(),.2f,.001f);
