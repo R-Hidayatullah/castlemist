@@ -1,6 +1,8 @@
 // Included in character_dialog.cpp after the editor's command handlers.
 // All equipment operations still go through apply/selectSlot/resolvePreview.
 constexpr hs::Rect closeBox{1070,12,36,34}, optionsBox{932,12,130,34};
+constexpr hs::Rect exploreBox{790,12,132,34};
+constexpr hs::Rect randomBoxes[] = {{433,12,114,34},{554,12,109,34},{670,12,110,34}};
 constexpr hs::Rect filterBox{70,82,302,31}, findBox{309,121,63,31};
 constexpr hs::Rect prevBox{70,720,68,28}, nextBox{304,720,68,28};
 constexpr hs::Rect applyBox{907,494,197,34}, removeBox{907,534,197,34};
@@ -92,12 +94,13 @@ void invalidateHeroInventory(HWND hwnd) {
     invalidateHeroRegion(hwnd,{0,756,hs::width,44});
 }
 hs::Rect heroHoverRect(const Editor& s,int x,int y) {
+    for (auto r : randomBoxes) if (r.contains(x,y)) return r;
     if(hs::indexAt(x,y,s.heroScroll,s.visible.size())>=0) {
         const int col=(x-hs::inventory.x)/(hs::cell+hs::gap), row=(y-hs::inventory.y)/(hs::cell+hs::gap);
         return hs::itemRect(row*hs::columns+col);
     }
     for(auto r:hs::slotRects) if(r.contains(x,y)) return {r.x-4,r.y-3,r.w+8,r.h+6};
-    for(auto r:{closeBox,optionsBox,filterBox,findBox,prevBox,nextBox,applyBox,removeBox,artBox,resetBox,navEquipment,navDyes,navOptions})
+    for(auto r:{closeBox,optionsBox,exploreBox,filterBox,findBox,prevBox,nextBox,applyBox,removeBox,artBox,resetBox,navEquipment,navDyes,navOptions})
         if(r.contains(x,y)) return r;
     return {0,0,0,0};
 }
@@ -126,6 +129,10 @@ void drawHeroPanel(HWND hwnd,HWND dlg,HDC dc) {
         canvas.frame(r,selected?0xcab382:hover(r)?0xc3ae7e:0x827457);
     };
     button(closeBox); button(optionsBox); button(filterBox); button(findBox);
+    if(view::character_race()>=0) {
+        button(exploreBox);
+        for (auto r : randomBoxes) button(r);
+    }
     button(prevBox); button(nextBox); button(applyBox); button(removeBox); button(artBox); button(resetBox);
     button(navEquipment,true); button(navDyes); button(navOptions);
     // The former candidate IDs visibly depict arrows/refresh, not Hero
@@ -177,7 +184,11 @@ void drawHeroPanel(HWND hwnd,HWND dlg,HDC dc) {
     auto label=[&](hs::Rect r,const std::wstring& v,COLORREF c=RGB(223,211,183)){heroText(hwnd,dc,r,v,c);};
     auto center=[&](hs::Rect r,const std::wstring& v){heroText(hwnd,dc,r,v,titleColor,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);};
     label({20,5,400,46},L"Hero   /   Equipment",titleColor);
-    label({390,12,530,34},L"CastleMist offline preview",muted);
+    if(view::character_race()>=0) {
+        label({339,12,92,34},L"Randomize",muted);
+        for (size_t i=0; i<std::size(randomBoxes); ++i) center(randomBoxes[i],randomLabels[i]);
+        center(exploreBox,L"Explore");
+    } else label({390,12,390,34},L"CastleMist offline preview",muted);
     center(closeBox,L"X"); center(optionsBox,L"Editor tools");
     center(findBox,L"Find"); center(prevBox,L"<"); center(nextBox,L">"); center(applyBox,L"Apply selected"); center(removeBox,L"Remove piece"); center(artBox,L"Slot artwork..."); center(resetBox,L"Reset camera");
     center(navEquipment,L"Equip"); center(navDyes,L"Dyes"); center(navOptions,L"Tools");
@@ -362,7 +373,9 @@ LRESULT CALLBACK heroProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         return 0;
     case WM_NCHITTEST: {
         POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)}; ScreenToClient(hwnd,&pt); auto p=heroPoint(hwnd,pt.x,pt.y);
-        if(p.y>=0 && p.y<58 && !closeBox.contains(p.x,p.y)&&!optionsBox.contains(p.x,p.y)) return HTCAPTION;
+        for (auto r : randomBoxes) if (r.contains(p.x,p.y)) return HTCLIENT;
+        if(p.y>=0 && p.y<58 && !closeBox.contains(p.x,p.y)&&!optionsBox.contains(p.x,p.y)
+           && !exploreBox.contains(p.x,p.y)) return HTCAPTION;
         return HTCLIENT;
     }
     case WM_MOUSEMOVE: {
@@ -384,6 +397,9 @@ LRESULT CALLBACK heroProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         POINT screen{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)}; ClientToScreen(hwnd,&screen);
         auto hit=[&](hs::Rect r){return r.contains(p.x,p.y);};
         if(hit(closeBox)) { closeHero(dlg); return 0; }
+        if (view::character_race()>=0) for (size_t i=0; i<std::size(randomBoxes); ++i)
+            if (hit(randomBoxes[i])) { heroCommand(dlg,IDC_RANDOM_EQUIPMENT+int(i)); return 0; }
+        if(hit(exploreBox) && view::character_race()>=0) { exploreCharacter(hwnd); return 0; }
         if(hit(optionsBox)||hit(navDyes)||hit(navOptions)) heroTools(dlg);
         else if(hit(navEquipment)) heroSelect(dlg,Slot::Chest);
         else if(hit(filterBox)) heroFilterMenu(hwnd,dlg,screen);

@@ -10,6 +10,7 @@
 #include "detail/character_import.h"
 #include <filesystem>
 #include <fstream>
+#include <random>
 
 #include "castlemist/core/text.h"
 #include "castlemist/extract/composite.h"
@@ -809,7 +810,7 @@ void layoutBaseControls(HWND dlg, bool show) {
     MapDialogRect(dlg, &gap);
     int dy = show ? gap.bottom : -gap.bottom;
     RECT r{};
-    for (int id : {IDC_CHARACTER_STATUS, IDCANCEL}) {
+    for (int id : {IDC_CHARACTER_STATUS, IDC_RANDOMIZE, IDCANCEL}) {
         HWND item = GetDlgItem(dlg, id);
         GetWindowRect(item, &r);
         MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&r), 2);
@@ -847,6 +848,8 @@ void updateCharacter(HWND dlg) {
     EnableWindow(clips, view::character_race() >= 0 && view::animation_count());
     EnableWindow(GetDlgItem(dlg, IDC_PLAY_MOTION), IsWindowEnabled(clips));
     EnableWindow(GetDlgItem(dlg, IDC_EMOTES), IsWindowEnabled(clips));
+    EnableWindow(GetDlgItem(dlg, IDC_MOVEMENT), IsWindowEnabled(clips));
+    EnableWindow(GetDlgItem(dlg, IDC_RANDOMIZE), view::character_race() >= 0);
     SendMessageW(clips, CB_SETDROPPEDWIDTH, 320, 0);
     EnableWindow(GetDlgItem(dlg, IDC_RESTORE), view::base_draw_count() > 0);
     populateSlots(dlg, view::character_race() >= 0 ? Slot::Chest : Slot::MainHand);
@@ -1046,6 +1049,9 @@ INT_PTR CALLBACK faceProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     return TRUE;
 }
 
+#include "detail/movement_dialog.inl"
+#include "detail/randomize_character.inl"
+
 INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     if (auto brush = editorColors(msg, wp)) return brush;
     switch (msg) {
@@ -1225,6 +1231,11 @@ INT_PTR CALLBACK characterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         case IDC_RESET_PIECE: changeColor(dlg, false, CLR_INVALID); break;
         case IDC_RESET_SKIN: changeColor(dlg, true, CLR_INVALID); break;
         case IDC_BUILD: buildCharacter(dlg); break;
+        case IDC_RANDOMIZE:
+        case IDC_RANDOM_CHARACTER:
+        case IDC_RANDOM_EQUIPMENT:
+        case IDC_RANDOM_WEAPONS: randomizeCharacter(dlg, LOWORD(wp)); break;
+        case IDC_MOVEMENT: exploreCharacter(dlg); break;
         case IDC_LOAD_CHARACTER: importCharacter(dlg); break;
         case IDC_EMOTES: {
             const int clip = choose_emote(GetDlgItem(dlg, IDC_EMOTES), true);

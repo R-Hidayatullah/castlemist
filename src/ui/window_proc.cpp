@@ -354,8 +354,9 @@ LRESULT CALLBACK BgfxWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         EndPaint(hwnd, &ps);
         // The archive model's animation timer is independent of a new
         // character's clip, and of shaders that sample the Time uniform.
-        if (castlemist::gw2bgfxview::uses_shader_time() ||
-            (castlemist::gw2bgfxview::character_race() >= 0 && castlemist::gw2bgfxview::is_animating()))
+        // Explore drives its own fixed-interval input and repaint timer.
+        if (!gw2bgfxview::movement_active() && (gw2bgfxview::uses_shader_time() ||
+            (gw2bgfxview::character_race() >= 0 && gw2bgfxview::is_animating())))
             SetTimer(hwnd, kPreviewClock, gw2bgfxview::has_map() ? 33 : 16, nullptr);
         else {
             lastMapTick = 0;
@@ -390,7 +391,7 @@ LRESULT CALLBACK BgfxWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         return 0;
     }
     case WM_LBUTTONDOWN:
-        if (gw2bgfxview::has_map()) SetFocus(hwnd);
+        if (gw2bgfxview::has_map() || gw2bgfxview::movement_active()) SetFocus(hwnd);
         SetCapture(hwnd);
         if (g_app != nullptr) {
             g_app->bgfx_dragging = true;
@@ -427,7 +428,7 @@ LRESULT CALLBACK BgfxWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         if (g_app != nullptr) g_app->bgfx_dragging = false;
         return 0;
     case WM_RBUTTONDOWN:
-        if (gw2bgfxview::has_map()) return 0;
+        if (gw2bgfxview::has_map() || gw2bgfxview::movement_active()) return 0;
         // Keep a manual flip for ambiguous centred props and partial rigs.
         if (g_app != nullptr) {
             float t[3];

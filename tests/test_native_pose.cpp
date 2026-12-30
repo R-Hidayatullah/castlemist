@@ -113,6 +113,31 @@ Curve constantCurve(int dim, std::vector<float> values) {
 
 } // namespace
 
+CM_TEST(pose, transition_blends_local_bones_on_the_short_arc) {
+    std::vector<TestBone> bones(2);
+    bones[1].parent = 0;
+    bones[1].localPos[0] = 2;
+    auto rig = viewOf(bones);
+    std::vector<PoseXform> pose;
+    castlemist::granny::PoseBlend blend;
+    auto sample = [&] { composePose(rig,nullptr,0,pose,nullptr,nullptr,&blend); };
+    sample();
+    blend.start();
+    // 270 degrees is equivalent to -90 degrees.
+    axisAngle(0,0,1,270,bones[0].localQuat);
+    bones[0].localPos[1] = 8;
+    blend.remaining = .5f;
+    sample();
+    CHECK_NEAR(pose[1].pos[0],std::sqrt(2.f),.0001f);
+    CHECK_NEAR(pose[1].pos[1],4-std::sqrt(2.f),.0001f);
+    blend.start();
+    sample();
+    CHECK_NEAR(pose[1].pos[1],4-std::sqrt(2.f),.0001f);
+    blend.remaining = 0;
+    sample();
+    CHECK_NEAR(pose[1].pos[1],6.f,.0001f);
+}
+
 // The invariant every un-animated model rests on: at the bind pose the skin
 // matrix is identity, so a vertex is left exactly where the archive put it.
 // Get the transpose or the multiply order wrong and this is what breaks -- the

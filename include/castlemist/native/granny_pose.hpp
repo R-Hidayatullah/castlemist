@@ -93,6 +93,37 @@ struct LocalFactors {
     float scale[3] = {1,1,1}, translation[3] = {1,1,1};
 };
 
+/// Optional local-space crossfade. Snapshot the last displayed pose when
+/// switching clips, including when a previous fade has not yet finished.
+struct PoseBlend {
+    struct Local { float pos[3], quat[4], ss[9]; };
+    std::vector<Local> current, source;
+    float remaining = 0;
+
+    void start() {
+        source = current;
+        remaining = source.empty() ? 0.f : 1.f;
+    }
+    void sampleBone(size_t i, float* pos, float* quat, float* ss) {
+        auto& out = current[i];
+        if (remaining > 0 && source.size() == current.size()) {
+            const auto& a = source[i];
+            const float t = remaining;
+            for (int j=0; j<3; ++j) pos[j] += t*(a.pos[j]-pos[j]);
+            for (int j=0; j<9; ++j) ss[j] += t*(a.ss[j]-ss[j]);
+            // Interpolate along the shorter quaternion arc. poseQuatToM3
+            // divides by the squared length when constructing the rotation.
+            float dot = 0;
+            for (int j=0; j<4; ++j) dot += a.quat[j]*quat[j];
+            const float weight = dot < 0 ? -t : t;
+            for (int j=0; j<4; ++j) quat[j] = (1-t)*quat[j]+weight*a.quat[j];
+        }
+        std::memcpy(out.pos,pos,sizeof out.pos);
+        std::memcpy(out.quat,quat,sizeof out.quat);
+        std::memcpy(out.ss,ss,sizeof out.ss);
+    }
+};
+
 /// Composes every bone's model-space transform at time @p t.
 ///
 /// @param clip  The clip to sample, or nullptr for the pure bind pose.
@@ -104,9 +135,11 @@ inline void composePose(const std::vector<PoseBone>& bones,
                         float t,
                         std::vector<PoseXform>& out,
                         const std::unordered_map<std::string, int>* byName = nullptr,
-                        const std::vector<LocalFactors>* factors = nullptr) {
+                        const std::vector<LocalFactors>* factors = nullptr,
+                        PoseBlend* blend = nullptr) {
     using namespace detail;
     out.assign(bones.size(), PoseXform{});
+    if (blend) blend->current.resize(bones.size());
 
     std::unordered_map<std::string, int> owned;
     if (clip && !byName) { owned = trackIndexByName(*clip); byName = &owned; }
@@ -133,6 +166,7 @@ inline void composePose(const std::vector<PoseBone>& bones,
             }
         }
 
+        if (blend) blend->sampleBone(i,pos,quat,ss);
         if (factors && i < factors->size()) {
             const auto& f = (*factors)[i];
             for (int k = 0; k < 3; ++k) {

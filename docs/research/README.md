@@ -52,6 +52,7 @@ notes use paths from before the repository was reorganized. The
 | [gw2-cloth-system.md](gw2-cloth-system.md) | the Verlet/PBD cloth solver, reconstructed |
 | [gw2-particle-system.md](gw2-particle-system.md) | baked emitters in MODL cloudData/lightData |
 | [bgfx-character.md](bgfx-character.md) | Character assembly, wardrobe, skin infusions and frame tests |
+| [character-movement.md](character-movement.md) | Client movement states, decoded swim and riding clips, and the offline Explore scene |
 | [gw2-face-morphs.md](gw2-face-morphs.md) | Face selection, slider bytes and ranges for all ten playable rigs, mesh deltas and bone adjustments |
 | [aurenes-fang-skin-dependencies.md](aurenes-fang-skin-dependencies.md) | Asset references for Aurene’s Fang |
 | [aurenes-fang-rendering.md](aurenes-fang-rendering.md) | Comparison checklist for the weapon preview |

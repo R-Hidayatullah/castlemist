@@ -84,10 +84,11 @@ float4 main(Surface i) : SV_Target {
     // bgfx's D3D11 reader takes a v11 header followed by DXBC. The constant
     // offsets are bytes, the counts are float4 registers. Attribute IDs are
     // the stable serialized IDs from bgfx's vertexlayout.cpp.
-    static bgfx::ShaderHandle compile(bool vertex, std::string& error) {
+    static bgfx::ShaderHandle compile(bool vertex, std::string& error, const char* landscape = nullptr) {
+        const char* shader = landscape ? landscape : source;
         Microsoft::WRL::ComPtr<ID3DBlob> code, messages;
         const D3D_SHADER_MACRO defines[] = {{"VERTEX", "1"}, {nullptr, nullptr}};
-        if (FAILED(D3DCompile(source, sizeof(source)-1, nullptr, vertex ? defines : nullptr,
+        if (FAILED(D3DCompile(shader, std::strlen(shader), nullptr, vertex ? defines : nullptr,
                               nullptr, "main", vertex ? "vs_5_0" : "ps_5_0", 0, 0, &code, &messages))) {
             error = messages ? static_cast<const char*>(messages->GetBufferPointer()) : "Preview shader failed.";
             return BGFX_INVALID_HANDLE;
@@ -109,19 +110,25 @@ float4 main(Surface i) : SV_Target {
         };
         write(vertex ? 'V' : 'F'); write('S'); write('H'); write(uint8_t(11));
         write(uint32_t(0)); write(uint32_t(0));
-        write(uint16_t(vertex ? 3 : 1));
+        write(uint16_t(landscape ? (vertex ? 1 : 2) : (vertex ? 3 : 1)));
         if (vertex) {
             uniform("previewVP", bgfx::UniformType::Mat4, 1, 0);
-            uniform("previewBones", bgfx::UniformType::Mat4, 255, 64);
+            if (!landscape) uniform("previewBones", bgfx::UniformType::Mat4, 255, 64);
         }
-        uniform("previewSettings", bgfx::UniformType::Vec4, 1, vertex ? 256*64 : 0);
+        if (!vertex || !landscape)
+            uniform("previewSettings", bgfx::UniformType::Vec4, 1, vertex ? 256*64 : 0);
+        if (!vertex && landscape) uniform("meadowDetails", bgfx::UniformType::Vec4, 1, 16);
         const auto bytes = static_cast<const uint8_t*>(code->GetBufferPointer());
         write(uint32_t(code->GetBufferSize()));
         data.insert(data.end(), bytes, bytes + code->GetBufferSize());
         write(uint8_t(0));
-        write(uint8_t(vertex ? 5 : 0));
-        if (vertex) for (auto attr : {1, 2, 14, 15, 16}) write(uint16_t(attr));
-        write(uint16_t(vertex ? 256*64 + 16 : 16));
+        write(uint8_t(vertex ? (landscape ? 3 : 5) : 0));
+        if (vertex) {
+            write(uint16_t(1)); write(uint16_t(2));
+            if (!landscape) { write(uint16_t(14)); write(uint16_t(15)); }
+            write(uint16_t(16));
+        }
+        write(uint16_t(landscape ? (vertex ? 64 : 32) : (vertex ? 256*64 + 16 : 16)));
         return bgfx::createShader(bgfx::copy(data.data(), uint32_t(data.size())));
     }
 

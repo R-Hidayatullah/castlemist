@@ -59,6 +59,14 @@ std::vector<WardrobeEntry> wardrobe(int, Slot) { return {}; }
 uint32_t wardrobe_variant(uint32_t file) { return file; }
 int character_race() { return -1; }
 bool create_character(Gw2Dat&, int, std::string& error) { error = kUnavailable; return false; }
+bool begin_movement(std::string& error) { error = kUnavailable; return false; }
+void end_movement() {}
+bool movement_active() { return false; }
+void move_character(MovementInput, float) {}
+void reset_movement() {}
+bool set_companion(Gw2Dat&, Companion, uint32_t, std::string& error) { error = kUnavailable; return false; }
+uint32_t companion_file(Companion) { return 0; }
+bool movement_emote(int) { return false; }
 bool uses_shader_time() { return false; }
 std::vector<std::string> bone_names() { return {}; }
 std::vector<std::string> equipment_bone_names(Slot) { return {}; }
@@ -134,6 +142,7 @@ const std::string& last_status() { return kUnavailable; }
 #include "detail/equipment.h"
 #include "detail/cloth_geometry.h"
 #include "detail/character_preview.h"
+#include "detail/meadow.h"
 #include "detail/face_morph.h"
 #include "detail/model_orientation.h"
 #include "detail/native_map_plan.h"
@@ -361,6 +370,10 @@ struct Part {
     unsigned dyeMask = 0;
     std::optional<extract::MountDyes> mount;
     int socket = -1, grip = -1;
+    bool independent = false;
+    int ownClip = -1;
+    bool ownPose() const { return independent || socket >= 0; }
+    bool ownAnimation() const { return independent ? ownClip >= 0 : clip.valid; }
     mdl::Skeleton rig;
     std::vector<granny::PoseBone> bones;
     std::vector<granny::PoseBone> skinBinds;
@@ -375,6 +388,27 @@ struct Part {
     Part(const Part&) = delete;
     Part& operator=(const Part&) = delete;
     ~Part();
+};
+
+struct SceneActor {
+    Part part;
+    granny::PoseBlend blend;
+    uint32_t file = 0;
+    float scale = 1;
+    int seat = -1;
+    detail::MotionClips names;
+    std::vector<granny::Anim> clips;
+};
+
+struct MovementScene {
+    detail::MeadowScene meadow;
+    granny::PoseBlend blend;
+    detail::CharacterMotion player;
+    detail::MotionClips names;
+    std::map<Companion, std::unique_ptr<SceneActor>> actors;
+    int previousClip = -1;
+    float previousTime = 0;
+    bool previousPlaying = false;
 };
 
 // The worker owns a separate read-only archive and never touches bgfx or UI state.
@@ -441,6 +475,7 @@ struct State {
     std::unique_ptr<std::FILE, decltype(&std::fclose)> trace{nullptr, &std::fclose};
 
     std::unique_ptr<NativeMap> map;
+    std::unique_ptr<MovementScene> movement;
     std::unique_ptr<Part> body;
     std::map<Slot, std::unique_ptr<Part>> parts;
     std::vector<std::pair<Part*, Draw*>> ordered;
@@ -617,6 +652,7 @@ void destroyDraws() {
     g.trace.reset();
     g.usesFarDepth = false;
     g.ordered.clear();
+    g.movement.reset();
     g.parts.clear();
     g.body.reset();
 
@@ -856,7 +892,7 @@ void clear_model() {
 }
 
 bool has_model() { return g.body && (!g.body->draws.empty() || g.race >= 0); }
-bool uses_shader_time() { return g.map || g.timeDependent || (g.hasParticles && render::show_effects()); }
+bool uses_shader_time() { return g.map || g.movement || g.timeDependent || (g.hasParticles && render::show_effects()); }
 
 void request_frame() {
     // The pinned build runs the renderer on the API thread.
@@ -866,6 +902,12 @@ void request_frame() {
 const std::vector<uint32_t>& captured_frame() { return g_callback.pixels; }
 
 void orbit(float d_yaw, float d_pitch) {
+    if (g.movement) {
+        auto& p = g.movement->player;
+        p.yaw -= d_yaw;
+        p.pitch = std::clamp(p.pitch - d_pitch, -.12f, 1.32f);
+        return;
+    }
     if (g.map) {
         g.map->yaw += d_yaw;
         g.map->pitch = std::clamp(g.map->pitch - d_pitch, -1.5f,1.5f);
@@ -885,11 +927,17 @@ void orbit(float d_yaw, float d_pitch) {
 }
 
 void zoom(float factor) {
+    if (g.movement) {
+        auto& p = g.movement->player;
+        p.zoom = std::clamp(p.zoom * factor, .45f, 3.f);
+        return;
+    }
     if (g.map) { g.map->speed=std::clamp(g.map->speed/factor, 100.f, 40000.f); return; }
     g.distMul = std::clamp(g.distMul * factor, 0.2f, 20.0f);
 }
 
 void reset_view() {
+    if (g.movement) { reset_movement(); return; }
     if (g.map) { frame_map_layer(-1); return; }
     bx::mtxIdentity(g.rot);
     g.distMul = 3.0f;
@@ -1532,6 +1580,8 @@ void orderDraws() {
         g.rigidDraws += part.rigid;
     };
     if (g.body) append(*g.body);
+    if (g.movement)
+        for (auto& [type, actor] : g.movement->actors) append(actor->part);
     for (auto& [slot, part] : g.parts) {
         // Retain the underlying armor and its dyes while previewing a full outfit.
         if (g.parts.contains(Slot::Outfit) && slot >= Slot::Shoulders && slot <= Slot::Boots) continue;
@@ -2404,9 +2454,11 @@ void set_mesh_overrides(const mdl::MeshOverrides& overrides) {
     if (g.body && g.race < 0) g.body->overrides = overrides;
 }
 
+#include "detail/movement_scene.inl"
+
 namespace {
 const mdl::Visibility& activeVisibility(const Part& part) {
-    return part.visibility.select(&part == g.body.get() ? g.clipIndex : -1);
+    return part.visibility.select(&part == g.body.get() ? g.clipIndex : part.ownClip);
 }
 
 void advanceParticles(Part& part, float dt, float clipTime) {
@@ -2415,8 +2467,8 @@ void advanceParticles(Part& part, float dt, float clipTime) {
         part.effects.particles.clear();
         return;
     }
-    part.effects.setPose(part.socket >= 0 ? part.pose : g.pose);
-    const bool idle = &part == g.body.get() ? g.clipIndex < 0 : !part.clip.valid;
+    part.effects.setPose(part.ownPose() ? part.pose : g.pose);
+    const bool idle = &part == g.body.get() ? g.clipIndex < 0 : !part.ownAnimation();
     part.effects.advance(dt, g.radius, activeVisibility(part), clipTime, idle);
 }
 
@@ -2486,7 +2538,7 @@ bool prepareOpaqueScene() {
     bgfx::setViewFrameBuffer(kOpaqueView, g.opaqueScene);
     bgfx::setViewRect(kOpaqueView, 0, 0, uint16_t(g.width), uint16_t(g.height));
     bgfx::touch(kOpaqueView);
-    g.paperDollBackground.draw(kOpaqueView);
+    if (!g.movement) g.paperDollBackground.draw(kOpaqueView);
     return true;
 }
 
@@ -2534,7 +2586,7 @@ void render() {
     }
     bgfx::setViewRect(kPreviewView, 0, 0, uint16_t(g.width), uint16_t(g.height));
     bgfx::touch(kPreviewView);
-    if (!g.map) g.paperDollBackground.draw(kPreviewView);
+    if (!g.map && !g.movement) g.paperDollBackground.draw(kPreviewView);
     if (g.map) pumpMap(*g.map);
 
     if (!g.map && g.ordered.empty()) { g.trace.reset(); finishFrame(); return; }
@@ -2557,6 +2609,7 @@ void render() {
     const float camDist = g.radius * g.distMul;
     float eye[3] = {g.centre[0], g.centre[1], g.centre[2] - camDist};
     float at[3]={g.centre[0],g.centre[1],g.centre[2]},up[3]={0,1,0};
+    if (g.movement) movementCamera(eye,at);
     if (g.map) {
         const auto& m=*g.map; std::copy_n(m.eye,3,eye);
         const float cp=std::cos(m.pitch);
@@ -2571,8 +2624,8 @@ void render() {
     // Near/far bracketed to the model so the depth buffer keeps its precision.
     // Generous on the far side: the trackball can swing a long model's far end
     // well past the centre, and clipping it looks like geometry going missing.
-    const float zn = g.map ? 10.f : std::max(camDist - g.radius * 2.0f, g.radius * 0.02f);
-    const float zf = g.map ? g.map->farPlane : camDist + g.radius * 6.0f;
+    const float zn = g.movement ? 1.f : g.map ? 10.f : std::max(camDist - g.radius * 2.0f, g.radius * 0.02f);
+    const float zf = g.movement ? 7000.f : g.map ? g.map->farPlane : camDist + g.radius * 6.0f;
     if (g.usesFarDepth) {
         // The original depth-fade shaders decode the sampled red channel as
         // depth = sample * ScreenDims.w - ScreenDims.z. R32F preserves the
@@ -2629,7 +2682,8 @@ void render() {
         // last key. granny_anim.hpp's sampler replicates boundary knots and does
         // not loop by itself -- that is a playback decision, not a curve one.
         clipTime = mdl::clip_time(g.animTime, clip.duration);
-        if (posed) granny::composePose(g.poseBones, &clip, clipTime, g.pose, &g.trackByName, &g.faceFactors);
+        if (posed) granny::composePose(g.poseBones, &clip, clipTime, g.pose, &g.trackByName, &g.faceFactors,
+                                       g.movement ? &g.movement->blend : nullptr);
         if (g.body) g.body->effects.frame.update(&clip, clipTime);
     } else if (g.body) {
         g.body->effects.frame.update(nullptr, 0);
@@ -2665,6 +2719,8 @@ void render() {
     if (g.hasParticles) {
         if (g.body) advanceParticles(*g.body, dt, clipTime);
         for (auto& [slot, part] : g.parts) advanceParticles(*part, dt, part->clipTime);
+        if (g.movement) for (auto& [type, actor] : g.movement->actors)
+            advanceParticles(actor->part, dt, actor->part.clipTime);
     }
     const bool inspect = !g.map && g.mode <= CharacterMode::Wireframe;
     const auto visible = [&](Part* part, const Draw& d) {
@@ -2681,6 +2737,15 @@ void render() {
     }
     const bool captureScene = (needsColor || needsDepth) && prepareOpaqueScene();
     const bool captureDepth = captureScene && needsDepth && encodeSceneDepth(zn, zf);
+    auto drawMeadow = [&](bgfx::ViewId target, bool water) {
+        auto& scene = *g.movement;
+        scene.meadow.draw(target,g.preview,viewProjT,scene.player,time,eye[1],
+                          scene.actors.contains(Companion::Mini),water);
+    };
+    if (g.movement) {
+        drawMeadow(kPreviewView,false);
+        if (captureScene) drawMeadow(kOpaqueView,false);
+    }
     if (needsDepth) trace(" slot 12 %s\n", captureDepth ? "opaque scene depth" : "far plane fallback");
     // Keep the existing Game 1:1 draw path for both renderers. For a scene,
     // each submission carries its own transform and a distance-selected LOD.
@@ -2751,12 +2816,12 @@ void render() {
         const Draw& d = *draw;
         if (!visible(part, d) || (d.samplesScene && !captureScene)) continue;
         if (d.particles && (g.mode == CharacterMode::Plain || g.mode == CharacterMode::Wireframe)) continue;
-        const bool attached = part->socket >= 0;
+        const bool attached = part->ownPose();
         const float* world = submission.world ? submission.world : attached ? part->world : g.world;
         const auto& pose = attached ? part->pose : g.pose;
         const auto& bones = attached ? part->bones :
                             part->skinBinds.empty() ? g.poseBones : part->skinBinds;
-        const bool animated = !g.map && (attached ? part->clip.valid :
+        const bool animated = !g.map && (attached ? part->ownAnimation() :
             posed || !part->skinBinds.empty() || !g.faceFactors.empty());
         auto surfaceMatrix = [&](int bone, float out[16]) {
             if (!animated || bone < 0 || bone >= int(pose.size())) {
@@ -2949,6 +3014,7 @@ void render() {
         bgfx::submit(kPreviewView, d.program, 0, BGFX_DISCARD_ALL);
         if(g.map) ++g.map->draws;
     }
+    if (g.movement) drawMeadow(kPreviewView,true);
     if(g.map) {
         auto& m=*g.map;
         const size_t ready=m.models.size();

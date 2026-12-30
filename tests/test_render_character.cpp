@@ -1,6 +1,7 @@
 #include "test_framework.h"
 
 #include "detail/equipment.h"
+#include "detail/character_motion.h"
 #include "detail/face_morph.h"
 #include "detail/model_orientation.h"
 #include "castlemist/db/index_db.h"
@@ -16,6 +17,71 @@
 
 namespace view = castlemist::gw2bgfxview;
 using view::Slot;
+
+CM_TEST(movement, direction_clips_and_airborne_input) {
+    view::detail::MotionClips clips;
+    clips.add("ugmRun    f  ", 4);
+    clips.add("ugmrunf", 7);
+    CHECK_EQ(clips.find("ugmrunf"),4);
+    CHECK_EQ(clips.find("ugmrunb"),-1);
+    view::detail::CharacterMotion p;
+    p.yaw = p.pi/2;
+    p.emote = 12;
+    p.seated = true;
+    p.advance({1,0,true},.1f);
+    CHECK_NEAR(p.x,9.f,.001f);
+    CHECK_NEAR(p.z,0.f,.001f);
+    CHECK_FALSE(p.seated);
+    CHECK_EQ(p.emote,-1);
+    p.advance({1,1,false,true},.1f);
+    CHECK(p.airborne && p.vertical > 0);
+    CHECK_NEAR(std::hypot(p.x-9,p.z),23.5f,.001f);
+    for (int i=0; i<20; ++i) p.advance({0,0,false,true},.05f);
+    CHECK_FALSE(p.airborne);
+    CHECK_NEAR(p.y,view::detail::Meadow::height(p.x,p.z),.001f);
+}
+
+CM_TEST(movement, shore_dive_return_and_bounds) {
+    view::detail::CharacterMotion p;
+    p.mounted = true;
+    for (int i=0; i<30; ++i) p.advance({1},.05f);
+    CHECK(p.swimming && !p.mounted && !p.canPose());
+    CHECK_NEAR(p.y,p.waterline(),.001f);
+    CHECK_EQ(std::string(p.locomotion()),"uwmswims");
+    for (int i=0; i<35; ++i) p.advance({0,0,false,false,true},.05f);
+    CHECK(p.submerged());
+    CHECK_EQ(std::string(p.locomotion()),"uwmswimf");
+    CHECK(p.y >= view::detail::Meadow::height(p.x,p.z));
+    for (int i=0; i<40; ++i) p.advance({0,0,false,true},.05f);
+    CHECK_NEAR(p.y,p.waterline(),.001f);
+    for (int i=0; i<650; ++i) p.advance({-1},.05f);
+    CHECK_FALSE(p.swimming || p.moving || p.miniMoving);
+    CHECK(p.z > -view::detail::Meadow::edge);
+    CHECK_NEAR(p.y,view::detail::Meadow::height(p.x,p.z),.001f);
+}
+
+CM_TEST(movement, sprint_applies_to_forward_motion_only) {
+    view::detail::CharacterMotion p;
+    view::MovementInput input;
+    input.sprint = true;
+    input.forward = 1;
+    p.advance(input,.1f);
+    CHECK_EQ(std::string(p.locomotion()),"ugmsprintf");
+    CHECK_NEAR(p.z,31.5f,.001f);
+    input.forward = -1;
+    p.advance(input,.1f);
+    CHECK_EQ(std::string(p.locomotion()),"ugmwalkb");
+    CHECK_NEAR(p.z,22.5f,.001f);
+    input.forward = 0;
+    input.right = -1;
+    p.advance(input,.1f);
+    CHECK_EQ(std::string(p.locomotion()),"ugmrunl");
+    CHECK_NEAR(p.facing,0.f,.001f);
+    input.walk = true;
+    input.right = 1;
+    p.advance(input,.1f);
+    CHECK_EQ(std::string(p.locomotion()),"ugmwalkr");
+}
 
 CM_TEST(model_orientation, rig_overrides_prop_extents) {
     using castlemist::render::negative_z_up;
@@ -359,6 +425,92 @@ int different(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b) {
     return count;
 }
 } // namespace
+
+CM_TEST(movement, archive_scene_keeps_equipment_and_restores_portrait) {
+    const char* path = std::getenv("GW2_TEST_BGFX_DAT");
+    if (!path || !view::available()) SKIP("set GW2_TEST_BGFX_DAT for D3D11 archive test");
+    Gw2Dat dat;
+    load_dat_file(dat, path);
+    std::string error;
+    if (auto tpl = std::getenv("GW2_TEST_TEMPLATE"))
+        CHECK(castlemist::tpl::load_from_file(tpl, error));
+    HiddenWindow window;
+    CHECK(window.hwnd && view::initialize(window.hwnd));
+    auto races = view::character_races(dat);
+    auto human = std::find(races.begin(), races.end(), L"HumanFemale");
+    CHECK(human != races.end());
+    CHECK(view::create_character(dat, int(human-races.begin()), error));
+    FreezePlayback pause;
+    const auto chest = view::equipped(Slot::Chest).fileId;
+    view::set_skin_color(RGB(149,82,61));
+    view::set_animation(1);
+    view::set_anim_time(.2f);
+    auto portrait = frame("motion-portrait");
+    if (!view::begin_movement(error)) std::printf("%s\n",error.c_str());
+    CHECK(view::movement_active());
+    auto idle = frame("motion-idle");
+    CHECK(different(portrait,idle) > 100000);
+    using C = view::Companion;
+    auto add = [&](C type, uint32_t file) {
+        if (!view::set_companion(dat,type,file,error)) std::printf("%s\n",error.c_str());
+        CHECK_EQ(view::companion_file(type),file);
+    };
+    // Look above the contact shadow. A shadow by itself would pass a
+    // whole-frame difference check even when the mini's material is hidden.
+    auto visibleMini = [&](const char* name) {
+        auto pixels = frame(name);
+        int changed = 0;
+        for (int y=360; y<435; ++y) for (int x=410; x<530; ++x) {
+            int i = y*640+x;
+            if ((pixels[i]^idle[i]) & 0xffffffu) ++changed;
+        }
+        CHECK(changed>100);
+    };
+    add(C::Mini,2418392);
+    visibleMini("motion-cat");
+    add(C::Mini,26096);
+    visibleMini("motion-mini");
+    add(C::Chair,70005);
+    view::orbit(2.5f,0);
+    auto chair = frame("motion-chair");
+    view::detail::MotionClips clips;
+    for (int i=0; i<view::animation_count(); ++i) clips.add(view::animation_name(i),i);
+    CHECK(clips.find("ugelaugh") >= 0 && clips.find("ugesit08") >= 0);
+    CHECK(view::movement_emote(clips.find("ugelaugh")));
+    view::move_character({},.1f);
+    CHECK_EQ(view::current_animation(),clips.find("chairlaugh"));
+    CHECK(different(chair,frame("motion-laugh"))>500);
+    view::move_character({1},.05f);
+    CHECK_EQ(view::companion_file(C::Chair),0u);
+    CHECK_EQ(view::current_animation(),clips.find("ugmrunf"));
+    CHECK(view::movement_emote(clips.find("ugesit08")));
+    frame("motion-sit");
+    view::reset_movement();
+    add(C::Mount,1749836);
+    CHECK_FALSE(view::set_companion(dat,C::Mount,26096,error));
+    CHECK_EQ(view::companion_file(C::Mount),1749836u);
+    view::move_character({1},.08f);
+    CHECK_EQ(view::current_animation(),clips.find("ummrunf"));
+    view::orbit(1.4f,0);
+    frame("motion-ride");
+    add(C::Mount,1750673);
+    frame("motion-springer");
+    view::reset_movement();
+    for (int i=0; i<30; ++i) view::move_character({1},.05f);
+    CHECK_EQ(view::companion_file(C::Mount),0u);
+    CHECK_EQ(view::current_animation(),clips.find("uwmswims"));
+    CHECK_FALSE(view::movement_emote(clips.find("ugelaugh")));
+    auto surface = frame("motion-swim");
+    for (int i=0; i<24; ++i) view::move_character({1,0,false,false,true},.05f);
+    CHECK_EQ(view::current_animation(),clips.find("uwmswimf"));
+    CHECK(different(surface,frame("motion-dive"))>1000);
+    view::end_movement();
+    CHECK_FALSE(view::movement_active());
+    CHECK_EQ(view::equipped(Slot::Chest).fileId,chest);
+    CHECK_EQ(view::current_animation(),1);
+    CHECK_NEAR(view::anim_time(),.2f,.001f);
+    CHECK_EQ(different(portrait,frame("motion-restored")),0);
+}
 
 CM_TEST(character, face_edits_restore_the_original_frame) {
     const char* path = std::getenv("GW2_TEST_BGFX_DAT");
