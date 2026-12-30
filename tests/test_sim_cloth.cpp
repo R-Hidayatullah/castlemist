@@ -10,6 +10,7 @@
 #include "test_framework.h"
 
 #include "castlemist/sim/cloth_sim.h"
+#include "castlemist/sim/GrCloth.h"
 
 #include <cmath>
 #include <vector>
@@ -49,6 +50,26 @@ float max_z(const std::vector<GVertex>& v) {
 }
 
 } // namespace
+
+CM_TEST(cloth, reset_uses_current_skin_for_free_vertices_and_only_pins_follow_afterward) {
+    using namespace castlemist::cloth;
+    GrCloth piece;
+    ClothBoneWeight weight;
+    weight.weight[0] = 1;
+    piece.init({{0,0,0},{1,0,0},{0,1,0}},1,{{0,1,1,1},{0,2,1,1}},{},
+               {weight,weight,weight},{},{0,1,2},{},{{0,0},{1,0},{0,1}});
+    glm::mat4 bone(1);
+    bone[3][0] = 8;
+    piece.resetPose({bone});
+    CHECK_NEAR(piece.positions()[1].x,9.f,.001f);
+    piece.update(.04f,{bone},glm::mat4(1),glm::vec3(0));
+    CHECK(piece.positions()[1].z < 0);
+    CHECK_NEAR(piece.positions()[0].z,0.f,.001f);
+    bone[3][0] = -10;
+    piece.resetPose({bone});
+    CHECK_NEAR(piece.positions()[1].x,-9.f,.001f);
+    CHECK_NEAR(piece.positions()[1].z,0.f,.001f);
+}
 
 CM_TEST(cloth, refuses_a_mesh_with_nothing_to_simulate) {
     castlemist::cloth::ClothSim sim;

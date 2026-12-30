@@ -88,7 +88,7 @@ void GrCloth::update(float dt,
     if (!m_initialised) return;
 
     accumulateInertia(modelWorld);       // build model-space inertial force
-    skinLockedVerts(boneMatrices);       // drive anchor verts from skeleton
+    skinVerts(boneMatrices,m_numLocked);
     rebuildObstacles(boneMatrices);      // world transforms for collision
 
     m_accumTime -= dt;
@@ -128,10 +128,20 @@ void GrCloth::rebuildSurfaceFrame()
 // Locked verts (index < m_numLocked) follow the skeleton exactly; they are the
 // Dirichlet boundary of the sim. Linear blend skin from their bone weights.
 // ---------------------------------------------------------------------------
-void GrCloth::skinLockedVerts(const std::vector<glm::mat4>& bones)
+void GrCloth::resetPose(const std::vector<glm::mat4>& bones)
+{
+    m_pos = m_prev = m_rest;
+    skinVerts(bones,m_rest.size());
+    m_accumTime = 0;
+    m_inertialAccum = glm::vec3(0);
+    m_haveLastWorld = false;
+    rebuildSurfaceFrame();
+}
+
+void GrCloth::skinVerts(const std::vector<glm::mat4>& bones, size_t count)
 {
     if (bones.empty()) return;
-    for (uint32_t i = 0; i < m_numLocked && i < m_weights.size(); ++i) {
+    for (size_t i = 0; i < count && i < m_weights.size(); ++i) {
         const ClothBoneWeight& w = m_weights[i];
         glm::vec3 skinned(0.0f);
         float wsum = 0.0f;

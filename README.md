@@ -12,7 +12,7 @@ Win32 + Direct3D 11, C++20, built with MinGW-w64.
 
 ## Get started on Windows
 
-1. [Download v0.6.0](https://github.com/R-Hidayatullah/castlemist/releases/tag/v0.6.0).
+1. [Download v0.7.0](https://github.com/R-Hidayatullah/castlemist/releases/tag/v0.7.0).
    Choose the standalone `win64.exe` for the browser or extract `win64.zip`
    for the app, command-line tools and Python helpers.
 2. For models, maps and the character editor, extract the **data pack** into
@@ -21,6 +21,8 @@ Win32 + Direct3D 11, C++20, built with MinGW-w64.
 3. Choose **File > Open .dat** and select your own `Gw2.dat`. Use
    **File > Build Index DB from .dat** to create `dumps/index/gw2_index.db`.
    Wait for indexing to finish before using the NPC Browser or Game Update Tracker.
+
+**Upgrading from v0.6.0?** Keep your existing data pack and index.
 
 **Upgrading from v0.5.0?** Keep your `dumps` folder. The supplied template
 is unchanged, so you can keep the v0.5.0 data pack. Back up any custom
@@ -368,15 +370,18 @@ scene for keyboard control. **Done** returns to the same equipment and pose.
 | --- | --- |
 | WASD or arrows | Move and strafe. Combine directions for diagonal movement |
 | Q, E | Turn left or right. Strafe while steering with the right button |
-| Shift, C | Hold Shift to walk or C for combat pace. Full forward speed selects sprint automatically |
+| Shift, C | Hold Shift to walk or C to run at combat pace. Full forward speed selects sprint automatically |
 | R or Num Lock | Toggle auto-run. W or S cancels it |
 | Left drag, right drag | Look around independently, steer the character |
 | Both mouse buttons, wheel | Move forward while steering, zoom |
 | V or double-tap a direction | Dodge on foot. V with no direction rolls backward |
-| Space | Jump on land or rise in water |
-| Ctrl | Dive in deep water |
+| Space | Jump, rise in water or use the mount controls below |
+| G or a second Space press | Open or fold the glider in midair on foot. W accelerates, S brakes and V boosts |
+| Ctrl or X | Dive in deep water, descend in flight or drift on the beetle |
 | 1, 2, 3, 4 | Sit, laugh, wave, dance |
-| Search emotes, Play, Stop | Play another decoded emote or return to idle |
+| 5, 6, 7 | Strike, spin or kick on land or in water. Mounted actions depend on the family |
+| Search emotes or skills, Play, Stop | Search for a decoded action. Try `skill`, `cast`, `swing` or `water`. Skills play once. Press 8 to replay the selected skill |
+| Sound | Toggle action sounds from the open archive. The model preview volume sets their level |
 | Reset position | Return to the start facing the lake |
 
 Try W+D, then release W to continue strafing right. **Clip** shows both
@@ -397,7 +402,41 @@ mount or chair beside the player. Instruments, held items, toys and tonics
 use this shared preview position automatically.
 Try Raptor `1749836`, Springer `1750673`, rabbit `26096` or seat `70005`.
 Walking ends a seated pose. Laugh and wave also have chair animations.
-Deep water automatically dismounts the rider.
+
+### Mount controls
+
+The default skin linked by each collectible identifies its mount family.
+Pasting a custom model ID also works when the animation bank has recognizable
+family clips. Try standing still and pressing Q or E to see a turn, then
+hold W and switch between Shift, C and full speed. **Mount** reports the
+actual model clip. A skin without a particular gait uses an available one.
+
+| Family | Example file | Movement and actions |
+| --- | --- | --- |
+| Raptor | 1749836 | V leaps in the travel direction |
+| Springer | 1750673 | Hold Space or V to charge, then release for a high jump |
+| Skimmer | 1750290 | Space hovers on land or rises in water. Ctrl dives. V rolls. 6 shoots and 7 twists |
+| Jackal | 1768278 | V blinks in the travel direction, including in midair |
+| Griffon | 1818803 | Space takes off or flaps. Ctrl dives to gain speed. Hold Space to trade speed for height |
+| Roller Beetle | 1996517 | V boosts, Ctrl drifts, Shift brakes. 6 and 7 play tricks |
+| Warclaw | 2109104 | Space or V chains leaps. 6 digs and 7 pulls |
+| Skyscale | 2135476 | Space climbs, release to hover, Ctrl descends. V rolls. 6 breathes fire |
+| Siege Turtle | 2563852 | Hold Space for jets or to rise from the lake bed. 5 slams. 6 and 7 fire the cannons |
+
+**5** previews the engage action and dismounts at the end, except on the
+turtle. Only the Skimmer and Siege Turtle stay mounted in deep water.
+To dive, face the lake after **Reset position**, move forward until the
+ground falls away, release W, then hold Ctrl or X. **Depth** reports the
+distance below the surface. Space brings you back up. You can also mount
+either aquatic family while swimming, or switch to a flyer in midair.
+
+These are offline previews. The glider sail and skill effects are generated
+by Explore. Skill clips come from the current rig and can include individual
+phases of a longer animation. The viewer does not simulate damage, targets,
+account masteries, passengers or map-specific interactions. Hair, capes
+and standalone mount cloth use the model's pinned vertices and constraints
+while exploring. Coarse cages that share another visible mesh still need
+a separate binding to drive that mesh.
 
 Explore switches the character to **Game 1:1** and draws the generated
 ground with the archive's terrain material. The panel reports fallback

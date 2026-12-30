@@ -1,6 +1,6 @@
 # Generating the data files
 
-castlemist starts without these files. The v0.6.0 data pack supplies a
+castlemist starts without these files. The v0.7.0 data pack supplies a
 structure template. Extract it beside the app or generate your own below.
 Keep your archive and generated databases together across updates.
 

@@ -4,12 +4,17 @@ struct MovementDialog {
     HWND surface = nullptr, parent = nullptr;
     RECT previous{};
     SIZE minimum{};
-    int left = 0, clip = -2, side = -1, endurance = -1;
+    int left = 0, clip = -2, side = -1;
+    std::wstring meters, hints;
+    std::string mountClip;
+    std::unordered_map<uint32_t,bool> samples;
+    unsigned variation = 0;
+    int skill = 0;
     ULONGLONG lastTick = 0;
     int quick[4] = {-1,-1,-1,-1};
     POINT mouse{};
     bool orbit = false, steer = false, turned = false, autoRun = false;
-    bool dodge = false, jump = false;
+    bool dodge = false, jump = false, glide = false, sound = true;
     WPARAM lastKey = 0;
     ULONGLONG lastPress = 0;
     std::atomic<bool> cancel = false;
@@ -100,9 +105,64 @@ void finishExplorer(HWND dlg, MovementDialog& state) {
         SetDlgItemTextW(dlg,IDC_MOVE_MESSAGE,L"Some content packs are unavailable. You can still enter a model file ID.");
 }
 
+// Short, non-looping variants from the local movement (13211) and weapon
+// (9235) AMSP banks. Each ASND is loaded once per Explore session.
+void movementSound(MovementDialog& state, view::MovementCue cue) {
+    using enum view::MovementCue;
+    if (!state.sound || cue == Quiet) return;
+    uint32_t file = 0;
+    const auto variant = state.variation++ % 3;
+    switch (cue) {
+    case Step: file = 11813+variant; break;
+    case Paw: file = 12052+variant; break;
+    case Jump: file = 12322+variant; break;
+    case Land: file = 9721+variant; break;
+    case Splash: file = 10051+variant; break;
+    case Stroke: file = 11074+variant; break;
+    case Flap: file = 12751+variant; break;
+    case Glide: file = 13059+variant; break;
+    case Dash: file = 9100+variant; break;
+    case Strike: file = 618548+variant; break;
+    case Slide: file = 9591+variant; break;
+    default: return;
+    }
+    auto [it,added] = state.samples.try_emplace(file,false);
+    if (added) {
+        auto& dat = g_app->data_gw2;
+        const auto base = get_by_base_id(dat,file);
+        try {
+            if (base && base <= dat.mft_data_list.size()) {
+                auto entry = extract_entry(dat,base-1);
+                for (auto& sound : entry.audio_clips)
+                    if ((it->second = snd::load_cue(file,sound.data.data(),sound.data.size()))) break;
+            }
+        } catch (const std::exception&) { /* Missing optional cue on a partial archive. */ }
+    }
+    if (it->second) snd::play_cue(file);
+}
+
+const wchar_t* movementHints(const view::MovementStatus& status) {
+    using enum view::MountKind;
+    switch (status.mount) {
+    case Raptor: return L"Raptor    V  Long leap\n5  Engage and dismount";
+    case Springer: return L"Springer    Hold Space, release to jump\n5  Cannonball and dismount";
+    case Jackal: return L"Jackal    V  Blink in travel direction\n5  Engage and dismount";
+    case Warclaw: return L"Warclaw    Space / V  Chain leaps\n5  Engage    6  Dig    7  Pull";
+    case Beetle: return L"Beetle    V  Boost    Ctrl  Drift\n5  Engage    6 / 7  Tricks";
+    case Skimmer: return L"Skimmer    Space  Hover / rise    V  Roll\n5  Engage    6  Shoot    7  Twist";
+    case Griffon: return L"Griffon    Space  Flap / pull up    Ctrl  Dive\n5  Engage and dismount";
+    case Skyscale: return L"Skyscale    Space  Climb    V  Roll\nCtrl  Descend    5  Engage    6  Breathe fire";
+    case Turtle: return L"Siege Turtle    Hold Space for jets\n5  Slam    6 / 7  Cannons";
+    default: if (!status.mountClip.empty()) return L"Space  Jump    Shift  Walk\n5  Engage and dismount";
+        return status.gliding ? L"G or Space  Fold glider    V  Boost\nW  Fast    S  Slow    Ctrl  Descend" :
+        L"V  Dodge    G or Space in air  Glide\n5  Strike    6  Spin    7  Kick";
+    }
+}
+
 void movementLabels(HWND dlg, MovementDialog& state) {
     const auto status = view::movement_status();
-    if (state.clip != view::current_animation() || state.side != status.sideClip) {
+    if (state.clip != view::current_animation() || state.side != status.sideClip || state.mountClip != status.mountClip) {
+        state.mountClip = status.mountClip;
         state.clip = view::current_animation();
         state.side = status.sideClip;
         auto name = [](int index) {
@@ -111,14 +171,26 @@ void movementLabels(HWND dlg, MovementDialog& state) {
             return s;
         };
         auto label = L"Clip   " + name(state.clip);
+        if (!status.mountClip.empty()) {
+            auto mount = core::from_ascii(status.mountClip);
+            std::erase(mount,L' ');
+            label = L"Mount   " + mount;
+        }
         if (state.side >= 0) label += L" + " + name(state.side);
         SetDlgItemTextW(dlg,IDC_MOVE_CLIP,label.c_str());
     }
-    if (state.endurance != status.endurance) {
-        state.endurance = status.endurance;
-        auto label = L"Endurance   " + std::to_wstring(state.endurance) +
-                     L" / 100     Dodges   " + std::to_wstring(state.endurance/50);
-        SetDlgItemTextW(dlg,IDC_MOVE_ENDURANCE,label.c_str());
+    auto label = L"Endurance   " + std::to_wstring(status.endurance) + L" / 100";
+    if (status.depth) label += L"     Depth   " + std::to_wstring(status.depth);
+    else if (status.mount == view::MountKind::Springer) label += L"     Charge   " + std::to_wstring(status.charge)+L"%";
+    else if (status.lift < 100) label += L"     Lift   " + std::to_wstring(status.lift)+L"%";
+    else if (status.mountClip.empty()) label += L"     Dodges   " + std::to_wstring(status.endurance/50);
+    if (state.meters != label) {
+        state.meters = label;
+        SetDlgItemTextW(dlg,IDC_MOVE_ENDURANCE,state.meters.c_str());
+    }
+    if (state.hints != movementHints(status)) {
+        state.hints = movementHints(status);
+        SetDlgItemTextW(dlg,IDC_MOVE_SKILLS,state.hints.c_str());
     }
     if (state.loading.valid()) return;
     for (auto& c : modelControls) {
@@ -146,6 +218,14 @@ LRESULT CALLBACK movementKeys(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PT
             SendMessageW(GetParent(hwnd),WM_COMMAND,IDC_MOVE_EMOTE_FIRST+wp-'1',0);
         if (wp == 'R' || wp == VK_NUMLOCK) state.autoRun = !state.autoRun;
         if (wp == 'V') state.dodge = true;
+        if (wp == 'G') state.glide = true;
+        if (wp >= '5' && wp <= '7') state.skill = int(wp-'4');
+        if (wp == '8') {
+            auto dlg = GetParent(hwnd);
+            auto choice = selectedChoice(dlg,IDC_MOVE_EMOTE_LIST);
+            if (choice && view::skill_kind(int(choice->id)) != view::SkillKind::None)
+                SendMessageW(dlg,WM_COMMAND,IDC_EMOTES,0);
+        }
         if (wp == VK_SPACE) state.jump = true;
         if (wp == 'W' || wp == 'S' || wp == 'A' || wp == 'D' || (wp >= VK_LEFT && wp <= VK_DOWN)) {
             if (wp == 'W' || wp == 'S' || wp == VK_UP || wp == VK_DOWN) state.autoRun = false;
@@ -189,7 +269,8 @@ LRESULT CALLBACK movementKeys(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PT
         break;
     case WM_KILLFOCUS:
         if (GetCapture() == hwnd) ReleaseCapture();
-        state.turned = state.autoRun = state.dodge = state.jump = false;
+        state.turned = state.autoRun = state.dodge = state.jump = state.glide = false;
+        state.skill = 0;
         state.lastKey = 0;
         break;
     }
@@ -216,6 +297,7 @@ INT_PTR CALLBACK movementProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         MapWindowPoints(nullptr,dlg,reinterpret_cast<POINT*>(&box),2);
         state->left = box.left;
         ShowWindow(marker,SW_HIDE);
+        CheckDlgButton(dlg,IDC_MOVE_SOUND,BST_CHECKED);
         auto prepare = [&](int search, int combo, const wchar_t* hint) {
             SendDlgItemMessageW(dlg,search,EM_SETLIMITTEXT,128,0);
             SendDlgItemMessageW(dlg,search,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(hint));
@@ -235,10 +317,19 @@ INT_PTR CALLBACK movementProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             } catch (const std::system_error&) { /* keep custom file IDs available */ }
         }
         if (!state->loading.valid()) finishExplorer(dlg,*state);
-        prepare(IDC_MOVE_FIND_EMOTE,IDC_MOVE_EMOTE_LIST,L"Search emotes");
+        prepare(IDC_MOVE_FIND_EMOTE,IDC_MOVE_EMOTE_LIST,L"Search emotes or skills");
         for (const auto& [label,clip] : emoteClips(extract::emote_tokens(g_app->data_gw2),
                                                    view::animation_count(),view::animation_name))
             state->emotes.push_back({core::from_ascii(label),0,uint32_t(clip)});
+        for (int i=0; i<view::animation_count(); ++i) {
+            const auto kind = view::skill_kind(i);
+            if (kind == view::SkillKind::None || !(view::animation_duration(i)>0)) continue;
+            auto clip = core::from_ascii(view::animation_name(i));
+            std::erase(clip,L' ');
+            const wchar_t* group = kind == view::SkillKind::Water ? L"Water" :
+                                   kind == view::SkillKind::Cast ? L"Cast" : L"Attack";
+            state->emotes.push_back({std::wstring(L"Skill / ")+group+L"  "+clip,0,uint32_t(i)});
+        }
         filterExplorer(dlg,IDC_MOVE_FIND_EMOTE,IDC_MOVE_EMOTE_LIST,state->emotes);
         SetDlgItemTextW(dlg,IDC_MOVE_MATERIAL,view::movement_status().gameTerrain ?
             L"Game 1:1 shaders   /   Character and terrain" :
@@ -298,11 +389,17 @@ INT_PTR CALLBACK movementProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             input.walk = held(VK_SHIFT);
             input.combat = held('C');
             input.jump = state->jump || held(VK_SPACE);
-            input.dodge = state->dodge;
-            input.dive = held(VK_CONTROL);
-            if (dt > 0) state->turned = state->jump = state->dodge = false;
+            input.dodge = state->dodge || held('V');
+            input.dive = held(VK_CONTROL) || held('X');
+            input.glide = state->glide;
+            input.skill = state->skill;
+            if (dt > 0) {
+                state->turned = state->jump = state->dodge = state->glide = false;
+                state->skill = 0;
+            }
         }
         view::move_character(input,dt);
+        if (dt > 0) movementSound(*state,view::movement_status().cue);
         movementLabels(dlg,*state);
         InvalidateRect(state->surface,nullptr,FALSE);
         return TRUE;
@@ -329,7 +426,13 @@ INT_PTR CALLBACK movementProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         }
         state->autoRun = false;
         std::string error;
-        if (id == IDC_MOVE_RESET) view::reset_movement();
+        if (id == IDC_MOVE_SOUND) {
+            state->sound = IsDlgButtonChecked(dlg,id)==BST_CHECKED;
+            if (!state->sound) {
+                snd::clear_cues();
+                state->samples.clear();
+            }
+        } else if (id == IDC_MOVE_RESET) view::reset_movement();
         else if (id == IDC_EMOTES || id == IDC_MOVE_IDLE ||
                  (id >= IDC_MOVE_EMOTE_FIRST && id < IDC_MOVE_EMOTE_FIRST+4)) {
             int clip = -1;
@@ -337,18 +440,28 @@ INT_PTR CALLBACK movementProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 if (auto choice = selectedChoice(dlg,IDC_MOVE_EMOTE_LIST)) clip = int(choice->id);
             }
             else if (id != IDC_MOVE_IDLE) clip = state->quick[id-IDC_MOVE_EMOTE_FIRST];
-            if ((clip >= 0 || id == IDC_MOVE_IDLE) && !view::movement_emote(clip))
+            const auto kind = view::skill_kind(clip);
+            if (kind != view::SkillKind::None) {
+                if (view::movement_skill(clip)) {
+                    movementSound(*state,kind == view::SkillKind::Water ? view::MovementCue::Stroke :
+                                          kind == view::SkillKind::Cast ? view::MovementCue::Dash :
+                                          view::MovementCue::Strike);
+                } else error = kind == view::SkillKind::Water ? "Swim without a mount to use this skill." :
+                                                               "Stand on land without a mount to use this skill.";
+            } else if ((clip >= 0 || id == IDC_MOVE_IDLE) && !view::movement_emote(clip))
                 error = "Return to land to use an emote.";
         } else {
             auto c = std::find_if(std::begin(modelControls),std::end(modelControls),
                                   [&](const auto& entry) { return entry.button == id; });
             if (c == std::end(modelControls)) return FALSE;
             uint32_t file = 0;
+            uint32_t defaultSkin = 0;
             auto type = activeType(*c,*state);
             if (!view::companion_file(type)) {
                 if (modelOnly(dlg,*c)) type = view::Companion::Prop;
                 if (auto choice = selectedChoice(dlg,c->combo)) {
                     file = choice->file;
+                    defaultSkin = choice->defaultSkin;
                     if (choice->prop) type = view::Companion::Prop;
                     if (!file) error = "This collectible has no standalone preview model in the archive.";
                 } else {
@@ -361,7 +474,7 @@ INT_PTR CALLBACK movementProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (error.empty()) {
                 auto cursor = SetCursor(LoadCursorW(nullptr,IDC_WAIT));
-                if (view::set_companion(g_app->data_gw2,type,file,error) && type==view::Companion::Prop)
+                if (view::set_companion(g_app->data_gw2,type,file,error,defaultSkin) && type==view::Companion::Prop)
                     state->propSource = file ? c->combo : 0;
                 SetCursor(cursor);
             }
@@ -375,6 +488,7 @@ INT_PTR CALLBACK movementProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CLOSE: EndDialog(dlg,0); return TRUE;
     case WM_DESTROY: {
         state->cancel = true;
+        snd::clear_cues();
         KillTimer(dlg,1);
         auto surface = state->surface;
         if (GetParent(surface) == dlg) {

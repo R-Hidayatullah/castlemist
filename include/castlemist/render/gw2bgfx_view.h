@@ -129,7 +129,11 @@ struct MovementInput {
     bool walk = false, jump = false, dive = false, sprint = false;
     float turn = 0;
     bool steer = false, freeLook = false, dodge = false, combat = false;
+    bool glide = false;
+    int skill = 0; // One-shot request, 1..3.
 };
+enum class MountKind { Generic, Raptor, Springer, Skimmer, Jackal, Griffon, Beetle, Warclaw, Skyscale, Turtle };
+enum class MovementCue { Quiet, Step, Paw, Jump, Land, Splash, Stroke, Flap, Glide, Dash, Strike, Slide };
 enum class Companion { Mount, Mini, Chair, Prop };
 bool begin_movement(Gw2Dat& dat, std::string& error);
 void end_movement();
@@ -138,15 +142,25 @@ struct MovementStatus {
     int sideClip = -1;
     int endurance = 100;
     bool gameTerrain = false;
+    MountKind mount = MountKind::Generic;
+    MovementCue cue = MovementCue::Quiet;
+    std::string mountClip;
+    int charge = 0, lift = 100, depth = 0;
+    bool gliding = false, airborne = false;
 };
 MovementStatus movement_status();
 void move_character(MovementInput input, float seconds);
 void reset_movement();
 /// Zero removes the model. A failed replacement leaves the current one intact.
-bool set_companion(Gw2Dat& dat, Companion type, uint32_t fileId, std::string& error);
+bool set_companion(Gw2Dat& dat, Companion type, uint32_t fileId, std::string& error,
+                   uint32_t defaultSkin = 0);
 uint32_t companion_file(Companion type);
 /// Accepts a decoded clip index, or -1 to return to idle.
 bool movement_emote(int clip);
+enum class SkillKind { None, Attack, Cast, Water };
+SkillKind skill_kind(int clip);
+/// Play an attack or cast once at its authored duration on foot.
+bool movement_skill(int clip);
 bool uses_shader_time();
 
 /// Replaces one slot only after its model, rig and draws are usable.

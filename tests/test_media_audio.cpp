@@ -22,6 +22,9 @@ CM_TEST(audio, probing_garbage_reports_failure_rather_than_guessing) {
 
 CM_TEST(audio, probing_an_empty_buffer_is_safe) {
     castlemist::snd::ClipInfo info = castlemist::snd::probe(nullptr, 0);
+    CHECK_FALSE(castlemist::snd::load_cue(1,nullptr,0));
+    CHECK_FALSE(castlemist::snd::play_cue(1));
+    castlemist::snd::clear_cues();
     CHECK_FALSE(info.ok);
 
     std::vector<uint8_t> empty;

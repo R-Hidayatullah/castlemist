@@ -72,6 +72,166 @@ CM_TEST(movement, shore_dive_return_and_bounds) {
     CHECK_NEAR(p.y,view::detail::Meadow::height(p.x,p.z),.001f);
 }
 
+namespace {
+using Rider = view::detail::CharacterMotion;
+using Kind = view::MountKind;
+void travel(Rider& p, view::MovementInput keys, int ticks) {
+    for (int i=0; i<ticks; ++i) p.advance(keys,.05f);
+}
+}
+
+CM_TEST(movement, skills_finish_and_glide_toggles_only_on_a_new_press) {
+    Rider p;
+    view::detail::MotionClips bank;
+    bank.add("wgaSwing A",9);
+    bank.add("uamgfallf",11);
+    view::MovementInput keys;
+    keys.skill = 1;
+    p.advance(keys,.05f);
+    CHECK_EQ(p.clips(bank).primary,9);
+    CHECK(p.cue == view::MovementCue::Strike);
+    Rider partial;
+    keys.right = 1;
+    keys.skill = 2;
+    partial.advance(keys,.05f);
+    CHECK_EQ(partial.clips(bank).primary,9);
+    travel(p,{},16);
+    CHECK_EQ(p.skill,0);
+    keys = {1,0,false,true};
+    travel(p,keys,4);
+    CHECK(p.airborne && !p.gliding);
+    p.advance({1},.05f);
+    travel(p,keys,5);
+    CHECK(p.gliding && p.vertical > -50);
+    CHECK_EQ(p.clips(bank).primary,11);
+    p.advance({-1,0,false,true},.05f);
+    CHECK_EQ(std::string(p.locomotion()),"uamgfallb");
+    keys.dodge = true;
+    p.advance(keys,.05f);
+    CHECK(p.burst > 0 && p.endurance < 70);
+    p.advance({},.05f);
+    p.advance({0,0,false,true},.05f);
+    CHECK_FALSE(p.gliding);
+    travel(p,{},20);
+    CHECK_FALSE(p.airborne);
+}
+
+CM_TEST(movement, mount_gaits_turns_and_engage) {
+    Rider p;
+    view::detail::MotionClips bank;
+    bank.add("ummturnl08",1);
+    bank.add("ummwalkf",2);
+    bank.add("ummrunf",3);
+    bank.add("ummsprintf",4);
+    bank.add("umaleap",5);
+    CHECK(view::detail::mountKind(0,bank)==Kind::Raptor);
+    CHECK(view::detail::mountKind(186,bank)==Kind::Skyscale);
+    p.changeMount(true,Kind::Raptor);
+    view::MovementInput keys;
+    keys.turn = -1;
+    p.advance(keys,.05f);
+    CHECK(p.facing < 0);
+    CHECK_EQ(p.mountClip(bank),1);
+    travel(p,{1,0,true},3);
+    CHECK_EQ(p.mountClip(bank),2);
+    keys = {1};
+    keys.combat = true;
+    travel(p,keys,3);
+    CHECK_EQ(p.mountClip(bank),3);
+    travel(p,{1},3);
+    CHECK_EQ(p.mountClip(bank),4);
+    keys = {};
+    keys.skill = 1;
+    p.advance(keys,.05f);
+    CHECK_EQ(p.mountClip(bank),5);
+    travel(p,{},25);
+    CHECK_FALSE(p.mounted || p.skill);
+}
+
+CM_TEST(movement, springer_release_scales_height_and_skyscale_holds_altitude) {
+    Rider tap, charge;
+    for (auto p : {&tap,&charge}) {
+        p->changeMount(true,Kind::Springer);
+        travel(*p,{0,0,false,true},p==&tap ? 1 : 22);
+        CHECK(p->charging && !p->airborne);
+        travel(*p,{},9);
+        CHECK(p->airborne && !p->charging);
+    }
+    CHECK(charge.y > tap.y+200);
+    Rider p;
+    p.changeMount(true,Kind::Skyscale);
+    travel(p,{0,0,false,true},25);
+    CHECK(p.airborne && p.lift < 80);
+    travel(p,{},15);
+    const float altitude = p.y;
+    travel(p,{},30);
+    CHECK_NEAR(p.y,altitude,.1f);
+    travel(p,{0,0,false,false,true},30);
+    CHECK(!p.airborne && p.mounted);
+    CHECK_NEAR(p.y,view::detail::Meadow::height(p.x,p.z),.001f);
+}
+
+CM_TEST(movement, skimmer_and_turtle_dive_rise_and_exit) {
+    for (auto kind : {Kind::Skimmer,Kind::Turtle}) {
+        Rider p;
+        p.changeMount(true,kind);
+        p.z = 1000;
+        travel(p,{},4);
+        CHECK(p.swimming && p.mounted);
+        if (kind == Kind::Skimmer) CHECK_NEAR(p.y,0.f,.01f);
+        else CHECK(p.submerged());
+        travel(p,{0,0,false,false,true},48);
+        CHECK(p.submerged() && p.mounted);
+        CHECK_NEAR(p.y,view::detail::Meadow::height(p.x,p.z),.01f);
+        travel(p,{0,0,false,true},45);
+        CHECK_NEAR(p.y,0.f,.01f);
+        travel(p,{-1},89);
+        CHECK(p.mounted && !p.swimming);
+    }
+}
+
+CM_TEST(movement, mount_bursts_charge_once_and_have_distinct_travel) {
+    view::MovementInput keys{1};
+    keys.dodge = true;
+    for (auto kind : {Kind::Raptor,Kind::Jackal,Kind::Warclaw,Kind::Beetle}) {
+        Rider p;
+        p.changeMount(true,kind);
+        travel(p,keys,3);
+        CHECK(p.burst > 0 && p.endurance < 80);
+        CHECK(p.airborne == (kind==Kind::Raptor || kind==Kind::Warclaw));
+        if (kind == Kind::Jackal) CHECK(p.z > 275);
+        travel(p,keys,6);
+        CHECK(p.endurance > 39);
+        if (kind == Kind::Warclaw) {
+            p.advance({},.05f);
+            p.advance(keys,.05f);
+            CHECK(p.vertical > 250 && p.endurance < 50);
+        }
+        if (kind == Kind::Beetle) {
+            p.advance({0,0,false,false,true},.05f);
+            CHECK(p.drifting && p.momentum > 500);
+        }
+    }
+}
+
+CM_TEST(movement, griffon_trades_dive_speed_for_lift_and_turtle_has_limited_jets) {
+    Rider p;
+    p.changeMount(true,Kind::Griffon);
+    p.y += 550;
+    p.airborne = true;
+    travel(p,{1,0,false,false,true},12);
+    const float stored = p.momentum;
+    CHECK(p.diving && p.vertical < -200 && stored > 300);
+    travel(p,{1,0,false,true},8);
+    CHECK(p.vertical > 0 && !p.diving && p.momentum < stored);
+    Rider turtle;
+    turtle.changeMount(true,Kind::Turtle);
+    travel(turtle,{0,0,false,true},18);
+    CHECK(turtle.hovering && turtle.lift < 90 && turtle.y > 190);
+    travel(turtle,{},35);
+    CHECK_FALSE(turtle.airborne);
+}
+
 CM_TEST(movement, forward_strafe_and_backpedal_use_eight_sectors) {
     for (int f=-1; f<=1; ++f) for (int r=-1; r<=1; ++r) {
         if (!f && !r) continue;
@@ -583,6 +743,8 @@ CM_TEST(movement, archive_scene_keeps_equipment_and_restores_portrait) {
     CHECK(view::create_character(dat, int(human-races.begin()), error));
     FreezePlayback pause;
     const auto chest = view::equipped(Slot::Chest).fileId;
+    CHECK(view::equip(dat,Slot::Hair,{35421,{},{}},error));
+    CHECK(view::equip(dat,Slot::Back,{2229225,{},{}},error));
     view::set_skin_color(RGB(149,82,61));
     view::set_animation(1);
     view::set_anim_time(.2f);
@@ -595,6 +757,14 @@ CM_TEST(movement, archive_scene_keeps_equipment_and_restores_portrait) {
     CHECK_FALSE(view::set_character_mode(view::CharacterMode::Wireframe));
     auto idle = frame("motion-idle");
     CHECK(different(portrait,idle) > 100000);
+    // Hold the pose and all shader clocks still. Only the simulated hair
+    // and cape should move as the cloth solver advances.
+    for (int j=0; j<5; ++j) {
+        view::move_character({},.05f);
+        view::set_anim_time(0);
+        view::render();
+    }
+    CHECK(different(idle,frame("motion-cloth")) > 10);
     using C = view::Companion;
     auto add = [&](C type, uint32_t file) {
         if (!view::set_companion(dat,type,file,error)) std::printf("%s\n",error.c_str());
@@ -661,20 +831,74 @@ CM_TEST(movement, archive_scene_keeps_equipment_and_restores_portrait) {
     frame("motion-dodge");
     view::reset_movement();
     add(C::Mount,1749836);
+    CHECK(view::movement_status().mount==Kind::Raptor);
     CHECK_FALSE(view::set_companion(dat,C::Mount,26096,error));
     CHECK_EQ(view::companion_file(C::Mount),1749836u);
     view::move_character({1},.08f);
     CHECK_EQ(view::current_animation(),clips.find("ummrunf"));
     view::orbit(1.4f,0);
     frame("motion-ride");
+    for (int i=0; i<4; ++i) view::move_character({1},.05f);
+    CHECK_EQ(view::current_animation(),clips.find("ummsprintf"));
+    for (int i=0; i<4; ++i) view::move_character({1,0,true},.05f);
+    CHECK_EQ(view::current_animation(),clips.find("ummwalkf"));
+    view::MovementInput turn;
+    turn.turn = 1;
+    view::move_character(turn,.1f);
+    CHECK_EQ(view::current_animation(),clips.find("ummturnr"));
     add(C::Mount,1750673);
+    CHECK(view::movement_status().mount==Kind::Springer);
     frame("motion-springer");
-    for (auto file : {1818803u,1768278u,1996517u,2109104u,2135476u,2563852u})
+    for (int i=0; i<8; ++i) view::move_character({0,0,false,true},.1f);
+    CHECK(view::movement_status().charge > 70);
+    frame("motion-charge");
+    view::move_character({},.05f);
+    CHECK(view::movement_status().airborne);
+    view::reset_movement();
+    for (auto [file,kind] : {std::pair{1818803u,Kind::Griffon},{1768278u,Kind::Jackal},
+             {1996517u,Kind::Beetle},{2109104u,Kind::Warclaw},{2563852u,Kind::Turtle},
+             {2135476u,Kind::Skyscale}}) {
         add(C::Mount,file);
+        CHECK(view::movement_status().mount==kind);
+    }
+    for (int i=0; i<9; ++i) view::move_character({0,0,false,true},.1f);
+    for (int i=0; i<7; ++i) view::move_character({},.1f);
+    CHECK(view::movement_status().airborne);
+    CHECK_EQ(view::current_animation(),clips.find("ummhover"));
+    frame("motion-hover");
+    view::reset_movement();
     add(C::Mount,1750290);
+    CHECK(view::movement_status().mount==Kind::Skimmer);
     view::move_character({1},.08f);
     CHECK_EQ(view::current_animation(),clips.find("ummrunf"));
     view::reset_movement();
+    for (int i=0; i<42; ++i) view::move_character({1},.05f);
+    for (int i=0; i<30; ++i) view::move_character({0,0,false,false,true},.05f);
+    CHECK_EQ(view::companion_file(C::Mount),1750290u);
+    CHECK(view::movement_status().depth > 200);
+    frame("motion-skimmer-dive");
+    add(C::Mount,0);
+    CHECK(view::movement_status().depth > 200);
+    view::reset_movement();
+    view::MovementInput strike;
+    strike.skill = 1;
+    view::move_character(strike,.1f);
+    CHECK_EQ(view::current_animation(),clips.find("wgaswinga"));
+    frame("motion-strike");
+    CHECK_FALSE(view::movement_skill(clips.find("uwmidle")));
+    CHECK_FALSE(view::movement_skill(clips.find("wwaspin")));
+    CHECK(view::movement_skill(clips.find("wgcquick")));
+    CHECK_EQ(view::current_animation(),clips.find("wgcquick"));
+    for (int i=0; i<17; ++i) view::move_character({},.1f);
+    CHECK_EQ(view::current_animation(),clips.find("ugmidle"));
+    view::reset_movement();
+    view::move_character({1,0,false,true},.1f);
+    view::move_character({1},.1f);
+    view::move_character({1,0,false,true},.1f);
+    CHECK(view::movement_status().gliding);
+    frame("motion-glide");
+    view::reset_movement();
+    add(C::Mount,1749836);
     for (int i=0; i<30; ++i) view::move_character({1},.05f);
     CHECK_EQ(view::companion_file(C::Mount),0u);
     CHECK_EQ(view::current_animation(),clips.find("uwmswims"));
@@ -683,6 +907,8 @@ CM_TEST(movement, archive_scene_keeps_equipment_and_restores_portrait) {
     for (int i=0; i<24; ++i) view::move_character({1,0,false,false,true},.05f);
     CHECK_EQ(view::current_animation(),clips.find("uwmswimf"));
     CHECK(different(surface,frame("motion-dive"))>1000);
+    CHECK(view::movement_skill(clips.find("wwaspin")));
+    CHECK_EQ(view::current_animation(),clips.find("wwaspin"));
     view::end_movement();
     CHECK_FALSE(view::movement_active());
     CHECK(view::character_mode()==view::CharacterMode::Plain);

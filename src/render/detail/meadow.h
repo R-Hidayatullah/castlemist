@@ -12,6 +12,8 @@ struct MeadowScene {
     bgfx::UniformHandle details = BGFX_INVALID_HANDLE;
     bgfx::VertexBufferHandle vb = BGFX_INVALID_HANDLE;
     bgfx::IndexBufferHandle ib = BGFX_INVALID_HANDLE;
+    bgfx::VertexLayout layout;
+    struct Vertex { float p[3], n[3], kind[2]; };
     uint32_t landCount = 0;
     static constexpr int controlSize = 512;
     static constexpr uint32_t neutral = 0xff800098; // modx RGBA, no reflection
@@ -98,11 +100,25 @@ float4 main(Surface i) : SV_Target {
     float2 p = i.world.xz;
     float dist = length(p-previewSettings.xy);
     float t = previewSettings.z;
+    if (i.kind.x >= 3) {
+        if (i.kind.x < 4) return float4(i.normal,1);
+        float2 uv = float2(i.kind.x-4,i.kind.y);
+        float panel = frac(uv.x*10);
+        float rib = min(panel,1-panel);
+        float seam = 1-smoothstep(.016,.05,rib);
+        float hem = 1-smoothstep(.035,.06,min(uv.y,1-uv.y));
+        float stripe = 1-smoothstep(.012,.025,abs(uv.y-.8+.09*sin(uv.x*15.7)));
+        float weave = grain(floor(uv*float2(340,160)));
+        float3 cloth = i.normal*(.66+.33*sin(panel*3.14159)+.12*weave);
+        float3 trim = lerp(float3(.54,.25,.07),float3(1,.84,.48),uv.y);
+        return float4(lerp(cloth,trim,max(hem,max(.7*seam,stripe))),1);
+    }
     if (i.kind.x < 0) {
         float3 ray = normalize(i.world);
         float sun = length(ray-normalize(float3(-.36,.17,1)));
         float3 sky = lerp(haze,float3(.29,.59,.76),smoothstep(-.05,.28,ray.y));
-        return float4(lerp(sky+float3(.72,.53,.26)*exp(-sun*10),haze,underwater),1);
+        float3 deep = haze*(.68+.6*saturate(ray.y+.4));
+        return float4(lerp(sky+float3(.72,.53,.26)*exp(-sun*10),deep,underwater),1);
     }
     if (previewSettings.w > 0) {
         float swell = noise(float2(p.x*.018,p.y*.064)+float2(.38*t,-.27*t));
@@ -154,7 +170,6 @@ float4 main(Surface i) : SV_Target {
         details = bgfx::createUniform("meadowDetails",bgfx::UniformType::Vec4);
         if (!bgfx::isValid(details)) return false;
 
-        struct Vertex { float p[3], n[3], kind[2]; };
         std::vector<Vertex> vertices;
         std::vector<uint32_t> indices;
         auto plane = [&](bool sky) {
@@ -201,13 +216,85 @@ float4 main(Surface i) : SV_Target {
         }
         landCount = uint32_t(indices.size());
         plane(false);
-        bgfx::VertexLayout layout;
         layout.begin().add(bgfx::Attrib::Position,3,bgfx::AttribType::Float)
             .add(bgfx::Attrib::Normal,3,bgfx::AttribType::Float)
             .add(bgfx::Attrib::TexCoord0,2,bgfx::AttribType::Float).end();
         vb = bgfx::createVertexBuffer(bgfx::copy(vertices.data(),uint32_t(vertices.size()*sizeof(Vertex))),layout);
         ib = bgfx::createIndexBuffer(bgfx::copy(indices.data(),uint32_t(indices.size()*4)),BGFX_BUFFER_INDEX32);
         return bgfx::isValid(vb) && bgfx::isValid(ib);
+    }
+
+    // A small procedural sail follows the animated back socket. Alternate
+    // panels, a bowed leading edge and thin spars keep the span legible
+    // when looking down on the character or banking across the shoreline.
+    void drawAction(bgfx::ViewId view, const CharacterPreview& preview, const float* vp,
+                    const CharacterMotion& p, bx::Vec3 anchor, float time) const {
+        if (!p.gliding && !p.skill) return;
+        const bool shot = p.mounted && p.skill > 1 &&
+            (p.mount==MountKind::Turtle || p.mount==MountKind::Skyscale ||
+             (p.mount==MountKind::Skimmer && p.skill==2));
+        if (p.mounted && p.skill > 1 && !shot) return;
+        constexpr uint32_t maxVertices = 2*10*4*6;
+        if (bgfx::getAvailTransientVertexBuffer(maxVertices,layout) < maxVertices) return;
+        bgfx::TransientVertexBuffer buffer;
+        bgfx::allocTransientVertexBuffer(&buffer,maxVertices,layout);
+        auto* dst = reinterpret_cast<Vertex*>(buffer.data);
+        uint32_t count = 0;
+        const float c = std::cos(p.facing), s = std::sin(p.facing);
+        auto vertex = [&](float x,float y,float z, bx::Vec3 color) {
+            return Vertex{{anchor.x+c*x+s*z,anchor.y+y,anchor.z+c*z-s*x},
+                          {color.x,color.y,color.z},{3,0}};
+        };
+        auto quad = [&](Vertex a,Vertex b,Vertex d,Vertex e) {
+            for (auto v : {a,b,d,d,b,e}) dst[count++] = v;
+        };
+        if (p.gliding) {
+            const float scale = p.height/76.f;
+            for (int sign : {-1,1}) for (int i=0; i<10; ++i) {
+                const float a = i/10.f, b = (i+1)/10.f;
+                auto panel = [&](float u, float v) {
+                    const float x = sign*100*u;
+                    const float arch = std::sin(3.14159f*u);
+                    const float y = 4 + 19*arch + u*(8+2*std::sin(time*3)) - v*8
+                                  + 4*std::sin(v*3.14159f)*arch - p.strafe*x*.14f;
+                    const float z = 8 - 46*u*u - v*(40+18*arch-38*u);
+                    auto out = vertex(x*scale,y*scale,z*scale,bx::Vec3(.065f,.48f,.54f));
+                    out.kind[0] = 4+u;
+                    out.kind[1] = v;
+                    return out;
+                };
+                for (int j=0; j<4; ++j) {
+                    float v = j*.25f;
+                    quad(panel(a,v),panel(b,v),panel(a,v+.25f),panel(b,v+.25f));
+                }
+            }
+        } else {
+            const float phase = 1-p.skillLeft/p.skillDuration;
+            anchor = bx::Vec3(p.x,p.y,p.z);
+            const float radius = shot ? 10.f : p.mounted ? 45+phase*155 : p.height*.76f;
+            const float sweep = shot || p.mounted || p.skill==2 ? 2*p.pi : 1.8f;
+            const float start = shot || p.mounted ? 0 : (phase-.5f)*4 - sweep/2;
+            auto edge = [&](float u,float width) {
+                const float a = start + sweep*u;
+                const float r = radius - width*std::sin(phase*p.pi)*(shot ? 10 : 5);
+                const float x = std::sin(a)*r;
+                const float y = shot ? (p.mount==MountKind::Turtle ? 135.f : 82.f)+std::cos(a)*r :
+                    p.mounted ? 8.f : p.height*(p.skill==3 ? .24f : .5f)+9*std::sin(a);
+                const float z = shot ? 95+520*phase : std::cos(a)*r;
+                const auto color = width ? bx::Vec3(1,.95f,.67f) : bx::Vec3(1,.42f,.08f);
+                return vertex(x,y,z,color);
+            };
+            for (int i=0; i<32; ++i)
+                quad(edge(i/32.f,0),edge((i+1)/32.f,0),edge(i/32.f,1),edge((i+1)/32.f,1));
+        }
+        const float scene[] = {p.x,p.z,time,0};
+        bgfx::setUniform(preview.transform,vp);
+        bgfx::setUniform(preview.settings,scene);
+        bgfx::setUniform(details,scene);
+        bgfx::setVertexBuffer(0,&buffer,0,count);
+        bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LEQUAL |
+                       (p.gliding ? BGFX_STATE_WRITE_Z : BGFX_STATE_BLEND_ADD));
+        bgfx::submit(view,program);
     }
 
     void draw(bgfx::ViewId view, const CharacterPreview& preview, const float* vp,

@@ -1,7 +1,7 @@
 # Generating the struct template (`gw2_packfile.json`)
 
 castlemist needs this file to read 3D models, maps, materials and the structure
-tree. For a ready-made template, extract the [release data pack](https://github.com/R-Hidayatullah/castlemist/releases/tag/v0.6.0)
+tree. For a ready-made template, extract the [release data pack](https://github.com/R-Hidayatullah/castlemist/releases/tag/v0.7.0)
 beside the executable. There are three ways to generate a matching template
 from your own `Gw2-64.exe`.
 

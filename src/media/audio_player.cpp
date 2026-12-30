@@ -18,6 +18,7 @@ extern "C" int stb_vorbis_decode_memory(const unsigned char* mem, int len,
 #include <algorithm>
 #include <atomic>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace castlemist::snd {
@@ -92,46 +93,60 @@ bool decode_clip(const uint8_t* data, size_t size, std::vector<int16_t>& pcm,
 // Keep the decoded samples alive until DestroyVoice has released them.
 // Loading XAudio2 only on demand leaves ordinary waveOut playback available
 // on systems without the optional effect backend.
-struct EffectVoice {
+struct EffectDevice {
     HMODULE module = nullptr;
     IXAudio2* engine = nullptr;
     IXAudio2MasteringVoice* output = nullptr;
-    IXAudio2SourceVoice* source = nullptr;
-    std::vector<int16_t> samples;
     bool initializedCOM = false;
 
-    ~EffectVoice() {
-        if (source) source->DestroyVoice();
+    ~EffectDevice() {
         if (output) output->DestroyVoice();
         if (engine) engine->Release();
         if (module) FreeLibrary(module);
         if (initializedCOM) CoUninitialize();
     }
 
-    bool start(const uint8_t* data, size_t size, float gain) {
-        unsigned channels = 0, rate = 0;
-        double seconds = 0;
-        if (!decode_clip(data, size, samples, channels, rate, seconds) ||
-            samples.size() > XAUDIO2_MAX_BUFFER_BYTES / sizeof(int16_t)) return false;
+    bool open() {
         initializedCOM = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
         module = LoadLibraryExW(L"xaudio2_9.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!module) module = LoadLibraryExW(L"xaudio2_8.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!module) return false;
         auto create = reinterpret_cast<decltype(&XAudio2Create)>(GetProcAddress(module, "XAudio2Create"));
-        if (!create || FAILED(create(&engine, 0, XAUDIO2_DEFAULT_PROCESSOR)) ||
-            FAILED(engine->CreateMasteringVoice(&output))) return false;
+        return create && SUCCEEDED(create(&engine, 0, XAUDIO2_DEFAULT_PROCESSOR)) &&
+               SUCCEEDED(engine->CreateMasteringVoice(&output));
+    }
+};
+
+struct EffectVoice {
+    IXAudio2SourceVoice* source = nullptr;
+    std::vector<int16_t> samples;
+    ~EffectVoice() { if (source) source->DestroyVoice(); }
+
+    bool load(EffectDevice& device, const uint8_t* data, size_t size) {
+        unsigned channels = 0, rate = 0;
+        double seconds = 0;
+        if (!decode_clip(data, size, samples, channels, rate, seconds) ||
+            samples.size() > XAUDIO2_MAX_BUFFER_BYTES / sizeof(int16_t)) return false;
+        if (!device.output && !device.open()) return false;
         WAVEFORMATEX fmt{WAVE_FORMAT_PCM, WORD(channels), rate, rate * channels * 2, WORD(channels * 2), 16, 0};
-        if (FAILED(engine->CreateSourceVoice(&source, &fmt))) return false;
+        return SUCCEEDED(device.engine->CreateSourceVoice(&source, &fmt));
+    }
+    bool start(float gain, bool loop) {
+        source->Stop();
+        source->FlushSourceBuffers();
         XAUDIO2_BUFFER buffer{};
         buffer.pAudioData = reinterpret_cast<const BYTE*>(samples.data());
         buffer.AudioBytes = UINT32(samples.size() * sizeof(int16_t));
-        buffer.LoopCount = XAUDIO2_LOOP_INFINITE;
+        buffer.LoopCount = loop ? XAUDIO2_LOOP_INFINITE : 0;
+        buffer.Flags = XAUDIO2_END_OF_STREAM;
         return SUCCEEDED(source->SetVolume(gain)) && SUCCEEDED(source->SubmitSourceBuffer(&buffer)) &&
                SUCCEEDED(source->Start());
     }
 };
 
+std::unique_ptr<EffectDevice> device;
 std::unique_ptr<EffectVoice> effect;
+std::unordered_map<uint32_t,std::unique_ptr<EffectVoice>> cues;
 int effectVolume = 35;
 } // namespace
 
@@ -139,12 +154,40 @@ bool play_effect(const uint8_t* data, size_t size) {
     stop_effect();
     if (!data || !size) return false;
     auto voice = std::make_unique<EffectVoice>();
-    if (!voice->start(data, size, effectVolume / 100.0f)) return false;
+    if (!device) device = std::make_unique<EffectDevice>();
+    if (!voice->load(*device,data,size) || !voice->start(effectVolume/100.f,true)) {
+        voice.reset();
+        if (cues.empty()) device.reset();
+        return false;
+    }
     effect = std::move(voice);
     return true;
 }
 
-void stop_effect() { effect.reset(); }
+void stop_effect() {
+    effect.reset();
+    if (cues.empty()) device.reset();
+}
+bool load_cue(uint32_t id, const uint8_t* data, size_t size) {
+    if (!data || !size || !id) return false;
+    if (!device) device = std::make_unique<EffectDevice>();
+    auto voice = std::make_unique<EffectVoice>();
+    if (!voice->load(*device,data,size)) {
+        voice.reset();
+        if (!effect && cues.empty()) device.reset();
+        return false;
+    }
+    cues[id] = std::move(voice);
+    return true;
+}
+bool play_cue(uint32_t id) {
+    auto it = cues.find(id);
+    return it != cues.end() && it->second->start(effectVolume/100.f,false);
+}
+void clear_cues() {
+    cues.clear();
+    if (!effect) device.reset();
+}
 bool effect_playing() { return effect != nullptr; }
 int effect_volume() { return effectVolume; }
 void set_effect_volume(int percent) {
@@ -231,6 +274,7 @@ bool seek(double seconds) {
 }
 
 void stop() {
+    clear_cues();
     stop_effect();
     close_device();
     g_done.store(true);

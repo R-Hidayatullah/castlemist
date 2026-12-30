@@ -149,6 +149,10 @@ public:
     // Also usable immediately after init for a skinned rest-pose preview.
     void rebuildSurfaceFrame();
 
+    // Start a new simulation at the current animated pose with no inherited
+    // velocity. This also handles resets and changes of attachment origin.
+    void resetPose(const std::vector<glm::mat4>& bones);
+
     // Simulated positions (rest-frame). Size == restPositions.size().
     const std::vector<glm::vec3>& positions()  const { return m_pos; }
     const std::vector<glm::vec3>& restPositions() const { return m_rest; }
@@ -161,7 +165,7 @@ public:
     static float halfToFloat(uint16_t h);
 
 private:
-    void skinLockedVerts(const std::vector<glm::mat4>& bones);
+    void skinVerts(const std::vector<glm::mat4>& bones, size_t count);
     void rebuildObstacles(const std::vector<glm::mat4>& bones);
     void accumulateInertia(const glm::mat4& modelWorld);
     void integrate(const glm::vec3& accel);

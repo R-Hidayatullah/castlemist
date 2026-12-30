@@ -65,9 +65,11 @@ bool movement_active() { return false; }
 MovementStatus movement_status() { return {}; }
 void move_character(MovementInput, float) {}
 void reset_movement() {}
-bool set_companion(Gw2Dat&, Companion, uint32_t, std::string& error) { error = kUnavailable; return false; }
+bool set_companion(Gw2Dat&, Companion, uint32_t, std::string& error, uint32_t) { error = kUnavailable; return false; }
 uint32_t companion_file(Companion) { return 0; }
 bool movement_emote(int) { return false; }
+SkillKind skill_kind(int) { return SkillKind::None; }
+bool movement_skill(int) { return false; }
 bool uses_shader_time() { return false; }
 std::vector<std::string> bone_names() { return {}; }
 std::vector<std::string> equipment_bone_names(Slot) { return {}; }
@@ -282,6 +284,7 @@ struct Draw {
     bgfx::VertexBufferHandle vb = BGFX_INVALID_HANDLE;
     bgfx::DynamicVertexBufferHandle editable = BGFX_INVALID_HANDLE;
     std::unique_ptr<detail::MorphMesh> morph;
+    std::unique_ptr<detail::ClothSurface> cloth;
     void bindVertices() const {
         if (bgfx::isValid(editable)) bgfx::setVertexBuffer(0, editable);
         else bgfx::setVertexBuffer(0, vb);
@@ -393,6 +396,7 @@ struct Part {
 };
 
 struct SceneActor {
+    MountKind kind = MountKind::Generic;
     Part part;
     granny::PoseBlend blend;
     uint32_t file = 0;
@@ -414,6 +418,7 @@ struct MovementScene {
     std::unordered_map<int,float> strideOrigins;
     float phase = 0;
     bool striding = false, stroking = false;
+    float clothTime = 0;
     detail::CharacterMotion player;
     detail::MotionClips names;
     std::map<Companion, std::unique_ptr<SceneActor>> actors;
@@ -1062,7 +1067,8 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                 const std::vector<mdl::GeosetRaw>& geosets, const mdl::Skeleton& rig,
                 Part& part, std::string& error, const PreparedMapModel* prepared = nullptr,
                 const std::vector<uint8_t>* morphSource = nullptr,
-                std::span<const bgfx::TextureHandle> controls = {}) {
+                std::span<const bgfx::TextureHandle> controls = {},
+                std::span<const size_t> clothPieces = {}) {
     // boneBindings token64 -> skeleton index, via the engine's own bone-name
     // tokenizer. Built once for the model and shared by every geoset.
     std::unordered_map<uint64_t, int> tokMap;
@@ -1536,8 +1542,15 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                 }
             }
         }
+        const size_t clothStart = geosets.size()-clothPieces.size();
+        if (!particle && mesh >= clothStart && !d.morph) {
+            const auto& piece = model.clothPieces[clothPieces[mesh-clothStart]];
+            if (piece.lockCount && piece.lockCount < piece.verts.size() && !piece.edges.empty() &&
+                gs.vertexBytes.size() == piece.verts.size()*sizeof(detail::ClothVertex))
+                d.cloth = std::make_unique<detail::ClothSurface>(piece,gs);
+        }
         const bgfx::Memory* vmem = bgfx::copy(gs.vertexBytes.data(), (uint32_t)gs.vertexBytes.size());
-        if (d.morph) d.editable = bgfx::createDynamicVertexBuffer(vmem, layout);
+        if (d.morph || d.cloth) d.editable = bgfx::createDynamicVertexBuffer(vmem, layout);
         else d.vb = bgfx::createVertexBuffer(vmem, layout);
         const bgfx::Memory* imem = bgfx::copy(gs.indices.data(), (uint32_t)(gs.indices.size() * 2));
         d.ib = bgfx::createIndexBuffer(imem);
@@ -2342,9 +2355,10 @@ bool equip(Gw2Dat& dat, Slot slot, const Equipment& item, std::string& error) {
         auto model = ex.extract();
         auto geosets = ex.extractGeosetsRaw();
         resolveRig(dat, *tpl, model, part->rig, part->bones);
-        if (slot == Slot::Hair) detail::appendCloth(model, geosets, "Head");
-        if (slot == Slot::Back && detail::find_bone(part->bones, "bone:COGCape") >= 0)
-            detail::appendCloth(model, geosets, "COGCape");
+        const bool hair = slot == Slot::Hair;
+        const bool cape = slot == Slot::Back && detail::find_bone(part->bones, "bone:COGCape") >= 0;
+        auto clothPieces = detail::appendCloth(model,geosets,hair ? "Head" : cape ? "COGCape" : "COG",
+                                               !hair && !cape);
         if (geosets.empty()) { error = "This file has no model geometry."; return false; }
         part->visibility.rest = model.restVisibility();
         if (detail::socket_slot(slot) || !item.socket.empty()) {
@@ -2392,7 +2406,8 @@ bool equip(Gw2Dat& dat, Slot slot, const Equipment& item, std::string& error) {
         }
         const auto& rig = part->socket >= 0 ? part->rig : g.skel;
         const bool facial = slot == Slot::Face || slot == Slot::Ears;
-        if (!buildDraws(dat, *tpl, model, geosets, rig, *part, error, nullptr, facial ? &bytes : nullptr))
+        if (!buildDraws(dat, *tpl, model, geosets, rig, *part, error, nullptr, facial ? &bytes : nullptr,
+                        {},clothPieces))
             return false;
         if (piece && piece->model == item.fileId && piece->overlap && piece->overlap != item.fileId) {
             auto extra = get_by_base_id(dat, piece->overlap);
@@ -2733,6 +2748,32 @@ void render() {
               g.pose[p->socket].pos[0], g.pose[p->socket].pos[1], g.pose[p->socket].pos[2]);
     }
 
+    // Advance once per scene frame, before any depth/color pass can reuse
+    // the same buffer. A paused portrait must see its original vertices.
+    for (auto [part,draw] : g.ordered) {
+        auto* cloth = draw->cloth.get();
+        if (!cloth) continue;
+        if (!g.movement) {
+            if (cloth->active) {
+                bgfx::update(draw->editable,0,bgfx::copy(cloth->rest.data(),uint32_t(cloth->rest.size())));
+                cloth->active = false;
+            }
+            continue;
+        }
+        if (g.movement->clothTime <= 0 && cloth->active && !cloth->reset) continue;
+        const bool own = part->ownPose();
+        const auto& pose = own ? part->pose : g.pose;
+        const auto& bones = own ? part->bones : part->skinBinds.empty() ? g.poseBones : part->skinBinds;
+        for (size_t i=0; i<draw->boneSlots.size(); ++i) {
+            int b = draw->boneSlots[i];
+            if (b >= 0 && b < int(pose.size()) && b < int(bones.size()))
+                granny::skinMatrix(bones[b],pose[b],glm::value_ptr(cloth->palette[i]));
+        }
+        cloth->update(g.movement->clothTime,glm::make_mat4(own ? part->world : g.world),
+                      g.movement->player.submerged());
+        bgfx::update(draw->editable,0,bgfx::copy(cloth->vertices.data(),uint32_t(cloth->rest.size())));
+    }
+    if (g.movement) g.movement->clothTime = 0;
     if (g.hasParticles) {
         if (g.body) advanceParticles(*g.body, dt, clipTime);
         for (auto& [slot, part] : g.parts) advanceParticles(*part, dt, part->clipTime);
@@ -2844,7 +2885,7 @@ void render() {
         const bool animated = !g.map && (attached ? part->ownAnimation() :
             posed || !part->skinBinds.empty() || !g.faceFactors.empty());
         auto surfaceMatrix = [&](int bone, float out[16]) {
-            if (!animated || bone < 0 || bone >= int(pose.size())) {
+            if ((d.cloth && d.cloth->active) || !animated || bone < 0 || bone >= int(pose.size())) {
                 std::memcpy(out, world, 16 * sizeof(float));
                 return;
             }
@@ -2978,7 +3019,9 @@ void render() {
                         if (u.name=="FogColorFar")
                             value = {{.80f-.74f*depth,.86f-.50f*depth,.82f-.38f*depth,1}};
                         else if (u.name=="FogParam0") {
-                            const float k = .00155f+.0095f*depth;
+                            // Leave enough visibility to judge descent against
+                            // the lake bed from the mounted chase camera.
+                            const float k = .00155f+.0016f*depth;
                             value = {{k,-k*(410.f-365.f*depth),0,0}};
                         }
                     }
@@ -3045,7 +3088,19 @@ void render() {
         bgfx::submit(kPreviewView, d.program, 0, BGFX_DISCARD_ALL);
         if(g.map) ++g.map->draws;
     }
-    if (g.movement) drawMeadow(kPreviewView,true);
+    if (g.movement) {
+        const auto& p = g.movement->player;
+        if (p.gliding || p.skill) {
+            bx::Vec3 anchor(p.x,p.y+p.height*.7f,p.z);
+            const int back = detail::find_bone(g.poseBones,"actionpoint:CHolsterBack");
+            if (back >= 0 && back < int(g.pose.size())) {
+                const auto& a = g.pose[back].pos;
+                anchor = bx::mul(bx::Vec3(a[0],a[1],a[2]),g.world);
+            }
+            g.movement->meadow.drawAction(kPreviewView,g.preview,viewProjT,p,anchor,time);
+        }
+        drawMeadow(kPreviewView,true);
+    }
     if(g.map) {
         auto& m=*g.map;
         const size_t ready=m.models.size();

@@ -86,7 +86,7 @@ void placeActor(float* world, float x, float y, float z, float facing, float sca
     world[14] = z;
 }
 
-void poseActor(SceneActor& actor, int index, float dt) {
+void poseActor(SceneActor& actor, int index, float dt, float progress = -1) {
     auto& part = actor.part;
     auto* clip = index >= 0 ? &actor.clips[index] : nullptr;
     if (index != part.ownClip) {
@@ -96,7 +96,8 @@ void poseActor(SceneActor& actor, int index, float dt) {
         if (clip) part.tracks = granny::trackIndexByName(*clip);
         part.effects.restart();
     }
-    if (clip) part.clipTime = mdl::clip_time(part.clipTime+dt,clip->duration);
+    if (clip) part.clipTime = progress >= 0 ? clip->duration*progress :
+                              mdl::clip_time(part.clipTime+dt,clip->duration);
     actor.blend.remaining = std::max(0.f,actor.blend.remaining-dt/.14f);
     granny::composePose(part.bones,clip,part.clipTime,part.pose,&part.tracks,nullptr,&actor.blend);
     part.effects.frame.update(clip,part.clipTime);
@@ -149,7 +150,9 @@ void animatePlayer(float dt, bool removed) {
     const float duration = animation_duration(index);
     const float fade = p.dodgeLeft > 0 || p.airborne || p.landing > 0 ? .07f : .12f;
     scene.blend.remaining = std::max(0.f,scene.blend.remaining-dt/fade);
-    if ((stride || stroke) && duration > 0) {
+    if (p.skill) {
+        g.animTime = duration*std::clamp(1-p.skillLeft/p.skillDuration,0.f,.999f);
+    } else if ((stride || stroke) && duration > 0) {
         if (!(stride && scene.striding) && !(stroke && scene.stroking)) scene.phase = 0;
         // Keep one normalized clock even when strafe and forward clips
         // have different durations. Measure the offsets once per rig/clip.
@@ -164,7 +167,7 @@ void animatePlayer(float dt, bool removed) {
         if (secondary) scene.side.time = sampleTime(side,scene.sideTracks);
     } else if (p.dodgeLeft > 0) {
         g.animTime = duration*(1-p.dodgeLeft/p.dodgeDuration);
-    } else if (p.airborne && p.vertical > 0 && !p.mounted) {
+    } else if (p.airborne && p.vertical > 0 && !p.mounted && !p.gliding) {
         // Finish takeoff once at the apex, even for short jump clips.
         g.animTime = duration*std::clamp(1-p.vertical/285.f,0.f,.999f);
     } else g.animTime += dt;
@@ -174,22 +177,22 @@ void animatePlayer(float dt, bool removed) {
 
 // Tilt around a point near the pelvis along the direction of travel. A
 // backward stroke must tilt the opposite way to a forward stroke.
-void tiltSwimmer(const detail::CharacterMotion& p) {
+void tiltSwimmer(const detail::CharacterMotion& p, float* world) {
     const float angle = p.speed > .01f ? std::atan2(p.vx,p.vz) : p.facing;
     float align[16], pitch[16], back[16], tmp[16], rotation[16];
     bx::mtxRotateY(align,angle);
-    bx::mtxRotateX(pitch,p.swimPitch);
+    bx::mtxRotateX(pitch,p.mounted ? std::clamp(p.swimPitch,-.55f,.55f) : p.swimPitch);
     bx::mtxRotateY(back,-angle);
     bx::mtxMul(tmp,align,pitch);
     bx::mtxMul(rotation,tmp,back);
     const float pivot = p.height*.38f;
-    g.world[12] = g.world[14] = 0;
-    g.world[13] = -pivot;
-    bx::mtxMul(tmp,g.world,rotation);
-    std::copy_n(tmp,16,g.world);
-    g.world[12] += p.x;
-    g.world[13] += p.y+pivot;
-    g.world[14] += p.z;
+    world[12] = world[14] = 0;
+    world[13] = -pivot;
+    bx::mtxMul(tmp,world,rotation);
+    std::copy_n(tmp,16,world);
+    world[12] += p.x;
+    world[13] += p.y+pivot;
+    world[14] += p.z;
 }
 
 void updateActors(float dt) {
@@ -202,7 +205,7 @@ void updateActors(float dt) {
 
     animatePlayer(dt,removed);
     placeActor(g.world,p.x,p.y,p.z,p.facing);
-    if (p.submerged() && std::abs(p.swimPitch) > .001f) tiltSwimmer(p);
+    if (!p.mounted && p.submerged() && std::abs(p.swimPitch) > .001f) tiltSwimmer(p,g.world);
 
     for (auto& [type, ptr] : scene.actors) {
         auto& actor = *ptr;
@@ -228,15 +231,12 @@ void updateActors(float dt) {
             placeActor(part.world,p.miniX,y,p.miniZ,p.miniFacing,actor.scale);
             continue;
         }
-        int clip = actor.names.find(p.seated ? "chaira" : p.locomotion());
+        int clip = p.mounted ? p.mountClip(actor.names) : actor.names.find("chaira");
         if (clip < 0 && p.seated) clip = actor.names.find("ugmidle");
-        if (clip < 0 && p.mounted && p.moving && !p.airborne) {
-            clip = actor.names.find("ummrunf");
-            if (clip < 0) clip = actor.names.find("ummsprintf"); // Skimmer
-        }
-        if (clip < 0) clip = actor.names.find("ummidle");
-        poseActor(actor,clip,dt);
+        const float progress = p.skill ? std::clamp(1-p.skillLeft/p.skillDuration,0.f,.999f) : -1.f;
+        poseActor(actor,clip,dt,progress);
         placeActor(part.world,p.x,p.y,p.z,p.facing);
+        if (p.mounted && std::abs(p.swimPitch) > .001f) tiltSwimmer(p,part.world);
         // The action point is already animated in model space. Keep the
         // seated rig upright and follow the socket's three translation axes.
         const auto& seat = part.pose[actor.seat];
@@ -249,13 +249,16 @@ void updateActors(float dt) {
 
 void movementCamera(float* eye, float* at) {
     const auto& p = g.movement->player;
-    float distance = (p.mounted ? 310.f : std::max(130.f,p.height*2.35f)) * p.zoom;
+    float distance = (p.flying() ? 560.f : p.riding(MountKind::Turtle) ? 425.f :
+                      p.mounted ? 310.f : p.gliding ? p.height*3.9f : std::max(130.f,p.height*2.35f)) * p.zoom;
+    if (p.submerged()) distance = std::min(distance,p.mounted ? 290.f : 160.f);
     at[0] = p.x;
-    at[1] = p.y + (p.mounted ? 83.f : p.height*(p.swimming ? .45f : .53f));
+    at[1] = p.y + (p.flying() ? 112.f : p.mounted ? 83.f : p.height*(p.swimming ? .45f : .53f));
     at[2] = p.z;
     const float dx = std::sin(p.yaw)*std::cos(p.pitch)*distance;
     const float dz = std::cos(p.yaw)*std::cos(p.pitch)*distance;
     float rise = distance*std::sin(p.pitch);
+    if (p.submerged() && at[1] < -10) rise = std::min(rise,-8-at[1]);
     // Raise the sight line over intervening ridges at long zoom distances.
     for (int i=1; i<=12; ++i) {
         float f = i/12.f;
@@ -272,7 +275,24 @@ bool movement_active() { return bool(g.movement); }
 
 MovementStatus movement_status() {
     if (!g.movement) return {};
-    return {g.movement->sideClip,int(g.movement->player.endurance),bool(g.movement->terrain)};
+    const auto& scene = *g.movement;
+    const auto& p = scene.player;
+    MovementStatus status;
+    status.sideClip = scene.sideClip;
+    status.endurance = int(p.endurance);
+    status.gameTerrain = bool(scene.terrain);
+    status.mount = p.mount;
+    status.cue = p.cue;
+    status.charge = int(100*p.charge);
+    status.lift = int(p.lift);
+    status.depth = p.swimming ? int(p.waterline()-p.y) : 0;
+    status.gliding = p.gliding;
+    status.airborne = p.airborne;
+    if (auto it = scene.actors.find(Companion::Mount); it != scene.actors.end()) {
+        const auto& actor = *it->second;
+        if (actor.part.ownClip >= 0) status.mountClip = actor.clips[actor.part.ownClip].name;
+    }
+    return status;
 }
 
 bool begin_movement(Gw2Dat& dat, std::string& error) {
@@ -323,9 +343,12 @@ void reset_movement() {
     if (!g.movement) return;
     auto& p = g.movement->player;
     p = {};
+    for (auto [part,draw] : g.ordered)
+        if (draw->cloth) draw->cloth->reset = true;
     g.movement->blend = {};
     g.animTime = 0;
-    p.mounted = g.movement->actors.contains(Companion::Mount);
+    if (auto it = g.movement->actors.find(Companion::Mount); it != g.movement->actors.end())
+        p.changeMount(true,it->second->kind);
     int head = detail::find_bone(g.poseBones,"bone:Head");
     if (head >= 0) {
         granny::composePose(g.poseBones,nullptr,0,g.pose);
@@ -337,14 +360,49 @@ void reset_movement() {
 void move_character(MovementInput input, float seconds) {
     if (!g.movement || !(seconds > 0)) return;
     const float dt = std::min(seconds,.1f);
+    g.movement->clothTime = std::min(.1f,g.movement->clothTime+dt);
     g.movement->player.advance(input,dt);
     updateActors(dt);
+}
+
+// The decoded banks distinguish attacks (a) and casts (c) after
+// the weapon and locale fields. Offer only the common weapon banks.
+SkillKind skill_kind(int clip) {
+    if (clip < 0 || clip >= animation_count()) return SkillKind::None;
+    std::string_view name = animation_name(clip);
+    if (name.size() <= 3) return SkillKind::None;
+    auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c+32) : c; };
+    const char locale = lower(name[1]), kind = lower(name[2]);
+    if (lower(name[0]) != 'w' || (kind != 'a' && kind != 'c')) return SkillKind::None;
+    if (locale == 'w') return SkillKind::Water;
+    if (locale != 'g') return SkillKind::None;
+    return kind == 'a' ? SkillKind::Attack : SkillKind::Cast;
+}
+
+bool movement_skill(int clip) {
+    const auto kind = skill_kind(clip);
+    if (!g.movement || kind == SkillKind::None || !(animation_duration(clip) > 0)) return false;
+    auto& p = g.movement->player;
+    if (p.mounted || p.airborne || p.dodgeLeft > 0 || p.swimming != (kind == SkillKind::Water))
+        return false;
+    p.seated = false;
+    p.emote = -1;
+    p.skill = 1;
+    p.skillClip = clip;
+    p.skillDuration = p.skillLeft = animation_duration(clip);
+    updateActors(0);
+    return true;
 }
 
 bool movement_emote(int clip) {
     if (!g.movement || clip < -1 || clip >= animation_count()) return false;
     auto& scene = *g.movement;
     auto& p = scene.player;
+    if (clip < 0 && p.skill) {
+        p.skill = 0;
+        updateActors(0);
+        return true;
+    }
     if (!p.canPose()) return false;
     if (p.seated && clip >= 0) {
         int chair = -1;
@@ -356,7 +414,7 @@ bool movement_emote(int clip) {
         else if (clip == scene.names.find("ugesit08")) clip = scene.names.find("chaira");
         else p.seated = false;
     } else p.seated = false;
-    p.mounted = false;
+    p.changeMount(false);
     p.stop();
     p.emote = clip;
     g.animTime = 0;
@@ -370,13 +428,13 @@ uint32_t companion_file(Companion type) {
     return it != g.movement->actors.end() ? it->second->file : 0;
 }
 
-bool set_companion(Gw2Dat& dat, Companion type, uint32_t fileId, std::string& error) {
+bool set_companion(Gw2Dat& dat, Companion type, uint32_t fileId, std::string& error, uint32_t defaultSkin) {
     error.clear();
     if (!g.movement) { error = "Open the movement preview first."; return false; }
     auto& scene = *g.movement;
     auto& player = scene.player;
     const bool riding = type == Companion::Mount || type == Companion::Chair;
-    if (riding && fileId && !player.canPose()) {
+    if (riding && fileId && !player.canPose() && (type == Companion::Chair || player.dodgeLeft > 0)) {
         error = "Return to land before riding or sitting.";
         return false;
     }
@@ -440,6 +498,17 @@ bool set_companion(Gw2Dat& dat, Companion type, uint32_t fileId, std::string& er
                 actor->clips.push_back(std::move(clip));
                 part.visibility.clips.push_back(c.visibility);
             }
+            if (type == Companion::Mount) {
+                actor->kind = detail::mountKind(defaultSkin,actor->names);
+                if (player.swimming && actor->kind != MountKind::Skimmer && actor->kind != MountKind::Turtle) {
+                    error = "Only Skimmer and Siege Turtle can be ridden in deep water.";
+                    return false;
+                }
+                if (player.airborne && actor->kind != MountKind::Skyscale && actor->kind != MountKind::Griffon) {
+                    error = "Only Skyscale and Griffon can be mounted in midair.";
+                    return false;
+                }
+            }
             if (type == Companion::Mount && ((actor->names.find("ummrunf") < 0 &&
                 actor->names.find("ummsprintf") < 0) ||
                 scene.names.find("ummidle") < 0 || scene.names.find("ummrunf") < 0)) {
@@ -450,7 +519,10 @@ bool set_companion(Gw2Dat& dat, Companion type, uint32_t fileId, std::string& er
                 error = "The character has no chair pose.";
                 return false;
             }
-            if (!buildDraws(dat,*tpl,model,geosets,part.rig,part,error)) return false;
+            std::vector<size_t> clothPieces;
+            if (type == Companion::Mount)
+                clothPieces = detail::appendCloth(model,geosets,"COG",true);
+            if (!buildDraws(dat,*tpl,model,geosets,part.rig,part,error,nullptr,nullptr,{},clothPieces)) return false;
             if (type == Companion::Mount)
                 part.mount = extract::MountDyes{db::default_dyes(base,L"")};
         } catch (const std::exception& e) {
@@ -460,12 +532,14 @@ bool set_companion(Gw2Dat& dat, Companion type, uint32_t fileId, std::string& er
         scene.actors[type] = std::move(actor);
     } else scene.actors.erase(type);
     if (type == Companion::Mount) {
-        player.mounted = fileId != 0;
-        if (fileId) player.seated = false;
+        const float depth = player.waterline()-player.y;
+        player.changeMount(fileId != 0,fileId ? scene.actors.at(type)->kind : MountKind::Generic);
+        if (player.swimming)
+            player.y = std::max(detail::Meadow::height(player.x,player.z),player.waterline()-depth);
     }
     if (type == Companion::Chair) {
         player.seated = fileId != 0;
-        if (fileId) player.mounted = false;
+        if (fileId) player.changeMount(false);
     }
     if (riding) {
         player.emote = -1;

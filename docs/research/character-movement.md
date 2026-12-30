@@ -123,7 +123,57 @@ and missing or differently named sockets can affect fit. The mini follows
 a trailing target on terrain or water with its own pose clock. Rabbit
 26096 and cat 2418392 both have ground and swim clips. Custom
 models use file IDs directly. The preview has no account unlock checks,
-movement abilities, collision against props or scripted novelty behavior.
+collision against props or scripted novelty behavior.
+
+## Mounts, gliding and skills
+
+A second static pass over the same executable found UTF-16 labels for the
+directional air glide and boost states at file offsets `0x2160c48` through
+`0x2160e08`, Water Swim Down at `0x21627e8` and Water Swim Up at
+`0x2162aa8`. Mount Air Fall, Jump and Pitch Up/Down precede the separate
+ground, water and surface idle/moving pairs at `0x2162c80` through
+`0x2162df0`. The strings identify states. The movement rules, skill
+durations for shortcuts, energy costs and physics in this viewer are
+preview settings. No live client is required.
+
+The default type 302 IDs in the local catalog are 1 Raptor, 2 Skimmer,
+3 Springer, 4 Griffon, 6 Jackal, 103 Roller Beetle, 161 Warclaw,
+186 Skyscale and 397 Siege Turtle. For custom files the controller
+checks characteristic clips, with `ummhover` and `ummwall` taking
+precedence over the glide set shared by Griffon and Skyscale. Each
+actor resolves its own bank. For example, the Skimmer has `ummsprintf`
+but lacks `ummrunf`. Its rider may have both. The phase is normalized
+to the mount clip. See the [controls](../../README.md#mount-controls).
+Movement references include the [mount introduction](https://www.guildwars2.com/en-gb/news/introduction-to-mounts-in-guild-wars-2/),
+[Skyscale flight](https://wiki.guildwars2.com/wiki/Skyscale) and
+[engage skills](https://wiki.guildwars2.com/wiki/Engage_skill).
+
+Player glide loops include `uamgfallf` and `uamgfalll`. The
+`wga`, `wgc`, `wwa` and `wwc` actions are exposed by clip name,
+including separate intro, loop and exit phases. A selected skill
+plays once at its decoded duration. The shortcut actions have fixed
+preview windows. These are animation previews without profession,
+targeting, damage or server-side behavior.
+
+## Sound and cloth
+
+The tested mount and rider MODLs reported zero soundScript IDs.
+Explore maps local events to short ASND variants from the movement
+AMSP 13211 and weapon AMSP 9235. Examples include grass toe contacts
+11813 and 12052, water entry 10051, wing flap 12751 and sword swing
+618548. XAudio2 plays each as a one-shot on a cached voice. The
+mapping approximates the timing and does not interpret AMSP handlers.
+
+The bgfx renderer previously rebuilt the rest surface of a direct
+cloth mesh only once. In Explore, a dynamic buffer receives simulated
+positions and a rebuilt tangent frame. The solver skins locked vertices
+from the current local bone palette. The shader applies only the world
+transform to avoid a second skinning pass. Gravity is transformed from
+renderer space into the cloth attachment frame. Reset and large changes
+of origin initialize all vertices against the current pose. Closing
+Explore restores the original buffer. Human hair 35421 and cape 2229225
+provide direct pieces for the archive test. Coarse proxy binding and
+collision with the full animated body remain open.
 
 ## Explorer catalogs
 

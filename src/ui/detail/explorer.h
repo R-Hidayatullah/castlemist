@@ -16,6 +16,7 @@ struct ExplorerChoice {
     uint32_t file = 0, id = 0;
     bool prop = false;
     bool apiSkin = false;
+    uint32_t defaultSkin = 0;
 
     bool matches(const std::wstring& query) const {
         if (query.starts_with(L"#")) return id && query==L"#"+std::to_wstring(id);
@@ -63,7 +64,8 @@ inline ExplorerLists explorerLists(const core::ExplorerCatalog& catalog, const d
         auto add = [&](uint32_t file) {
             auto label = title + (file ? L"  /  "+std::to_wstring(file) : L"  /  No model");
             const bool apiSkin = e.type==302 && api.icons.contains(db::ApiCatalog::key(e.type,e.id));
-            lists[list].push_back({std::move(label),file,e.id,e.type==410 && e.family!=0,apiSkin});
+            lists[list].push_back({std::move(label),file,e.id,e.type==410 && e.family!=0,apiSkin,
+                                   e.type==302 ? e.family : 0});
         };
         if (e.models.empty()) add(0);
         for (auto file : e.models) add(file);

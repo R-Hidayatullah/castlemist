@@ -39,6 +39,7 @@ CM_TEST(explorer, lists_keep_distinct_ids_model_variants_and_entries_without_mod
     auto lists = explorerLists(catalog,api,{{11,L"Golden"},{12,L"Elixir"},{13,L"Throne"}});
     int skins=0, variants=0;
     for (const auto& row : lists[0]) if (row.file==1750673) {
+        CHECK_EQ(row.defaultSkin,3u);
         CHECK(row.matches(L"rInGe"));
         CHECK((row.priority(L"springer",0)==2)==row.matches(L"#3"));
         ++skins;
