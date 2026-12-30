@@ -32,9 +32,15 @@ std::vector<Field> builtin(Name type) {
         {"position","float3"}, {"radius","float"}};
     if (type == "Model") return {{"filename","filename"}, {"flags","dword"}, {"type","dword"}, {"permutation","qword"}};
     // AMSP v33, 64-bit. Include trailing fields in the two array strides.
-    if (type == "AMSP") return {{"cues","qword",{},3}, {"settings","ptr"}, {"handlers","array_ptr"},
-        {"metaSound","array_ptr","MetaSound"}, {"scriptRef","array_ptr","ScriptRef"}};
-    if (type == "MetaSound") return {{"tokens","qword",{},5}, {"dsp","array_ptr"}, {"attenuation","ptr"},
+    if (type == "AMSP") return {{"cues","qword",{},3}, {"settings","ptr"}, {"handler","array_ptr","Handler"},
+        {"metaSound","array_ptr","MetaSound"}, {"scriptRef","array_ptr","ScriptRef"},
+        {"triggerKey","array_ptr","TriggerKey"}, {"property","array_ptr","SoundProperty"}};
+    if (type == "Handler") return {{"name","qword"}, {"flags","dword"}, {"byteCode","array_ptr","byte"}};
+    if (type == "TriggerKey") return {{"name","qword"}, {"triggerMarker","array_ptr","TriggerMarker"}};
+    if (type == "TriggerMarker") return {{"cue","qword"}, {"end","qword"}, {"time","float"}, {"type","byte"}};
+    if (type == "SoundProperty") return {{"name","qword"}, {"tokenValue","qword"}, {"floatValue","float"}};
+    if (type == "MetaSound") return {{"category","qword"}, {"endCue","qword"}, {"name","qword"},
+        {"other","qword",{},2}, {"dsp","array_ptr"}, {"attenuation","ptr"},
         {"fileName","array_ptr","SoundFile"}, {"parameters","byte",{},254}};
     if (type == "SoundFile") return {{"condition","qword"}, {"language","qword"}, {"volume","float"},
         {"weight","float"}, {"fileName","filename"}, {"flags","byte4"}};

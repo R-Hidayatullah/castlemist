@@ -9,6 +9,7 @@
 #include "test_framework.h"
 
 #include "internal.h"
+#include "sound_script.h"
 #include "castlemist/extract/dye.h"
 
 #include <cstring>
@@ -181,6 +182,80 @@ CM_TEST(amsp, versioned_32bit_layout_resolves_sample_and_script) {
 CM_TEST(amsp, rejects_anything_that_is_not_an_amsp_packfile) {
     CHECK(parse_amsp_sound_ids({}).empty());
     CHECK(parse_amsp_sound_ids(packfile("ASND", "ASND")).empty());
+}
+
+CM_TEST(amsp, playback_intervals_include_start_and_loop_but_skip_pauses_and_seeks) {
+    const std::vector<ModelSoundEvent> events{{0,1},{.2f,2},{.2f,3},{.9f,4}};
+    auto play = [&](float from, float to, bool start = false) {
+        std::vector<uint64_t> fired;
+        castlemist::model::visit_events(events, from, to, start,
+            [&](auto e) { fired.push_back(e.cue); });
+        return fired;
+    };
+    CHECK(play(0,0,true) == std::vector<uint64_t>{1});
+    CHECK(play(0,.2f) == std::vector<uint64_t>({2,3}));
+    CHECK(play(.2f,.2f).empty());
+    CHECK(play(.8f,.1f) == std::vector<uint64_t>({4,1}));
+    CHECK(play(.1f,.89f) == std::vector<uint64_t>({2,3}));
+    CHECK(play(.5f,.7f,true).empty());
+    CHECK(play(.9f,.95f).empty());
+}
+
+CM_TEST(amsp, foot_contacts_coalesce_variants_and_cross_the_stride_boundary) {
+    castlemist::model::FootContacts foot;
+    for (float value : {.78f, .74f, .25f, -.1f, 2.f, 1.f, .99f}) foot.add(value);
+    foot.finish();
+    CHECK(foot.phases == std::vector<float>({0, .25f, .74f}));
+    CHECK(foot.crossed(.98f,.02f));
+    CHECK_FALSE(foot.crossed(.74f,.8f));
+    CHECK(foot.crossed(.02f,.25f));
+}
+
+CM_TEST(amsp, resolves_named_handlers_and_variations_without_running_script_code) {
+    auto d = packfile("AMSP", "AMSP", 700);
+    d[2] = 5; d[20] = 33;
+    auto put = [&](size_t pos, auto value) { std::memcpy(&d[pos], &value, sizeof(value)); };
+    auto rows = [&](size_t pos, int count, int first) {
+        put(pos, count);
+        put(pos+4, int64_t(first)-int64_t(pos+4));
+    };
+    rows(72,1,160); put(176, uint64_t(100)); // sample name
+    rows(220,2,490);
+    put(514,int64_t(590-514)); put(550,int64_t(594-550));
+    d[590]=1; d[591]=1; d[593]=1;
+    d[594]=2; d[595]=1; d[597]=1;
+    rows(96,1,600); put(600,uint64_t(200)); // clip token
+    rows(608,2,620);
+    put(620,uint64_t(300)); put(636,.25f);
+    put(641,uint64_t(100)); put(657,0.f);
+    rows(60,1,665); put(665,uint64_t(300));
+    rows(677,13,690);
+    d[690]=4; d[691]=2; put(692,uint64_t(100)); d[700]=0x12; d[701]=14;
+    SoundScript script;
+    CHECK(parse_amsp_sound_ids(d,nullptr,nullptr,&script) == std::vector<uint32_t>({2,3}));
+    CHECK_EQ(script.resolve(300),100u);
+    CHECK_EQ(script.resolve(400),0u);
+    ModelPreview m;
+    m.animClips.resize(2);
+    for (auto& clip : m.animClips) clip.duration = .5f;
+    m.soundTracks = {{201,{},{}},{200,{},{}}};
+    Gw2Dat dat;
+    dat.mft_file_id_data_list = {{2,1},{3,2}};
+    script.bind(m,dat);
+    CHECK(m.soundTracks[0].events.empty());
+    const auto& events = m.soundTracks[1].events;
+    CHECK_EQ(events.size(),2u);
+    CHECK_EQ(events[0].seconds,0.f);
+    CHECK_EQ(events[1].seconds,.25f);
+    CHECK_EQ(events[1].cue,100u);
+    CHECK(m.soundVariants.at(100) == std::vector<uint32_t>({2,3}));
+    // A non-play opcode and an unsupported marker type are both silent.
+    d[701]=6; d[661]=2;
+    SoundScript unknown;
+    parse_amsp_sound_ids(d,nullptr,nullptr,&unknown);
+    unknown.bind(m,dat);
+    CHECK(m.soundVariants.empty());
+    CHECK(events.empty());
 }
 
 CM_TEST(cntc, rejects_anything_that_is_not_a_cntc_packfile) {

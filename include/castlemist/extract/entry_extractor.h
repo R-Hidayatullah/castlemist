@@ -24,6 +24,8 @@
 namespace castlemist::extract {
 /// Sequence tokens from the archive's emote timing table, for matching decoded clips.
 std::vector<uint64_t> emote_tokens(Gw2Dat& dat);
+/// Bind the separate script on a skin record to its previewed model.
+void apply_skin_sounds(Gw2Dat& dat, ModelPreview& model, uint32_t script);
 }
 
 /// @addtogroup extract

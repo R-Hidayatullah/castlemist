@@ -382,6 +382,7 @@ CM_TEST(dat, resolves_weapon_skin_links_through_shared_file_refs) {
         const auto& refs = cmap::resolve_all(cmap::content_type_for_header(decoded.header), decoded.primary_id);
         CHECK(!refs.empty());
         CHECK_EQ(refs.front(), ex.model);
+        if (ex.skin == 10702) CHECK(cmap::skin_assets_for_model(ex.model) == refs);
         CHECK(std::find(refs.begin(), refs.end(), ex.icon) != refs.end());
         auto entry = extract_base(get_by_base_id(dat, ex.model));
         CHECK(entry.kind == PreviewKind::Model);
@@ -489,6 +490,7 @@ CM_TEST(dat, recognises_a_cntc_content_datastore) {
             CHECK_EQ(o.name_text_id, 998570u);
             CHECK_EQ(o.icon_file_id, 2596930u);
             CHECK_EQ(o.model_file_id, 2596928u);
+            CHECK_EQ(o.sound_file_id, 2596929u);
             CHECK(o.additional_model_file_ids ==
                   std::vector<uint32_t>({2596931, 2596932, 2596933, 2596934, 2596935}));
         }
@@ -832,6 +834,78 @@ CM_TEST(dat, model_sounds_follow_the_linked_script) {
     CHECK(std::find(ids.begin(), ids.end(), 24042u) != ids.end());
     auto sound = extract_base(get_by_base_id(shared_dat(), 24042));
     CHECK(!sound.audio_clips.empty());
+    if (!get_by_base_id(shared_dat(), 24009) || !get_by_base_id(shared_dat(), 9235) ||
+        !get_by_base_id(shared_dat(), 13211)) SKIP("shared sound banks unavailable");
+    const auto& m = *e.model;
+    CHECK_EQ(m.soundTracks.size(),m.animClips.size());
+    bool claw = false, hit = false;
+    for (size_t i = 0; i < m.soundTracks.size(); ++i) {
+        const auto& t = m.soundTracks[i];
+        if (t.token == castlemist::model::tokenizeBoneName("ugaclaw")) {
+            CHECK_EQ(m.animClipBank[i],24020u);
+            CHECK_EQ(t.events.size(),6u);
+            CHECK_NEAR(t.events[0].seconds,.137f,.001f);
+            CHECK_EQ(m.soundVariants.at(t.events[0].cue).front(),9160u);
+            CHECK_NEAR(t.events[1].seconds,.2f,.001f);
+            CHECK(m.soundVariants.at(t.events[1].cue) == std::vector<uint32_t>({24057,24058,24059}));
+            CHECK_NEAR(t.events.back().seconds,1.703f,.001f);
+            CHECK_EQ(m.soundVariants.at(t.events.back().cue).front(),12940u);
+            claw = true;
+        }
+        if (t.token == castlemist::model::tokenizeBoneName("ughhit")) {
+            CHECK_EQ(t.events.size(),1u);
+            CHECK_EQ(t.events.front().seconds,0.f);
+            CHECK_EQ(m.soundVariants.at(t.events.front().cue).front(),24045u);
+            hit = true;
+        }
+    }
+    CHECK(claw && hit);
+}
+
+CM_TEST(dat, model_sounds_skin_draw_and_stow_have_distinct_variations) {
+    if (!ensure_template()) SKIP("missing template");
+    auto& dat = shared_dat();
+    if (!get_by_base_id(dat,2596929)) SKIP("missing skin script");
+    auto e = extract_base(get_by_base_id(dat,2596928));
+    CHECK(e.model);
+    castlemist::extract::apply_skin_sounds(dat,*e.model,2596929);
+    CHECK_EQ(e.model->soundFiles.size(),10u);
+    int matched = 0;
+    for (const auto& track : e.model->soundTracks) {
+        if (track.events.empty()) continue;
+        CHECK_EQ(track.events.size(),1u);
+        CHECK_EQ(track.events[0].seconds,0.f);
+        const auto& samples = e.model->soundVariants.at(track.events[0].cue);
+        CHECK_EQ(samples.size(),5u);
+        if (track.token == castlemist::model::tokenizeBoneName("DrawingA")) {
+            CHECK_EQ(samples.front(),2593566u);
+        } else {
+            CHECK_EQ(track.token,castlemist::model::tokenizeBoneName("StowingA"));
+            CHECK_EQ(samples.front(),2593571u);
+        }
+        CHECK(!load_audio_source(dat,samples.front()).empty());
+        ++matched;
+    }
+    CHECK_EQ(matched,2);
+}
+
+CM_TEST(dat, model_sounds_foot_contacts_are_normalized) {
+    if (!ensure_template()) SKIP("missing template");
+    auto& dat = shared_dat();
+    if (!get_by_base_id(dat,17452) || !get_by_base_id(dat,13211)) SKIP("missing movement banks");
+    auto e = extract_base(get_by_base_id(dat,17582));
+    CHECK(e.model);
+    for (size_t i = 0; i < e.model->soundTracks.size(); ++i) {
+        const auto& track = e.model->soundTracks[i];
+        if (track.token != castlemist::model::tokenizeBoneName("qgmrun    f")) continue;
+        CHECK_EQ(track.events.size(),2u);
+        const auto duration = e.model->animClips[i].duration;
+        CHECK_NEAR(track.events[0].seconds, duration*5.f/12,.001f);
+        CHECK_NEAR(track.events[1].seconds, duration*11.f/12,.001f);
+        CHECK_EQ(e.model->soundVariants.at(track.events[0].cue).front(),11813u);
+        return;
+    }
+    CHECK(false);
 }
 
 CM_TEST(dat, model_materials_can_use_standalone_dds_textures) {

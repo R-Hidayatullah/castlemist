@@ -145,6 +145,7 @@ std::vector<ContentObject> parse_cntc_objects(const std::vector<uint8_t>& d, siz
         auto resolve = [&](uint32_t i) { return i < table.size() ? table[i] : 0u; };
         if (rec.icon_index) obj.icon_file_id = resolve(*rec.icon_index);
         if (rec.model_index) obj.model_file_id = resolve(*rec.model_index);
+        if (rec.sound_index) obj.sound_file_id = resolve(*rec.sound_index);
         std::unordered_set<uint32_t> seen;
         for (uint32_t i : rec.additional_model_indices) {
             auto file = resolve(i);

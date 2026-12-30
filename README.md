@@ -360,14 +360,30 @@ then a start and a model in the CNTC-style preview. See the
 
 ## Model sound and emotes
 
-On the **Preview** toolbar, open **Sound off** and choose a file ID to loop
-that sample. Use **Volume** or select **Sound off** again to stop. This
-control works independently of **Effects**. Try model **file ID 24071**
-with sound **24042**. **No sound script** means the model and its resolved
-rig have no direct link. **No resolved cues** means the linked script
-produced no available files. The viewer follows samples and shared scripts
-using the AMSP chunk version. It does not execute sound handlers for
-footsteps, attacks or emote events.
+In **Preview**, choose an animation marked **[S]** and press **Play**.
+**Anim sound** starts enabled for models with timed cues. Try **file ID
+24071** and `ugaclaw` for a swing, a vocalization and four footfalls.
+Each cue plays once at its marker and cycles through available variations
+on subsequent triggers. Pause, change clips or switch off **Anim sound**
+to stop those sounds. Speed changes when markers fire, preserving sample pitch.
+
+Use **Loop off** to select a file ID for continuous playback, such as
+**24042** on that same model. Choose **Loop off** again to stop it.
+This loop continues while the animation is paused. **Volume** controls
+both types of sound. **Effects** controls visuals independently.
+
+The viewer matches animation tokens to markers in the model's sound
+script and its shared scripts. A skin can supply a separate script.
+For example, open skin **10702** in the content browser and select
+`DrawingA` or `StowingA`. Opening the weapon model on its own also works
+when its skin can be identified from the cached content map.
+**No sound script** means there is no linked script. **No resolved cues**
+means the linked script yielded no available samples.
+
+Some rigs provide foot contacts without a sound script. The preview uses
+grass footsteps for those markers. Terrain, creature size and weapon choices
+are approximations. Unrecognized handlers and clips with no matching markers
+stay silent. See [sound cue resolution](docs/research/filetypes.md#audio).
 
 On a rigged model choose **Emotes** to play a matching clip. For a created
 character, use **Editor tools > Emotes**. The menu matches the archive's

@@ -2,10 +2,12 @@
 
 See the [rendering comparison](aurenes-fang-rendering.md) for the blade
 and translucent meshes. The [audio controls](../../README.md#model-sound-and-emotes)
-can play resolved cues individually. Draw and stow events do not trigger
-automatic playback.
+can play resolved cues individually. With **Anim sound** enabled, the
+`DrawingA` and `StowingA` clips trigger their groups at time zero.
 
-The skin record links the weapon model and its sound package independently. A preview that opens only the main model misses the draw and stow sounds, even if it loads every material and texture.
+The skin record links the weapon model and its sound package independently.
+Preview the weapon through the skin record, or open its model with a cached
+content map that links it to this skin. The MODL alone has no sound link.
 
 ## From chat link to archive entries
 

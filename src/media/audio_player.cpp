@@ -188,11 +188,18 @@ void clear_cues() {
     cues.clear();
     if (!effect) device.reset();
 }
+void stop_cues() {
+    for (auto& [id, voice] : cues) {
+        voice->source->Stop();
+        voice->source->FlushSourceBuffers();
+    }
+}
 bool effect_playing() { return effect != nullptr; }
 int effect_volume() { return effectVolume; }
 void set_effect_volume(int percent) {
     effectVolume = std::clamp(percent, 0, 100);
     if (effect) effect->source->SetVolume(effectVolume / 100.0f);
+    for (auto& [id, voice] : cues) voice->source->SetVolume(effectVolume / 100.0f);
 }
 
 ClipInfo probe(const uint8_t* data, size_t size) {

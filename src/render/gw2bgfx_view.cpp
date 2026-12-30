@@ -569,6 +569,7 @@ struct State {
     /// Parallel to `clips`: 0 = the model's own ANIM chunk, else the fileId of
     /// the imported animation bank the clip came from.
     std::vector<uint32_t> clipBank;
+    std::vector<mdl::FootContacts> clipContacts;
     /// Track-name lookup for the selected clip; rebuilt on selection, not per
     /// frame (a 400-track rig would otherwise rehash every name every frame).
     std::unordered_map<std::string, int> trackByName;
@@ -685,6 +686,7 @@ void destroyDraws() {
     g.skel = mdl::Skeleton{};
     g.clips.clear();
     g.clipBank.clear();
+    g.clipContacts.clear();
     g.effectTime = 0;
     g.lastEffectTick = 0;
     g.trackByName.clear();
@@ -2119,6 +2121,7 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
         g.clips.push_back(std::move(clip));
         body->visibility.clips.push_back(c.visibility);
         g.clipBank.push_back(c.bankFileId);
+        g.clipContacts.push_back(c.contacts);
     }
 
     // Bounding sphere, for framing.

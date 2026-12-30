@@ -29,7 +29,7 @@ struct ContentRecord {
     uint32_t name_text_id = 0;
     // Only file fixups can populate these fields. Slot zero is valid even
     // when the shared table lives in another pack.
-    std::optional<uint32_t> icon_index, model_index;
+    std::optional<uint32_t> icon_index, model_index, sound_index;
     std::vector<uint32_t> additional_model_indices;
     // Opt-in snapshot fingerprint of serialized object bytes (file-index
     // fixups are zeroed; resolved File IDs are compared separately).

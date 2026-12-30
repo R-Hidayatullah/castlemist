@@ -175,6 +175,7 @@ ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strin
             rec.file_indices.push_back(slot);
             if (fields.icon && off == fields.icon) rec.icon_index = slot;
             if (fields.model && off == fields.model) rec.model_index = slot;
+            if (type == 66 && fields.model && off == 72) rec.sound_index = slot;
             if (off >= 224 && (off - 224) % 32 == 0 && (off - 224) / 32 < variants)
                 rec.additional_model_indices.push_back(slot);
             // A fixup takes precedence over a coincident integer field.

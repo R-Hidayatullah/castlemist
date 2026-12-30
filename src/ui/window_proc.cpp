@@ -352,7 +352,7 @@ LRESULT CALLBACK BgfxWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         PAINTSTRUCT ps;
         BeginPaint(hwnd, &ps);
         sync_bgfx_view();
-        castlemist::gw2bgfxview::render();
+        render_model_frame(true);
         EndPaint(hwnd, &ps);
         // The archive model's animation timer is independent of a new
         // character's clip, and of shaders that sample the Time uniform.
@@ -458,7 +458,7 @@ LRESULT CALLBACK ModelWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     case WM_PAINT: {
         PAINTSTRUCT ps;
         BeginPaint(hwnd, &ps);
-        castlemist::render::render();
+        render_model_frame(false);
         EndPaint(hwnd, &ps);
         // The first HUD update happens before the first GPU draw. Refresh after
         // rendering even when the camera stays still; zero was stale otherwise.
@@ -871,6 +871,10 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             SendMessageW(g_app->hwnd_model_speed, CB_SETITEMDATA, row, percent);
             if (percent == 100) SendMessageW(g_app->hwnd_model_speed, CB_SETCURSEL, row, 0);
         }
+        g_app->hwnd_anim_sound = CreateWindowExW(0, L"BUTTON", L"Anim sound",
+            WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(ID_ANIM_SOUND), g_hinstance, nullptr);
+        CheckDlgButton(hwnd, ID_ANIM_SOUND, BST_CHECKED);
         g_app->hwnd_model_sound = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL,
             0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(ID_MODEL_SOUND), g_hinstance, nullptr);
         g_app->hwnd_model_volume_label = CreateWindowExW(0, L"STATIC", L"Volume 35%", WS_CHILD,
@@ -1603,11 +1607,23 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                 relayout();
                 return 0;
             }
-            // Swap which surface is on screen. Nothing about the D3D11 renderer
-            // changes -- it keeps its model, its camera and its mode, so
-            // toggling back lands exactly where it was left.
+            // Transfer the visible pose and reset the incoming clock so
+            // time spent hidden doesn't trigger a burst of stale markers.
+            const bool previous = g_app->bgfx_view_active;
             g_app->bgfx_view_active =
                 SendMessageW(g_app->hwnd_mode_gw2bgfx, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            if (previous != g_app->bgfx_view_active && g_app->bgfx_model_loaded &&
+                target == GamePreviewTarget::ArchiveModel && gw2bgfxview::character_race() < 0 &&
+                render::current_animation() == gw2bgfxview::current_animation()) {
+                if (previous) {
+                    render::set_anim_time(model::clip_time(gw2bgfxview::anim_time(),
+                                          render::animation_duration(render::current_animation())));
+                    render::set_playing(render::is_playing());
+                } else {
+                    gw2bgfxview::set_anim_time(render::anim_time());
+                    gw2bgfxview::set_playing(render::is_playing());
+                }
+            }
             if (!g_app->bgfx_view_active) {
                 close_character_dialog();
                 if(gw2bgfxview::has_map()) {gw2bgfxview::clear_model();g_app->bgfx_model_loaded=false;}
@@ -1736,6 +1752,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                 if (row >= 0) castlemist::render::set_animation_speed(SendMessageW(speed, CB_GETITEMDATA, row, 0) / 100.0f);
             }
             return 0;
+        case ID_ANIM_SOUND:
+            if (!IsDlgButtonChecked(hwnd, ID_ANIM_SOUND)) snd::stop_cues();
+            return 0;
         case ID_MODEL_SOUND:
             if (HIWORD(wparam) == CBN_SELCHANGE) play_model_sound();
             return 0;
@@ -1779,6 +1798,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                 if (motion >= 0) select_model_animation(motion);
             }
             castlemist::render::set_playing(playing);
+            if (!playing) snd::stop_cues();
             if (castlemist::gw2bgfxview::character_race() < 0)
                 castlemist::gw2bgfxview::set_playing(playing);
             update_model_timer();

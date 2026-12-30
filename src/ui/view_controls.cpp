@@ -422,6 +422,8 @@ int choose_emote(HWND button, bool character) {
 
 void select_model_animation(int clip) {
     // Both views decode valid clips in file order. Combo item 0 is bind pose.
+    snd::clear_cues();
+    g_app->anim_sound_start = clip >= 0;
     render::set_animation(clip);
     if (gw2bgfxview::character_race() < 0) gw2bgfxview::set_animation(clip);
     SendMessageW(g_app->hwnd_anim_combo, CB_SETCURSEL, clip + 1, 0);
@@ -454,7 +456,10 @@ void populate_animation_controls(const ModelPreview& model) {
         const char* nm = render::animation_name(i);
         MultiByteToWideChar(CP_UTF8, 0, (nm && *nm) ? nm : "clip", -1, name, 96);
         swprintf(item, 160, L"%ls  (%.2fs)", name, render::animation_duration(i));
-        SendMessageW(clips, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
+        std::wstring label = item;
+        if (size_t(i) < model.soundTracks.size() && !model.soundTracks[i].events.empty())
+            label = L"[S] " + label;
+        SendMessageW(clips, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
     }
     // Each variant points to a representative clip. Several clips can point
     // back to the same variant, and a zero item value means no static match.

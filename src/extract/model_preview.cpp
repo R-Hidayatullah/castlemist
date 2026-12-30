@@ -406,13 +406,15 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
 
     out->visibility.rest = model.restVisibility();
     out->soundScript = model.soundScript ? model.soundScript : extRig.soundScript;
-    if (!props && out->soundScript)
-        out->soundFiles = model_sound_files(dat, out->soundScript, tpl);
     for (const auto& c : model.anim.clips) {
         out->animationTokens.push_back(c.token);
         if (!c.rawGranny.empty()) {
             castlemist::granny::Anim clip = c.decode();
             if (clip.valid) {
+                if (!props) {
+                    const auto name = c.token ? c.token : model::tokenizeBoneName(clip.name);
+                    out->soundTracks.push_back({name, c.contacts.phases, {}});
+                }
                 out->animClips.push_back(std::move(clip));
                 out->visibility.clips.push_back(c.visibility);
                 out->animClipBank.push_back(c.bankFileId);
@@ -420,6 +422,7 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
         }
     }
 
+    if (!props) build_model_sounds(dat, *out, tpl);
     copy_effects(model.effects, *skel, *out);
 
     return out;

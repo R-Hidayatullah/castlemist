@@ -13,9 +13,33 @@ records they read. IDs below come from the archives used in the experiments.
 - `ABNK` contains a `BKCK` bank. The bank at 159071 yielded ten sounds.
   [NPC Browser](gw2-npc-browser.md) uses voice IDs to locate inline clips.
 - `AMSP` scripts reference samples by file ID. [audio_bank.cpp](../../src/extract/audio_bank.cpp)
-  follows versioned sample references and shared scripts. The preview caps
-  the list at 512 samples. You can loop an available cue manually. Animation
-  events do not trigger sound handlers.
+  follows versioned sample references and shared scripts. Model Preview
+  lists up to 512 files for manual looping. Timed markers can reach files
+  beyond that menu. The standalone script browser loads samples on selection.
+
+#### Timed model sounds
+
+The model's decoded clip token matches `triggerKey.name`. Each type-zero
+`triggerMarker` supplies a time in seconds and a cue token. A cue may
+name a `metaSound` group directly or reference a handler. Model-local
+groups override shared groups. The viewer cycles through available sample
+IDs per group. It does not reproduce the client's randomization or mix.
+
+For model 24071, bank 24020 contains the two-second `ugaclaw` clip.
+Script 24062 references 24009, which supplies its six markers. The
+`hswoosh03` marker occurs at 0.137 s and `hvoxattacks` at 0.200 s.
+The latter assigns a token to `nextguttural`. The local `voxattacks`
+group has files 24057 through 24059. Four small footfalls follow.
+[model_sounds.cpp](../../src/extract/model_sounds.cpp) maps common movement,
+fall and swing handlers to preview groups using the available size and
+foot type. Unknown branches, end conditions and delays are not simulated.
+
+ANIM `triggerTimes` and `triggerTokens` also contain normalized foot-down
+positions on some rigs. Bank 15941's forward run has contacts at 4/11 and
+10/11 of each stride. These provide a fallback for clips without AMSP keys.
+In Explore the same positions follow the primary clip's blended stride
+clock. The [movement notes](character-movement.md#sound-and-cloth) describe
+the remaining action approximations.
 
 ### Paged images
 

@@ -79,6 +79,17 @@ const std::vector<uint32_t>& resolve_all(uint32_t content_type, uint32_t id) {
     return it == g_map.end() ? g_empty : it->second;
 }
 
+const std::vector<uint32_t>& skin_assets_for_model(uint32_t file) {
+    const std::vector<uint32_t>* result = nullptr;
+    for (const auto& [id, assets] : g_map) {
+        if (uint32_t(id >> 32) != CONTENT_TYPE_SKIN ||
+            std::find(assets.begin(), assets.end(), file) == assets.end()) continue;
+        if (result && *result != assets) return g_empty;
+        result = &assets;
+    }
+    return result ? *result : g_empty;
+}
+
 uint32_t resolve(uint32_t content_type, uint32_t id) {
     const std::vector<uint32_t>& v = resolve_all(content_type, id);
     return v.empty() ? 0 : v.front();

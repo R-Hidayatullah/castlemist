@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 #include "castlemist/native/material_animation.h"
@@ -326,6 +327,17 @@ struct ClothPieceCPU {
     std::vector<ClothEdgeCPU> edges;    ///< `lod0Constraints`.
 };
 
+struct ModelSoundEvent {
+    float seconds;
+    uint64_t cue;
+};
+
+struct ModelSoundTrack {
+    uint64_t token = 0;
+    std::vector<float> contacts; ///< Normalized ANIM foot-down positions.
+    std::vector<ModelSoundEvent> events;
+};
+
 /// @brief Everything needed to render and describe one model.
 ///
 /// Produced entirely on a background thread; the renderer uploads it on the UI
@@ -334,6 +346,8 @@ struct ModelPreview {
     castlemist::model::VisibilityBank visibility;
     uint32_t soundScript = 0;
     std::vector<uint32_t> soundFiles;   ///< Playable file IDs from the linked sound script.
+    std::vector<ModelSoundTrack> soundTracks; ///< Same order as successfully decoded animClips.
+    std::unordered_map<uint64_t, std::vector<uint32_t>> soundVariants; ///< Used cues only.
     std::vector<ModelMeshCPU> meshes;         ///< Submeshes.
     std::vector<ModelMaterialCPU> materials;  ///< Materials, indexed by ModelMeshCPU::materialIndex.
     std::vector<ModelTextureCPU> textures;    ///< Deduped decoded textures.

@@ -264,6 +264,7 @@ constexpr UINT_PTR ID_AUDIO_SOURCE = 2160;
 constexpr UINT_PTR ID_REPORT_FIND = 2161;
 constexpr UINT_PTR ID_REPORT_OPEN = 2162;
 constexpr UINT_PTR ID_SCENE_TIMELINE = 2163;
+constexpr UINT_PTR ID_ANIM_SOUND = 2164;
 constexpr UINT_PTR ID_TEXT_WRAP = 2170, ID_TEXT_SMALLER = 2171, ID_TEXT_LARGER = 2172, ID_TEXT_OPTIONS = 2173;
 constexpr UINT_PTR ID_TEXT_FONT = 2174, ID_TEXT_NORMAL = 2175, ID_TEXT_RESET = 2176;
 constexpr UINT_PTR ID_TEXT_LEFT = 2177, ID_TEXT_CENTER = 2178, ID_TEXT_RIGHT = 2179;
@@ -442,6 +443,9 @@ struct AppState {
     HWND hwnd_emotes = nullptr;
     HWND hwnd_model_speed = nullptr;
     HWND hwnd_model_sound = nullptr;
+    HWND hwnd_anim_sound = nullptr;
+    bool anim_sound_start = false;
+    std::unordered_map<uint64_t, size_t> sound_variations;
     HWND hwnd_model_volume = nullptr;
     HWND hwnd_model_volume_label = nullptr;
     HWND hwnd_tex_fullres = nullptr;
@@ -642,6 +646,7 @@ size_t populate_strs_table(const std::vector<uint8_t>& bytes, long long base);
 void update_audio_info(int sel);
 void populate_model_sounds(const ModelPreview& model);
 void play_model_sound();
+void render_model_frame(bool bgfx);
 void update_model_timer();
 int choose_emote(HWND button, bool character);
 void update_audio_seek_ui(bool reset);
@@ -714,6 +719,7 @@ void on_struct_container_changed();       // preview.cpp -- combo selection -> j
 // ---- chat_link_dialog.cpp -- the &[base64] chat-link decoder popup
 void cl_do_decode();
 std::wstring cmap_cache_path();
+void resolve_weapon_sounds(ModelPreview& model, uint32_t base);
 uint32_t cl_content_id();
 void cl_show_resolved();
 void cl_open_fid(uint32_t fid);

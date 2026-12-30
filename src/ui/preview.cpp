@@ -334,6 +334,7 @@ void apply_extracted_entry(uint32_t mft_index, ExtractedEntry&& entry) {
         // archive read and a pile of GPU uploads for nothing.
         g_app->bgfx_model_loaded = false;
         if (g_app->current_entry.model) {
+            resolve_weapon_sounds(*g_app->current_entry.model, mft_index + 1);
             if (g_app->hwnd_character) {
                 bool mount = false;
                 for (const auto& material : g_app->current_entry.model->gameMaterials)
@@ -524,6 +525,8 @@ static void clear_entry_preview() {
     // the WM_APP_EXTRACT_DONE handler refills them once it's ready.
     stop_video(); // the Bink stream reads out of the buffer we're about to free
     snd::stop_effect();
+    snd::clear_cues();
+    g_app->sound_variations.clear();
     KillTimer(g_app->hwnd_main, TIMER_ANIM);
     close_character_dialog();
     if (gw2bgfxview::has_map()) {

@@ -46,6 +46,9 @@ size_t build(const std::string& dat_path, const std::vector<MftData>& cntc_entri
 /// The caller classifies each fileId (texture/model/audio) via the dat/index.
 const std::vector<uint32_t>& resolve_all(uint32_t content_type, uint32_t id);
 
+/// For a standalone weapon preview, only use an unambiguous skin record.
+const std::vector<uint32_t>& skin_assets_for_model(uint32_t file);
+
 /// The object's primary asset fileId (first reference).
 uint32_t resolve(uint32_t content_type, uint32_t id);
 inline uint32_t resolve_item(uint32_t item_id) { return resolve(CONTENT_TYPE_ITEM, item_id); }

@@ -217,8 +217,17 @@ void append_model_info(std::wstring& text, const ExtractedEntry& entry) {
         text += L"Sound script " + std::to_wstring(m.soundScript) + L"  (" +
                 std::to_wstring(m.soundFiles.size()) + L" linked cues)\r\n";
         text += m.soundFiles.empty() ? L"    No available samples resolved from this script.\r\n"
-                                     : L"    Select a cue in Sound off to loop it independently of the animation.\r\n";
+                                     : L"    Select a Loop file ID to repeat it independently of the animation.\r\n";
     } else text += L"No linked model sound script.\r\n";
+    if (!m.soundVariants.empty()) {
+        size_t clips = 0, cues = 0;
+        for (const auto& track : m.soundTracks) {
+            if (!track.events.empty()) ++clips;
+            cues += track.events.size();
+        }
+        text += L"Anim sound: " + std::to_wstring(cues) + L" timed cues in " +
+                std::to_wstring(clips) + L" clips marked [S].\r\n";
+    }
     if (m.hasAnimation) {
         std::wstring atypew(m.animationType.begin(), m.animationType.end());
         if (m.animationVersion >= 0)

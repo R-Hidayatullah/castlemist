@@ -30,7 +30,7 @@
 
 namespace castlemist::extract {
 
-std::vector<uint32_t> model_sound_files(Gw2Dat& dat, uint32_t script, const nlohmann::json& tpl);
+void build_model_sounds(Gw2Dat& dat, ModelPreview& model, const nlohmann::json& tpl);
 
 // ---------------------------------------------------------------- threading --
 
@@ -200,9 +200,11 @@ std::string composite_pimg(const PimgView& atlas, Gw2Dat& dat, ExtractedEntry& r
 /// @brief Collect the ASND fileIds an AMSP sound script references.
 ///
 /// AMSP holds no samples: its `metaSound` array names external ASND entries.
+struct SoundScript;
 std::vector<uint32_t> parse_amsp_sound_ids(const std::vector<uint8_t>& blob,
                                             const nlohmann::json* doc = nullptr,
-                                            std::vector<uint32_t>* refs = nullptr);
+                                            std::vector<uint32_t>* refs = nullptr,
+                                            SoundScript* script = nullptr);
 
 /// @brief Collect sound links from the script and any available shared scripts.
 /// @return false when the script references nothing loadable.

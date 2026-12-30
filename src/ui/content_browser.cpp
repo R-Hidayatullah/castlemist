@@ -95,6 +95,14 @@ void load_content_asset_fid(uint32_t fid) {
             g_app->content_sub = extract_entry_tiled(g_app->data_gw2, base - 1);
             g_app->content_sub_mft_index = base - 1;
             g_app->content_sub_loaded = true;
+            const auto& objects = g_app->current_entry.content_objects;
+            const int selected = g_app->content_obj_sel;
+            if (g_app->content_sub.model && selected >= 0 && size_t(selected) < objects.size()) {
+                const auto& obj = objects[selected];
+                const auto& extra = obj.additional_model_file_ids;
+                if (fid == obj.model_file_id || std::find(extra.begin(),extra.end(),fid) != extra.end())
+                    extract::apply_skin_sounds(g_app->data_gw2, *g_app->content_sub.model, obj.sound_file_id);
+            }
             render_content_sub();
         } catch (const std::exception&) {
             SetWindowTextW(g_app->hwnd_text_preview, L"(failed to load this asset)");

@@ -163,8 +163,9 @@ Larger work that needs more reverse engineering.
       fields on types 146, 183, 199 and 256.
 
 **Sound and cinematics**
-- [ ] Resolve AMSP sound handler IDs and synchronize cues with animation
-      events. Direct samples already support manual playback.
+- [x] Synchronize supported AMSP cues and ANIM foot contacts with model playback.
+- [ ] Extend [AMSP handler coverage](docs/research/filetypes.md#audio) to
+      conditional branches, sustained sounds, stop markers and material-specific mixes.
 - [ ] Localized subtitles for in-engine cinematics with no inline text
 - [ ] Match an inline voice clip to the correct speaker and playback time in a scene.
 

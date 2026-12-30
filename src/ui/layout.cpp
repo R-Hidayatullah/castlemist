@@ -201,12 +201,19 @@ void layout_children(int client_w, int client_h) {
     ShowWindow(g_app->hwnd_part_list, show_parts ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_reset_parts, show_parts ? SW_SHOW : SW_HIDE);
     const bool modelControls = show_model && !show_map;
-    const bool soundAvailable = modelControls && se.model && !se.model->soundFiles.empty();
+    const bool timedSound = show_anim && se.model && !se.model->soundVariants.empty();
+    const bool manualSound = modelControls && se.model && !se.model->soundFiles.empty();
+    const bool soundAvailable = timedSound || manualSound;
     ShowWindow(g_app->hwnd_model_speed, (modelControls || character) ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_app->hwnd_model_sound, modelControls ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_anim_sound, timedSound ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_model_sound, modelControls && (manualSound || !timedSound) ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_model_volume, soundAvailable ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_model_volume_label, soundAvailable ? SW_SHOW : SW_HIDE);
-    if (!soundAvailable && snd::effect_playing()) {
+    if (!timedSound && !g_app->sound_variations.empty()) {
+        snd::clear_cues();
+        g_app->sound_variations.clear();
+    }
+    if (!manualSound && snd::effect_playing()) {
         snd::stop_effect();
         SendMessageW(g_app->hwnd_model_sound, CB_SETCURSEL, 0, 0);
     }
@@ -429,6 +436,7 @@ void layout_children(int client_w, int client_h) {
                 if (show_anim) {
                     tb.push_back({g_app->hwnd_anim_combo, 150, comboH, 0});
                     tb.push_back({g_app->hwnd_anim_play, 56, kButtonH, 0});
+                    if (timedSound) tb.push_back({g_app->hwnd_anim_sound, 94, kButtonH, 0});
                     tb.push_back({g_app->hwnd_emotes, 68, kButtonH, 0});
                 }
                 tb.push_back({g_app->hwnd_tex_fullres, 90, kButtonH, 0});
@@ -440,7 +448,7 @@ void layout_children(int client_w, int client_h) {
                     tb.push_back({g_app->hwnd_tex_panel, 74, kButtonH, 0});
                 tb.push_back({g_app->hwnd_effects_toggle, 76, kButtonH, 0});
                 tb.push_back({g_app->hwnd_model_speed, 112, comboH, 0});
-                tb.push_back({g_app->hwnd_model_sound, 142, comboH, 0});
+                if (manualSound || !timedSound) tb.push_back({g_app->hwnd_model_sound, 142, comboH, 0});
                 if (soundAvailable) {
                     tb.push_back({g_app->hwnd_model_volume_label, 86, kButtonH, 3});
                     tb.push_back({g_app->hwnd_model_volume, 112, kButtonH, 0});
@@ -472,12 +480,12 @@ void layout_children(int client_w, int client_h) {
                 if (!g_app->hero_panel) {
                     MoveWindow(g_app->hwnd_model_bgfx, pane_x, surf_y, pane_w, surf_h, TRUE);
                     castlemist::gw2bgfxview::on_resize(pane_w, surf_h);
-                    castlemist::gw2bgfxview::render();
+                    render_model_frame(true);
                 }
             } else {
                 MoveWindow(g_app->hwnd_model, pane_x, surf_y, pane_w, surf_h, TRUE);
                 castlemist::render::on_resize(pane_w, surf_h);
-                castlemist::render::render();
+                render_model_frame(false);
             }
         } else if (show_audio) {
             // Audio: a Play/Stop row + a seek bar + "m:ss / m:ss" time readout above

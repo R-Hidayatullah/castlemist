@@ -37,6 +37,7 @@ struct ContentObject {
     uint32_t name_text_id = 0;       ///< Global txtm ID, independent of the local slug.
     uint32_t icon_file_id = 0;       ///< Resolved direct reference, zero if unavailable.
     uint32_t model_file_id = 0;      ///< Primary model, independent of file fixup order.
+    uint32_t sound_file_id = 0;      ///< Skin's companion sound script, when present.
     std::vector<uint32_t> additional_model_file_ids; ///< Other distinct skin models.
 
     /// @brief The object's identifier slug, e.g. `"vl8Av.4gynM"`.

@@ -129,7 +129,7 @@ float strideOrigin(int index, const std::unordered_map<std::string,int>& tracks)
 
 void animatePlayer(float dt, bool removed) {
     auto& scene = *g.movement;
-    const auto& p = scene.player;
+    auto& p = scene.player;
     const auto [index,side] = p.clips(scene.names);
     const auto* secondary = side >= 0 ? &g.clips[side] : nullptr;
     if (index != current_animation() || scene.sideClip != side) {
@@ -158,7 +158,17 @@ void animatePlayer(float dt, bool removed) {
         // have different durations. Measure the offsets once per rig/clip.
         float rate = 1/duration;
         if (secondary && secondary->duration > 0) rate = .5f*(rate+1/secondary->duration);
+        const float previous = scene.phase;
         scene.phase = mdl::clip_time(scene.phase+dt*rate*(stride ? p.strideRate() : 1.f),1.f);
+        // Use the primary leg pose's actual clock, including the phase shift
+        // used when blending strafes. Keep distance cadence for unmarked rigs.
+        if (stride && dt > 0 && !g.clipContacts[index].phases.empty() &&
+            (p.cue == MovementCue::Quiet || p.cue == MovementCue::Step)) {
+            const float offset = strideOrigin(index,g.trackByName);
+            const bool planted = g.clipContacts[index].crossed(mdl::clip_time(previous+offset,1.f),
+                                                               mdl::clip_time(scene.phase+offset,1.f));
+            p.cue = planted ? MovementCue::Step : MovementCue::Quiet;
+        }
         auto sampleTime = [&](int i, const auto& tracks) {
             const float offset = stride ? strideOrigin(i,tracks) : 0;
             return mdl::clip_time(scene.phase+offset,1.f)*animation_duration(i);

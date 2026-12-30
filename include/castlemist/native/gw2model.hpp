@@ -16,6 +16,7 @@
 #define GW2MODEL_HPP
 
 #include "model_visibility.h"
+#include "animation_events.h"
 #include "material_animation.h"
 #include "packfile_schema.hpp"
 #include "packfile_wire.hpp"
@@ -199,6 +200,7 @@ struct Skeleton {
 // future decoder can fill in the curves.
 struct AnimClip {
     Visibility visibility;
+    FootContacts contacts;
     uint64_t token = 0;               // token64 name hash of the clip
     float moveSpeed = 0;              // ModelAnimationData.moveSpeed (if present)
     // Raw serialized Granny animation blob (self-relative pointers unresolved)
@@ -2587,6 +2589,28 @@ private:
         nested("cloudAnim", "bone", "cloudTrackData", Binding::Kind::Cloud);
     }
 
+    void parseContacts(const std::string& type, size_t clip, FootContacts& contacts) const {
+        size_t t, k; json times, tokens;
+        if (!fieldOffset(type, "triggerTimes", t, times) || !fieldOffset(type, "triggerTokens", k, tokens) ||
+            times.value("element", json{}) != "float" || tokens.value("element", json{}) != "qword") return;
+        uint32_t count = 0, keys = 0;
+        const auto seconds = arrayAt(clip + t, count);
+        const auto names = arrayAt(clip + k, keys);
+        if (!seconds || !names || keys != count || count > 4096 ||
+            count > (n_ - seconds) / 4 || count > (n_ - names) / 8) return;
+        static const auto left = tokenizeBoneName("lfootdown"), right = tokenizeBoneName("rfootdown");
+        FootContacts other;
+        for (uint32_t i = 0; i < count; ++i) {
+            const auto token = rd64(names + 8*i);
+            if (token == left || token == right)
+                (token == left ? contacts : other).add(rdf(seconds + 4*i));
+        }
+        contacts.finish();
+        other.finish();
+        contacts.phases.insert(contacts.phases.end(), other.phases.begin(), other.phases.end());
+        std::sort(contacts.phases.begin(), contacts.phases.end());
+    }
+
     void parseAnim(Model& out) {
         std::string root; uint16_t ver = 0;
         size_t anim = findChunk("ANIM", &root, &ver);
@@ -2630,6 +2654,8 @@ private:
             if (!clipType.empty()) {
                 if (fieldOffset(clipType, "token", o, f)) c.token = rd64(clip + o);
                 if (fieldOffset(clipType, "moveSpeed", o, f)) c.moveSpeed = rdf(clip + o);
+                try { parseContacts(clipType, clip, c.contacts); }
+                catch (const std::exception&) { c.contacts = {}; }
                 if (fieldOffset(clipType, "visTrackData", o, f)) parseVisibility(clip + o, f, c.visibility);
                 try { parseVectorBindings(clipType, clip, c); }
                 catch (const std::exception&) { c.vectors.clear(); }

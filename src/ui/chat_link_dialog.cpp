@@ -4,6 +4,8 @@
 #include "detail/app_state.h"
 
 #include "castlemist/core/text.h"
+#include "castlemist/core/packfile.h"
+#include "castlemist/native/cmp_decompress_method0.hpp"
 
 #include <algorithm>
 #include <cwchar>
@@ -57,6 +59,34 @@ std::wstring cmap_cache_path() {
     size_t slash = p.find_last_of(L"\\/");
     if (slash != std::wstring::npos) p.resize(slash + 1);
     return p + L"content_map.bin";
+}
+
+// A standalone weapon has no parent cntc selection. Use an existing content
+// map only, and check the sibling's actual container against this archive.
+void resolve_weapon_sounds(ModelPreview& model, uint32_t base) {
+    if (model.soundScript || g_cmap_building || !g_app->dat_loaded) return;
+    if (std::none_of(model.animClips.begin(), model.animClips.end(), [](const auto& clip) {
+            return clip.name.starts_with("Drawing") || clip.name.starts_with("Stowing");
+        })) return;
+    if (!cmap::built() && !cmap::load(cmap_cache_path())) return;
+    auto& dat = g_app->data_gw2;
+    uint32_t script = 0;
+    for (auto modelFile : get_by_file_id(dat,base)) {
+        for (auto file : cmap::skin_assets_for_model(modelFile)) {
+            const auto id = get_by_base_id(dat,file);
+            if (!id || id == base || id > dat.mft_data_list.size()) continue;
+            auto entry = dat.mft_data_list[id-1];
+            entry.size = std::min<uint32_t>(entry.size, CHUNK_SIZE + 64);
+            try {
+                const auto bytes = read_entry_bytes(dat.file_info.file_path, entry);
+                const auto head = cmp::decode_archive_payload_with_policy(bytes, entry.extra_bytes(), 12);
+                if (!core::is_packfile(head,"AMSP")) continue;
+                if (script && script != file) return;
+                script = file;
+            } catch (const std::exception&) {}
+        }
+    }
+    extract::apply_skin_sounds(dat,model,script);
 }
 
 // After the content map is available, resolve the decoded link's id to its dat

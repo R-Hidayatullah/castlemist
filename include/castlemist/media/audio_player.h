@@ -34,6 +34,7 @@ int effect_volume();
 // One-shot effects share a device and can overlap the looping model cue.
 bool load_cue(uint32_t id, const uint8_t* data, size_t size);
 bool play_cue(uint32_t id);
+void stop_cues();
 void clear_cues();
 
 /// Stop playback and release the audio device.

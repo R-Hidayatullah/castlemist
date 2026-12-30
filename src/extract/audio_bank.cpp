@@ -3,12 +3,13 @@
 
 #include "internal.h"
 #include "asset_layout.h"
+#include "sound_script.h"
 #include "castlemist/format/struct_template.h"
 #include "castlemist/native/packfile_schema.hpp"
 #include "castlemist/core/packfile.h"
 
+#include <cmath>
 #include <cstring>
-#include <unordered_map>
 
 #include "castlemist/native/gw2_audio.hpp"
 
@@ -17,10 +18,68 @@
 
 namespace castlemist::extract {
 
+static void read_events(const asset::Record& root, SoundScript& script) {
+    if (root.has("triggerKey")) {
+        const auto keys = root.rows("triggerKey");
+        size_t budget = 65536;
+        for (size_t i = 0; i < keys.count && budget; ++i, --budget) {
+            const auto key = keys.record(i);
+            const auto name = key.token("name");
+            if (!name || script.markers.contains(name)) continue;
+            const auto markers = key.rows("triggerMarker");
+            auto& events = script.markers[name];
+            for (size_t j = 0; j < markers.count && budget > 1; ++j, --budget) {
+                const auto marker = markers.record(j);
+                if (marker.has("type") && marker.number("type") != 0) continue;
+                const float time = marker.real("time");
+                const auto cue = marker.token("cue");
+                if (cue && std::isfinite(time) && time >= 0) events.push_back({time, cue});
+            }
+        }
+    }
+    if (root.has("property")) {
+        const auto props = root.rows("property");
+        for (size_t i = 0; i < props.count && i < 4096; ++i) {
+            const auto p = props.record(i);
+            if (p.has("tokenValue")) script.properties.try_emplace(p.token("name"), p.token("tokenValue"));
+        }
+    }
+    if (!root.has("handler")) return;
+    const auto handlers = root.rows("handler");
+    size_t budget = 1024 * 1024;
+    const auto& chunk = root.chunk;
+    for (size_t i = 0; i < handlers.count && i < 16384; ++i) {
+        const auto h = handlers.record(i);
+        const auto name = h.token("name");
+        if (!name || script.handlers.contains(name)) continue;
+        auto& sample = script.handlers[name];
+        const auto code = h.rows("byteCode", "byte");
+        if (code.count > budget) continue;
+        budget -= code.count;
+        // Literal token (04 02 + u64) passed to a play operation, or
+        // assigned to nextguttural for the shared creature voice mixer.
+        // Do not play unrelated tokens used in conditions or stop calls.
+        const size_t end = code.first + code.count;
+        for (size_t p = code.first; p + 13 <= end; ++p) {
+            if (chunk.u8(p) != 4 || chunk.u8(p+1) != 2) continue;
+            const auto token = chunk.bytes().u64(p+2);
+            const bool play = chunk.u8(p+10) == 0x12 && chunk.u8(p+12) == 0 &&
+                              (chunk.u8(p+11) == 1 || chunk.u8(p+11) == 14);
+            const bool voice = p+23 <= end && chunk.u8(p+10) == 4 && chunk.u8(p+11) == 2 &&
+                chunk.bytes().u64(p+12) == model::tokenizeBoneName("nextguttural") &&
+                chunk.u8(p+20) == 0x12 && chunk.u8(p+21) == 6 && chunk.u8(p+22) == 0;
+            if (!play && !voice) continue;
+            if (sample && sample != token) { sample = 0; break; }
+            sample = token;
+        }
+    }
+}
+
 // The script owns links, not audio bytes. Use the chunk version and PF
 // pointer width for both the sample list and references to shared scripts.
 std::vector<uint32_t> parse_amsp_sound_ids(const std::vector<uint8_t>& bytes,
-                                            const nlohmann::json* doc, std::vector<uint32_t>* refs) {
+                                            const nlohmann::json* doc, std::vector<uint32_t>* refs,
+                                            SoundScript* script) {
     using namespace asset;
     core::PackfileHeader header;
     if (!core::is_packfile(bytes, "AMSP") || !core::read_header(bytes, header)) return {};
@@ -42,12 +101,18 @@ std::vector<uint32_t> parse_amsp_sound_ids(const std::vector<uint8_t>& bytes,
             size_t budget = 500000;
             for (size_t i = 0; i < sounds.count && budget; ++i) {
                 --budget;
-                const auto files = sounds.record(i).rows("fileName");
+                const auto sound = sounds.record(i);
+                const auto files = sound.rows("fileName");
+                const auto name = script && sound.has("name") ? sound.token("name") : 0;
+                std::vector<uint32_t> group;
                 for (size_t j = 0; j < files.count && budget; ++j, --budget) {
                     const auto id = files.record(j).file("fileName");
                     if (id && seen.insert(id).second) ids.push_back(id);
+                    if (name && id) group.push_back(id);
                 }
+                if (!group.empty()) script->samples.try_emplace(name, std::move(group));
             }
+            if (script) read_events(root, *script);
         }
     } catch (const InvalidChunk&) { return {}; }
       catch (const InvalidLayout&) { return {}; }
@@ -55,16 +120,23 @@ std::vector<uint32_t> parse_amsp_sound_ids(const std::vector<uint8_t>& bytes,
     return ids;
 }
 
-// Collect links only. A single model may reference hundreds of cues, and the
-// preview only needs to decode the one the user chooses. Scripts can refer to
-// shared banks (ScriptRefDataV31) or form cycles.
-std::vector<uint32_t> model_sound_files(Gw2Dat& dat, uint32_t script, const nlohmann::json& tpl) {
-    std::vector<uint32_t> pending{script}, sounds;
-    std::set<uint32_t> visited{script}, seen;
+// Collect links and timing. Decode sample bytes only at playback.
+// Scripts can refer to shared banks (ScriptRefDataV31) or form cycles.
+void build_model_sounds(Gw2Dat& dat, ModelPreview& model, const nlohmann::json& tpl) {
+    const bool contacts = std::any_of(model.soundTracks.begin(), model.soundTracks.end(),
+                                     [](const auto& t) { return !t.contacts.empty(); });
+    if (!model.soundScript && !contacts) return;
+    SoundScript script;
+    std::vector<uint32_t> pending;
+    if (model.soundScript) pending.push_back(model.soundScript);
+    std::set<uint32_t> visited{model.soundScript}, seen;
+    auto& sounds = model.soundFiles;
     auto add = [&](uint32_t id) {
-        if (id && get_by_base_id(dat, id) && seen.insert(id).second) sounds.push_back(id);
+        if (sounds.size() < 512 && id && get_by_base_id(dat, id) && seen.insert(id).second) sounds.push_back(id);
     };
-    for (size_t i = 0; i < pending.size() && sounds.size() < 512; ++i) {
+    // Only the manual menu is capped. A shared movement/weapon bank can
+    // contain thousands of files before the one a later marker needs.
+    for (size_t i = 0; i < pending.size(); ++i) {
         auto base = get_by_base_id(dat, pending[i]);
         if (!base || base > dat.mft_data_list.size()) continue;
         try {
@@ -75,15 +147,29 @@ std::vector<uint32_t> model_sound_files(Gw2Dat& dat, uint32_t script, const nloh
                 continue;
             }
             std::vector<uint32_t> refs;
-            for (auto id : parse_amsp_sound_ids(bytes, &tpl, &refs)) {
-                add(id);
-                if (sounds.size() == 512) break;
-            }
+            for (auto id : parse_amsp_sound_ids(bytes, &tpl, &refs, &script)) add(id);
             for (auto id : refs)
                 if (pending.size() < 16 && visited.insert(id).second) pending.push_back(id);
         } catch (const std::exception&) { /* optional script unavailable */ }
     }
-    return sounds;
+    // Playable rigs often carry foot contacts without any sound script.
+    // The shared footstep bank supplies their neutral grass preview.
+    if (contacts && !visited.contains(13211)) {
+        const auto base = get_by_base_id(dat, 13211);
+        if (base && base <= dat.mft_data_list.size()) {
+            try { parse_amsp_sound_ids(decompress_by_index(dat, base-1), &tpl, nullptr, &script); }
+            catch (const std::exception&) { /* Optional bank missing. */ }
+        }
+    }
+    script.bind(model, dat);
+}
+
+void apply_skin_sounds(Gw2Dat& dat, ModelPreview& model, uint32_t script) {
+    if (!script || model.soundScript || !get_by_base_id(dat, script)) return;
+    if (auto doc = tpl::get_or_auto_load()) {
+        model.soundScript = script;
+        build_model_sounds(dat, model, *doc);
+    }
 }
 
 bool build_amsp_audio(const std::vector<uint8_t>& amsp, const std::string& dat_path, ExtractedEntry& result) {

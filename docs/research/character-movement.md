@@ -161,8 +161,11 @@ The tested mount and rider MODLs reported zero soundScript IDs.
 Explore maps local events to short ASND variants from the movement
 AMSP 13211 and weapon AMSP 9235. Examples include grass toe contacts
 11813 and 12052, water entry 10051, wing flap 12751 and sword swing
-618548. XAudio2 plays each as a one-shot on a cached voice. The
-mapping approximates the timing and does not interpret AMSP handlers.
+618548. XAudio2 plays each as a one-shot on a cached voice. On foot,
+Explore uses ANIM foot-down markers on the primary leg pose when available,
+including its stride phase offset. Other strides use distance. The remaining
+actions use approximate timing. [Model Preview](filetypes.md#audio) also
+supports direct AMSP markers and selected handlers.
 
 The bgfx renderer previously rebuilt the rest surface of a direct
 cloth mesh only once. In Explore, a dynamic buffer receives simulated

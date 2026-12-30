@@ -4,10 +4,13 @@
 #include "detail/app_state.h"
 
 #include "castlemist/core/text.h"
+#include "castlemist/native/animation_events.h"
+#include "castlemist/render/gw2bgfx_view.h"
 
 #include <algorithm>
 #include <cwchar>
 #include <cstdio>
+#include <utility>
 
 #include "castlemist/format/strs_view.h"
 #include "castlemist/format/strs_keys.h"
@@ -16,12 +19,14 @@ namespace castlemist::ui {
 
 void populate_model_sounds(const ModelPreview& model) {
     snd::stop_effect();
+    snd::clear_cues();
+    g_app->sound_variations.clear();
     auto combo = g_app->hwnd_model_sound;
     SendMessageW(combo, CB_RESETCONTENT, 0, 0);
     SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(
-        model.soundFiles.empty() ? (model.soundScript ? L"No resolved cues" : L"No sound script") : L"Sound off"));
+        model.soundFiles.empty() ? (model.soundScript ? L"No resolved cues" : L"No sound script") : L"Loop off"));
     for (auto file : model.soundFiles) {
-        auto name = L"Sound " + std::to_wstring(file);
+        auto name = L"Loop " + std::to_wstring(file);
         auto row = SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
         if (row >= 0) SendMessageW(combo, CB_SETITEMDATA, row, file);
     }
@@ -36,16 +41,47 @@ void play_model_sound() {
     if (row <= 0) return;
     auto file = uint32_t(SendMessageW(combo, CB_GETITEMDATA, row, 0));
     auto& dat = g_app->data_gw2;
-    auto base = get_by_base_id(dat, file);
-    try {
-        if (base && base <= dat.mft_data_list.size()) {
-            auto entry = extract_entry(dat, base - 1);
-            for (const auto& cue : entry.audio_clips)
-                if (snd::play_effect(cue.data.data(), cue.data.size())) return;
-        }
-    } catch (const std::exception&) { /* Show the same error for unreadable cues. */ }
+    for (const auto& cue : load_audio_source(dat, file))
+        if (snd::play_effect(cue.data.data(), cue.data.size())) return;
     SendMessageW(combo, CB_SETCURSEL, 0, 0);
     SetWindowTextW(g_app->hwnd_status_label, L"Could not play this model sound. Check the audio device or try another cue.");
+}
+
+static bool play_variant(uint32_t file) {
+    if (snd::play_cue(file)) return true;
+    for (const auto& clip : load_audio_source(g_app->data_gw2, file))
+        if (snd::load_cue(file, clip.data.data(), clip.data.size())) return snd::play_cue(file);
+    return false;
+}
+
+// Sample the visible renderer on either side of its real clock advance.
+// A timer tick alone doesn't imply a new pose, particularly in Game 1:1.
+void render_model_frame(bool bgfx) {
+    const auto time = bgfx ? gw2bgfxview::anim_time : render::anim_time;
+    const float before = time();
+    if (bgfx) gw2bgfxview::render();
+    else render::render();
+    if (!g_app || bgfx != g_app->bgfx_view_active || !render::is_playing() ||
+        g_app->character_preview || !IsWindowVisible(g_app->hwnd_anim_sound)) return;
+    const int index = render::current_animation();
+    const auto& entry = active_audio_entry();
+    if (!entry.model || index < 0 || size_t(index) >= entry.model->soundTracks.size() ||
+        (bgfx && (!gw2bgfxview::is_playing() || gw2bgfxview::current_animation() != index))) return;
+    const float duration = render::animation_duration(index);
+    if (!(duration > 0) || render::animation_speed() <= 0) return;
+    const bool starting = std::exchange(g_app->anim_sound_start, false);
+    if (!IsDlgButtonChecked(g_app->hwnd_main, ID_ANIM_SOUND)) return;
+    const auto& track = entry.model->soundTracks[index];
+    model::visit_events(track.events, model::clip_time(before, duration), model::clip_time(time(), duration),
+                        starting, [&](const ModelSoundEvent& event) {
+        const auto& files = entry.model->soundVariants.at(event.cue);
+        auto& next = g_app->sound_variations[event.cue];
+        for (size_t i = 0; i < files.size(); ++i) {
+            const auto file = files[next++ % files.size()];
+            if (play_variant(file)) return;
+        }
+        SetWindowTextW(g_app->hwnd_status_label, L"Could not play this animation sound.");
+    });
 }
 
 ExtractedEntry& active_audio_entry() {
