@@ -364,13 +364,12 @@ inline float g_anim_time = 0.0f;
 inline model::VisibilityBank g_visibility;
 inline model::MeshOverrides g_mesh_overrides;
 inline double g_effect_time = 0;
-inline float visibility_phase() {
+inline float visibility_time() {
     if (g_clip_index < 0 || size_t(g_clip_index) >= g_clips.size()) return 0;
-    auto duration = g_clips[g_clip_index].duration;
-    return duration > 0 ? std::fmod(g_anim_time, duration) / duration : 0;
+    return model::clip_time(g_anim_time, g_clips[g_clip_index].duration);
 }
 inline bool mesh_visible(const SubMesh& sub) {
-    return g_mesh_overrides.shown(sub.sourceIndex, sub.visBone, g_visibility.select(g_clip_index), visibility_phase());
+    return g_mesh_overrides.shown(sub.sourceIndex, sub.visBone, g_visibility.select(g_clip_index), visibility_time());
 }
 inline bool g_anim_playing = false;
 inline LARGE_INTEGER g_qpc_freq{}, g_qpc_last{};

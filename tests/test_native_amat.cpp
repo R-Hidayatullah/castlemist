@@ -15,6 +15,44 @@ using castlemist::model::amatRemapEffectToken;
 using castlemist::model::decodeToken23;
 using castlemist::model::kAmatDefaultEffectToken;
 
+CM_TEST(amat, material_scroll_uses_the_effect_clock_in_bind_pose_and_with_uv_keys) {
+    using namespace castlemist::model;
+    Material mat;
+    mat.scrolls = {{0, 0, -.2f}, {1, .05f, -.25f}};
+    MaterialFrame frame;
+    auto target = mat.animationTarget();
+    CHECK_EQ(frame.uniform(target, 0, "TexTransform0B", 2).value()[3], -.4f);
+    CHECK_EQ(frame.uniform(target, 0, "TexTransform1B", 2).value()[3], -.5f);
+    CHECK_EQ(frame.uniform(target, 0, "TexTransform1A", 2).value()[3], .1f);
+    CHECK_FALSE(frame.uniform(target, 0, "TexTransform2A", 2));
+    CHECK_FALSE(frame.uniform(target, 0, "Time", 2));
+    target.uv.push_back({17, 1});
+    castlemist::granny::Anim clip;
+    clip.vectors.push_back({{castlemist::granny::VectorBinding::Kind::UV, 17, 4,
+                             UINT32_MAX, UINT32_MAX, {.125f,0,0,0}}, {}});
+    frame.update(&clip, .1f);
+    CHECK_EQ(frame.uniform(target, 0, "TexTransform1B", 2).value()[3], -.375f);
+}
+
+CM_TEST(visibility, transitions_are_timed_in_seconds_and_restart_at_loop_boundaries) {
+    using namespace castlemist::model;
+    Visibility vis;
+    vis.tracks[1] = {0, .266667f, .500001f};
+    vis.tracks[2] = {2.96667f};
+    vis.tracks[3] = {0, 3.33333f};
+    CHECK_FALSE(vis.shown(1, .26f));
+    CHECK(vis.shown(1, .266667f));
+    CHECK_FALSE(vis.shown(1, .51f));
+    CHECK(vis.shown(2, 2.9f));
+    CHECK_FALSE(vis.shown(2, 3.f));
+    CHECK_FALSE(vis.shown(3, 3.f));
+    CHECK(vis.shown(3, 3.5f));
+    CHECK_FALSE(vis.shown(3, clip_time(7.3f, 7.16667f)));
+    CHECK(vis.shown(3, clip_time(-.1f, 7.16667f)));
+    CHECK(vis.settled().shown(3));
+    CHECK_FALSE(vis.settled().shown(1));
+}
+
 CM_TEST(amat, material_vectors_keep_magnitude_and_signed_values_at_both_pointer_widths) {
     using namespace castlemist::granny;
     for (int p : {4, 8}) {

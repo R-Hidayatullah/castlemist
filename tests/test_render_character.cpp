@@ -152,6 +152,38 @@ CM_TEST(model_textures, particles_follow_the_emitter_basis_and_animate_both_exte
     CHECK(stretched);
 }
 
+CM_TEST(model_textures, uniform_splash_scale_applies_to_size_and_growth) {
+    ModelPreview model;
+    model.clouds.resize(1);
+    model.clouds[0].emitterIndices = {0};
+    auto& e = model.emitters.emplace_back();
+    e.boneJoint = 0;
+    e.visBone = 42;
+    e.spawnShape = 1;
+    e.spawnPeriod = .01f;
+    e.scaleInitial[0][0] = 50;
+    e.scaleInitial[1][0] = 15;
+    e.scaleChange[0][0] = -30;
+    e.scaleChange[1][0] = 10;
+    castlemist::render::ParticleSystem fx;
+    fx.init(model);
+    castlemist::granny::PoseXform joint{{0,.2f,0, -.2f,0,0, 0,0,.2f}, {}};
+    fx.setPose({&joint, 1});
+    castlemist::model::Visibility vis;
+    vis.tracks[42] = {0, .13f, .67f};
+    fx.advance(.1f, 150, vis, .1f);
+    CHECK(fx.particles.empty());
+    fx.advance(.1f, 150, vis, .2f);
+    CHECK(!fx.particles.empty());
+    for (const auto& p : fx.particles) {
+        const auto s = fx.sprite(p);
+        CHECK_NEAR(2*s.sx, 10 - 6*p.age, 1e-5);
+        CHECK_NEAR(2*s.sy, 3 + 2*p.age, 1e-5);
+    }
+    fx.advance(.1f, 150, vis, .7f);
+    CHECK(fx.particles.empty());
+}
+
 CM_TEST(model_textures, local_bubbles_rise_in_scaled_joint_space) {
     ModelPreview model;
     model.clouds.resize(1);
@@ -301,6 +333,12 @@ struct HiddenWindow {
     }
 };
 
+struct FreezePlayback {
+    float speed = castlemist::render::animation_speed();
+    FreezePlayback() { castlemist::render::set_animation_speed(0); }
+    ~FreezePlayback() { castlemist::render::set_animation_speed(speed); }
+};
+
 std::vector<uint32_t> frame(const char* name) {
     view::render();
     view::request_frame();
@@ -435,7 +473,8 @@ CM_TEST(model_textures, prop_surfaces) {
     // branches and dock. Both preview paths should keep only detail meshes.
     struct Prop { uint32_t file; int meshes; };
     for (auto [file, meshes] : {Prop{3769964, 3}, {1011217, 4}, {73947, 2},
-                                {3637603, 3}, {2598334, 2}, {909434, 3}}) {
+                                {3637603, 3}, {2598334, 2}, {909434, 3},
+                                {1634390, 6}, {1790598, 2}, {712103, 1}, {92670, 1}, {729753, 2}}) {
         auto base = get_by_base_id(dat, file);
         if (!base) SKIP("prop model not present");
         CHECK(view::set_model(dat, base - 1, error));
@@ -449,6 +488,13 @@ CM_TEST(model_textures, prop_surfaces) {
         view::zoom(file == 909434 ? 0.64f : 0.75f);
         auto name = std::to_string(file);
         auto pixels = frame(name.c_str());
+        if (file == 712103 || file == 729753) {
+            CHECK(view::force_two_sided());
+            view::orbit(2.6f, .62f);
+            const auto both = frame((name + "Back").c_str());
+            view::set_force_two_sided(false);
+            CHECK(different(both, frame((name + "Culled").c_str())) > 500);
+        }
         if (file == 73947) {
             // Exclude the clear colour and the all-black vegetation failure.
             CHECK(std::count_if(pixels.begin(), pixels.end(), [&](uint32_t pixel) {
@@ -473,6 +519,50 @@ CM_TEST(model_textures, prop_surfaces) {
     }
 }
 
+CM_TEST(model_textures, scrolling_fire_glass_and_scaled_fountain) {
+    const char* path = std::getenv("GW2_TEST_BGFX_DAT");
+    if (!path || !view::available()) SKIP("set GW2_TEST_BGFX_DAT for D3D11 archive test");
+    Gw2Dat dat;
+    load_dat_file(dat, path);
+    std::string error;
+    if (auto tpl = std::getenv("GW2_TEST_TEMPLATE"))
+        CHECK(castlemist::tpl::load_from_file(tpl, error));
+    HiddenWindow window;
+    CHECK(window.hwnd && view::initialize(window.hwnd));
+    struct RestoreEffects {
+        bool saved = castlemist::render::show_effects();
+        ~RestoreEffects() { castlemist::render::set_show_effects(saved); }
+    } effects;
+    for (uint32_t file : {91494, 527448, 1377640}) {
+        const auto base = get_by_base_id(dat, file);
+        if (!base) SKIP("prop not present");
+        CHECK(view::set_model(dat, base - 1, error));
+        CHECK(view::uses_shader_time());
+        const auto name = std::to_string(file);
+        castlemist::render::set_show_effects(file == 1377640);
+        if (file == 1377640) {
+            FreezePlayback pause;
+            auto pixels = frame(name.c_str());
+            int white = 0;
+            for (auto pixel : pixels)
+                if ((pixel & 0xffffff) == 0xffffff) ++white;
+            CHECK(white < int(pixels.size()/100));
+            castlemist::render::set_show_effects(false);
+            CHECK(different(pixels, frame("fountainOff")) > 100);
+        } else if (file == 91494) {
+            // The cage itself scrolls even with particle clouds switched off.
+            auto pixels = frame(name.c_str());
+            Sleep(90);
+            CHECK(different(pixels, frame("cageLater")) > 500);
+        } else {
+            FreezePlayback pause;
+            auto pixels = frame(name.c_str());
+            view::set_base_draw_visible(2, false);
+            CHECK(different(pixels, frame("glassOff")) > 100);
+        }
+    }
+}
+
 CM_TEST(model_textures, mount_and_character_dyes) {
     const char* path = std::getenv("GW2_TEST_BGFX_DAT");
     const char* index = std::getenv("GW2_TEST_API_INDEX");
@@ -485,7 +575,8 @@ CM_TEST(model_textures, mount_and_character_dyes) {
     HiddenWindow window;
     CHECK(window.hwnd && view::initialize(window.hwnd));
     struct CloseIndex { ~CloseIndex() { castlemist::db::close(); } } close_index;
-    // Keep the Springer's moving wisps out of the reset comparison.
+    // Compare dye changes at the same UV offsets, without moving wisps.
+    FreezePlayback pause;
     struct RestoreEffects {
         bool on = castlemist::render::show_effects();
         ~RestoreEffects() { castlemist::render::set_show_effects(on); }

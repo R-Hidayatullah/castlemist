@@ -724,6 +724,38 @@ CM_TEST(dat, shader_variants_and_older_animation_bank) {
     CHECK(!model.anim.clips.front().rawGranny.empty());
 }
 
+CM_TEST(dat, brazier_shell_scroll_and_timed_transitions) {
+    if (!ensure_template()) SKIP("no gw2_packfile.json struct template");
+    auto& dat = shared_dat();
+    const auto base = get_by_base_id(dat, 91494);
+    if (!base) SKIP("brazier not present");
+    using namespace castlemist;
+    auto data = extract::decompress_by_index(dat, base - 1);
+    auto m = model::Extractor(data, *tpl::get()).extract();
+    const auto shell = m.materials.at(8).animationTarget();
+    model::MaterialFrame frame;
+    CHECK_NEAR(frame.uniform(shell, 0, "TexTransform0B", 2).value()[3], -.4f, 1e-5);
+    CHECK_NEAR(frame.uniform(shell, 0, "TexTransform1B", 2).value()[3], -.5f, 1e-5);
+    const auto fire = model::tokenizeBoneName("FireEmit01");
+    const auto cage = model::tokenizeBoneName("cageHalf");
+    CHECK(m.restVisibility().shown(fire));
+    int checked = 0;
+    for (const auto& c : m.anim.clips) {
+        if (c.token == model::tokenizeBoneName("On")) {
+            CHECK_FALSE(c.visibility.shown(fire, .12f));
+            CHECK(c.visibility.shown(fire, .14f));
+            ++checked;
+        }
+        if (c.token == model::tokenizeBoneName("Off")) {
+            CHECK_FALSE(c.visibility.shown(fire, .7f));
+            CHECK(c.visibility.shown(cage, 2.9f));
+            CHECK_FALSE(c.visibility.shown(cage, 3.f));
+            ++checked;
+        }
+    }
+    CHECK_EQ(checked, 2);
+}
+
 CM_TEST(dat, weapon_glow_uses_the_selected_clips_material_id_and_curve) {
     if (!ensure_template()) SKIP("no gw2_packfile.json struct template");
     auto& dat = shared_dat();

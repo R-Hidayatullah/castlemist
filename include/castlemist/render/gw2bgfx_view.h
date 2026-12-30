@@ -174,7 +174,7 @@ void reset_view();
 void set_rotation_trim(float x_deg, float y_deg, float z_deg);
 void rotation_trim(float out_deg[3]);
 
-/// @brief Override AMAT culling for inspecting sheet geometry. Off by default.
+/// @brief Override AMAT culling. Initially on for opaque, static standalone props.
 void set_force_two_sided(bool on);
 bool force_two_sided();
 

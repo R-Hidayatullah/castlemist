@@ -22,6 +22,8 @@ struct MaterialTarget {
     uint32_t index = 0, id = 0;
     struct UV { uint32_t id; uint8_t input; };
     std::vector<UV> uv;
+    struct Scroll { uint8_t input; float u, v; };
+    std::vector<Scroll> scrolls{};
 };
 
 // Sample each referenced vector once per clip time. Clear even on bind pose
@@ -70,8 +72,9 @@ public:
         return found == emitters.end() ? defaults : found->second;
     }
 
-    std::optional<Float4> uniform(const MaterialTarget& mat, uint32_t token, std::string_view name) const {
-        if (values.empty()) return {};
+    std::optional<Float4> uniform(const MaterialTarget& mat, uint32_t token, std::string_view name,
+                                  float effectTime = 0) const {
+        if (values.empty() && mat.scrolls.empty()) return {};
         if (token) {
             for (const auto& v : values) {
                 if (v.property != token) continue;
@@ -87,6 +90,16 @@ public:
         const int input = name[prefix.size()] - '0';
         if (input < 0 || input > 7 || (name.back() != 'A' && name.back() != 'B')) return {};
         const bool u = name.back() == 'A';
+        // MODL texTransforms scroll independently of the selected ANIM clip.
+        // Keep the signed offsets (some samplers clamp instead of wrapping).
+        float scroll = 0;
+        bool scrolling = false;
+        for (const auto& s : mat.scrolls) {
+            if (s.input != input) continue;
+            scroll = effectTime * (u ? s.u : s.v);
+            scrolling = true;
+            break;
+        }
         for (const auto& ref : mat.uv) {
             if (ref.input != input) continue;
             float transform[] = {0, 1, 1, 0, 0};
@@ -100,9 +113,10 @@ public:
             const auto [angle, su, sv, du, dv] = transform;
             const float c = std::cos(angle), s = std::sin(angle);
             // Rotate about the centre of the UV tile.
-            if (u) return Float4{c * su, -s * sv, 0, du + .5f * (1 - c + s)};
-            return Float4{s * su, c * sv, 0, dv + .5f * (1 - c - s)};
+            if (u) return Float4{c * su, -s * sv, 0, scroll + du + .5f * (1 - c + s)};
+            return Float4{s * su, c * sv, 0, scroll + dv + .5f * (1 - c - s)};
         }
+        if (scrolling) return u ? Float4{1,0,0,scroll} : Float4{0,1,0,scroll};
         return {};
     }
 };

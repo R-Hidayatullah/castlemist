@@ -159,8 +159,9 @@ struct Material {
     uint32_t sortLayer = 0;     // transparent/sort hint
     std::vector<MatTexture> textures;
     std::vector<MatConstant> constants;
+    std::vector<MaterialTarget::Scroll> scrolls;
     MaterialTarget animationTarget() const {
-        MaterialTarget result{index, materialId, {}};
+        MaterialTarget result{index, materialId, {}, scrolls};
         for (const auto& t : textures)
             if (t.uvAnimId && t.uvAnimId != UINT32_MAX) result.uv.push_back({t.uvAnimId, t.uvIndex});
         return result;
@@ -361,7 +362,7 @@ struct Model {
         for (const auto token : {tokenizeBoneName("On"), tokenizeBoneName("ZeroPose")})
             for (const auto& clip : anim.clips)
                 if (!clip.bankFileId && clip.token == token && !clip.visibility.tracks.empty())
-                    return clip.visibility;
+                    return token == tokenizeBoneName("On") ? clip.visibility.settled() : clip.visibility;
         // A shield at rest can have a separate combat shell and splash
         // emitters. Keep the stowed visibility until a clip is selected.
         for (const auto& bone : skeleton.bones)
@@ -1521,16 +1522,20 @@ private:
 
     // Baked distance meshes have their own LOD0 indices. GEOM uses flag 1
     // for e.g. the dock's LOD and foliage LODPlane, and 4 for LOD/LOD01
-    // replacements. Require the name too, ignoring only the numeric suffix.
+    // replacements. A generic mesh (e.g. "pasted") can instead carry the
+    // distance label on its material. Keep the flag check for all three.
     bool isLodProxy(const std::string& type, size_t start) {
         size_t off; json field;
         if (!fieldOffset(type, "flags", off, field) || !(rd32(start + off) & (1u | 4u))) return false;
-        for (const auto* name : {"meshName", "visBone"}) {
+        static const auto lod = tokenizeBoneName("lod");
+        static const auto plane = tokenizeBoneName("lodplane");
+        static const auto shader = tokenizeBoneName("lodshader");
+        for (const auto* name : {"meshName", "visBone", "materialName"}) {
             if (!fieldOffset(type, name, off, field)) continue;
-            const auto token = rd64(start + off) & 0x0fffffffffffffffull;
-            static const auto lod = tokenizeBoneName("lod");
-            static const auto plane = tokenizeBoneName("lodplane");
-            if (token == lod || token == plane) return true;
+            const auto raw = std::strcmp(name, "materialName") == 0
+                ? tokenizeBoneName(readCStr(follow(start + off))) : rd64(start + off);
+            const auto token = raw & 0x0fffffffffffffffull;
+            if (token == lod || token == plane || token == shader) return true;
         }
         return false;
     }
@@ -2080,6 +2085,30 @@ private:
                     mat.textures.push_back(mt);
                 }
             }
+            // Constant UV velocities, e.g. the two scrolling layers of shellFire.
+            // Animated scales, rotations, periodic motion and flipbooks are separate.
+            if (fieldOffset(matType, "texTransforms", off, fj) && fj.contains("element") &&
+                fj["element"].is_object()) {
+                const auto type = fj["element"].value("struct", "");
+                const int stride = typeSize(type);
+                uint32_t count = 0;
+                const auto base = arrayAt(matPtr + off, count);
+                size_t uv; json field;
+                if (base && base < n_ && stride > 0 && count <= 64 && count <= (n_ - base) / stride &&
+                    fieldOffset(type, "uvIndex", uv, field)) {
+                    for (uint32_t k = 0; k < count; ++k) {
+                        const auto pos = base + size_t(k) * stride;
+                        const auto input = rd8(pos + uv);
+                        float velocity[2]{}, frequency[2]{};
+                        rdFloat2(type, "scroll", pos, velocity);
+                        rdFloat2(type, "scrollFreq", pos, frequency);
+                        for (int axis = 0; axis < 2; ++axis)
+                            if (frequency[axis] != 0 || !std::isfinite(velocity[axis])) velocity[axis] = 0;
+                        if (input < 8 && (velocity[0] || velocity[1]))
+                            mat.scrolls.push_back({input, velocity[0], velocity[1]});
+                    }
+                }
+            }
             // constants[] -- tint/parameter float4 by token32 name
             if (fieldOffset(matType, "constants", off, fj)) {
                 uint32_t ccount = 0;
@@ -2494,8 +2523,14 @@ private:
             if (!token || !start || start >= n_ || !samples || samples > 65536 ||
                 samples > (n_ - start) / 4) continue;
             auto& values = visibility.tracks[token];
-            values.resize(samples);
-            for (size_t k = 0; k < samples; ++k) values[k] = rdf(start + k * 4);
+            values.clear();
+            values.reserve(samples);
+            for (size_t k = 0; k < samples; ++k) {
+                float t = rdf(start + k * 4);
+                if (std::isfinite(t) && t >= 0) values.push_back(t);
+            }
+            std::sort(values.begin(), values.end());
+            values.erase(std::unique(values.begin(), values.end()), values.end());
         }
     }
 

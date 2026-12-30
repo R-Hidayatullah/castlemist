@@ -87,14 +87,14 @@ void render_game(ID3D11Buffer* vbUse) {
     for (auto& g : g_game_mats) {
         if (!g.ok) continue;
         auto upload = [&](auto* buffer, const auto& uniforms, uint32_t size, const auto& constants) {
-            if (!frame.hasUniforms()) {
+            if (!frame.hasUniforms() && g.target.scrolls.empty()) {
                 game_update_cb(buffer, uniforms, size, g_game_vals, constants);
                 return;
             }
             overrides = constants;
             for (const auto& u : uniforms) {
                 if (u.type != 2 || u.vec4s != 1) continue;
-                if (auto value = frame.uniform(g.target, u.token, u.name)) {
+                if (auto value = frame.uniform(g.target, u.token, u.name, tf)) {
                     auto& ov = overrides.emplace_back();
                     ov.byteOff = u.byteOff;
                     std::copy_n(value->data(), 4, ov.value);

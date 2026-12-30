@@ -17,8 +17,7 @@ namespace castlemist::ui {
 
 // Pausing a clip must leave the independent particle and cloth clocks running.
 void update_model_timer() {
-    const bool active = render::is_playing() || render::cloth_enabled() ||
-                        (render::show_effects() && render::has_effects());
+    const bool active = render::is_playing() || render::cloth_enabled() || render::has_effects();
     if (active) SetTimer(g_app->hwnd_main, TIMER_ANIM, 16, nullptr);
     else KillTimer(g_app->hwnd_main, TIMER_ANIM);
 }
@@ -196,6 +195,7 @@ void set_model_mode(castlemist::render::RenderMode mode) {
             SendMessageW(g_app->hwnd_show_map, BM_SETCHECK, BST_CHECKED, 0);
     }
     castlemist::render::set_mode(mode);
+    update_model_timer();
     update_fly_timer();
     if (wasBgfx || wasFly != fly_view_active() || mode == render::RenderMode::MapFly)
         relayout();
@@ -317,8 +317,7 @@ std::vector<ModelVariant> model_variants(const ModelPreview& model) {
         for (const auto& [bone, uses] : groups) {
             const bool shown = vis.shown(bone);
             auto track = vis.tracks.find(bone);
-            if (track != vis.tracks.end() && std::any_of(track->second.begin(), track->second.end(),
-                    [shown](float key) { return (key >= 0.5f) != shown; })) {
+            if (track != vis.tracks.end() && !track->second.empty() && track->second.back() > 0) {
                 changing = true;
                 break;
             }
@@ -365,12 +364,12 @@ void refresh_part_checks() {
     const auto& vis = entry.model->visibility.select(clip);
     const float duration = render::animation_duration(clip);
     const float time = g_app->bgfx_view_active ? gw2bgfxview::anim_time() : render::anim_time();
-    const float phase = duration > 0 ? std::fmod(time, duration) / duration : 0;
+    const float seconds = castlemist::model::clip_time(time, duration);
     HWND list = g_app->hwnd_part_list;
     g_app->updating_parts = true;
     for (int i = 0; i < int(g_app->parts.size()); ++i) {
         const auto& part = g_app->parts[i];
-        bool shown = g_app->mesh_overrides.shown(part.meshes.front(), part.bone, vis, phase);
+        bool shown = g_app->mesh_overrides.shown(part.meshes.front(), part.bone, vis, seconds);
         if (ListView_GetCheckState(list, i) != shown) ListView_SetCheckState(list, i, shown);
     }
     g_app->updating_parts = false;

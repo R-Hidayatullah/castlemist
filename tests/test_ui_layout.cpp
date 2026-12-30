@@ -150,7 +150,7 @@ CM_TEST(model_parts, groups_materials_and_keeps_untagged_meshes_independent_with
 
 CM_TEST(model_parts, overrides_only_selected_meshes_and_preserves_animation) {
     castlemist::model::Visibility vis;
-    vis.tracks[17] = {0, 1};
+    vis.tracks[17] = {0, 0.5f};
     castlemist::model::MeshOverrides choices;
     choices.meshes = {{3, true}, {8, false}};
     CHECK(choices.shown(3, 17, vis));
@@ -178,7 +178,6 @@ CM_TEST(model_variants, groups_meshes_by_visible_parts_and_maps_clips_back_to_th
     auto& bank = model.visibility;
     bank.rest = hide({1, 3, 4});
     bank.clips = {bank.rest, bank.rest, hide({0, 1, 2, 3, 4}), hide({1, 2, 3}), hide({0, 3, 4}), hide({0, 2, 4})};
-    bank.clips[3].tracks[model.meshes[1].visBone] = {0, 0}; // repeated keys are still static
     model.animClips.resize(bank.clips.size());
     model.animClipBank.resize(bank.clips.size());
     const auto rows = model_variants(model);
@@ -231,6 +230,9 @@ CM_TEST(model_variants, ignores_imports_animated_visibility_and_effect_only_chan
     model.visibility.clips[2].tracks[3] = {0};
     model.animClips.resize(3);
     model.animClipBank = {123, 0, 0};
+    CHECK(model_variants(model).empty());
+    // A single delayed toggle is also an animation (e.g. the brazier's Off clip).
+    model.visibility.clips[1].tracks[2] = {2.96667f};
     CHECK(model_variants(model).empty());
 }
 

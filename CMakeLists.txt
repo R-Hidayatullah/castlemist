@@ -135,6 +135,11 @@ castlemist_add_layer(render DEPS castlemist::extract castlemist::sim
 if (CASTLEMIST_HAVE_BGFX)
     target_link_libraries(castlemist_render PRIVATE gw2bgfx_core)
     target_compile_definitions(castlemist_render PRIVATE CASTLEMIST_HAVE_BGFX=1)
+    # The archive, animation and renderer templates exceed the regular COFF
+    # section limit in unoptimised MinGW builds.
+    if (MINGW)
+        set_property(SOURCE src/render/gw2bgfx_view.cpp APPEND PROPERTY COMPILE_OPTIONS -Wa,-mbig-obj)
+    endif()
 
     # bgfx.cpp defines two __declspec(dllexport) globals -- NvOptimusEnablement
     # and AmdPowerXpressRequestHighPerformance, the driver hints that ask a

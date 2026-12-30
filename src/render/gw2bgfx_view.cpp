@@ -154,7 +154,8 @@ struct Vec4 {
 
 constexpr uint32_t kAssetSamplerFlags = BGFX_SAMPLER_MIN_ANISOTROPIC | BGFX_SAMPLER_MAG_ANISOTROPIC;
 constexpr bgfx::ViewId kOpaqueView = 0;
-constexpr bgfx::ViewId kPreviewView = 1;
+constexpr bgfx::ViewId kDepthView = 1;
+constexpr bgfx::ViewId kPreviewView = 2;
 
 /// Reset flags for the surface. Deliberately NOT `BGFX_RESET_VSYNC`.
 ///
@@ -288,6 +289,7 @@ struct Draw {
     bool particles = false;
     mdl::MaterialTarget target;
     bool samplesScene = false;
+    bool samplesDepth = false;
     uint32_t sortLayer = 0, sortOrder = 0;
     std::map<uint32_t, std::optional<Vec4>> matConsts;
     size_t meshIndex = 0;
@@ -364,7 +366,7 @@ struct Part {
     std::vector<granny::PoseBone> skinBinds;
     std::vector<granny::PoseXform> pose;
     granny::Anim clip;
-    float phase = 0;
+    float clipTime = 0;
     std::unordered_map<std::string, int> tracks;
     float world[16]{};
     int skipped = 0, missingTextures = 0;
@@ -458,6 +460,8 @@ struct State {
     bgfx::TextureHandle texCube = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle texFarDepth = BGFX_INVALID_HANDLE;
     bgfx::FrameBufferHandle opaqueScene = BGFX_INVALID_HANDLE;
+    bgfx::FrameBufferHandle sceneDepth = BGFX_INVALID_HANDLE;
+    detail::ScreenQuad depthPass;
     bool usesFarDepth = false;
     float encodedFarDepth = 0;
     /// bgfx dedupes uniforms by name internally, but the host still needs a
@@ -491,7 +495,7 @@ struct State {
     /// castlemist::render's g_dist, so zoom feels the same in both views.
     float distMul = 3.0f;
 
-    // The inspection override is opt-in. Otherwise keep each AMAT cull mode.
+    // Initially enabled for standalone static, opaque props.
     bool forceTwoSided = false;
 
     /// @name Animation
@@ -786,6 +790,7 @@ void shutdown() {
     destroyDraws();
     g.preview.release();
     g.paperDollBackground.release();
+    g.depthPass.release();
     for (auto& kv : g.uniforms)
         if (bgfx::isValid(kv.second)) bgfx::destroy(kv.second);
     g.uniforms.clear(); g.uniformCounts.clear();
@@ -793,7 +798,9 @@ void shutdown() {
     if (bgfx::isValid(g.texCube)) bgfx::destroy(g.texCube);
     if (bgfx::isValid(g.texFarDepth)) bgfx::destroy(g.texFarDepth);
     if (bgfx::isValid(g.opaqueScene)) bgfx::destroy(g.opaqueScene);
+    if (bgfx::isValid(g.sceneDepth)) bgfx::destroy(g.sceneDepth);
     g.opaqueScene = BGFX_INVALID_HANDLE;
+    g.sceneDepth = BGFX_INVALID_HANDLE;
     g.texWhite = BGFX_INVALID_HANDLE;
     g.texCube = BGFX_INVALID_HANDLE;
     g.texFarDepth = BGFX_INVALID_HANDLE;
@@ -1328,6 +1335,11 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                     const auto& s = *it;
                     if (s.stateIndex < pkg.samplerStates.size()) flags = pkg.samplerStates[s.stateIndex];
                     if (s.textureIndex < mat->textures.size()) {
+                        // setTexture replaces the texture's sampling flags. Keep
+                        // anisotropy on linear material maps at grazing angles.
+                        if (!(flags & (BGFX_SAMPLER_MIN_MASK | BGFX_SAMPLER_MAG_MASK | BGFX_SAMPLER_MIP_MASK |
+                                       BGFX_SAMPLER_COMPARE_MASK)))
+                            flags |= kAssetSamplerFlags;
                         const auto& tex = mat->textures[s.textureIndex];
                         uint32_t fileId = tex.fileId;
                         // ModelTextureData with a null filename can request a
@@ -1359,6 +1371,7 @@ bool buildDraws(Gw2Dat& dat, const nlohmann::json& tpl, const mdl::Model& model,
                                                                      BGFX_SAMPLER_POINT);
                             if (bgfx::isValid(g.texFarDepth)) {
                                 h = g.texFarDepth;
+                                d.samplesDepth = true;
                                 g.usesFarDepth = true;
                                 flags = BGFX_SAMPLER_POINT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
                             }
@@ -1511,7 +1524,8 @@ void orderDraws() {
         for (auto& d : part.draws) {
             g.ordered.emplace_back(&part, &d);
             g.hasParticles |= d.particles;
-            g.timeDependent |= std::any_of(d.vsU.begin(), d.vsU.end(), time) ||
+            g.timeDependent |= !d.target.scrolls.empty() ||
+                               std::any_of(d.vsU.begin(), d.vsU.end(), time) ||
                                std::any_of(d.psU.begin(), d.psU.end(), time);
         }
         g.skinnedDraws += part.skinned;
@@ -1524,7 +1538,7 @@ void orderDraws() {
         append(*part);
     }
     auto key = [](const Draw& d) {
-        const int pass = (d.state & BGFX_STATE_BLEND_MASK) ? 2 : d.samplesScene ? 1 : 0;
+        const int pass = (d.state & BGFX_STATE_BLEND_MASK) ? 2 : (d.samplesScene || d.samplesDepth) ? 1 : 0;
         return std::tuple{pass, d.sortLayer, d.sortOrder};
     };
     std::stable_sort(g.ordered.begin(), g.ordered.end(), [&](auto a, auto b) {
@@ -2086,6 +2100,13 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
     }
     g.body = std::move(body);
     g.race = race;
+    // Isolated props often have open bottoms, paper or leaf cards. Allow
+    // inspection from underneath without double-blending shells and glass.
+    g.forceTwoSided = race < 0 && root < 0 && g.clips.empty() && !g.body->skinned &&
+        std::all_of(g.body->draws.begin(), g.body->draws.end(), [](const Draw& d) {
+            return !d.particles && !d.samplesScene && !(d.state & BGFX_STATE_BLEND_MASK) &&
+                   (d.state & BGFX_STATE_WRITE_Z);
+        });
     orderDraws();
     int skipped = g.body->skipped;
     char buf[256];
@@ -2388,7 +2409,7 @@ const mdl::Visibility& activeVisibility(const Part& part) {
     return part.visibility.select(&part == g.body.get() ? g.clipIndex : -1);
 }
 
-void advanceParticles(Part& part, float dt, float phase) {
+void advanceParticles(Part& part, float dt, float clipTime) {
     if (part.effects.clouds.empty()) return;
     if (!render::show_effects()) {
         part.effects.particles.clear();
@@ -2396,7 +2417,7 @@ void advanceParticles(Part& part, float dt, float phase) {
     }
     part.effects.setPose(part.socket >= 0 ? part.pose : g.pose);
     const bool idle = &part == g.body.get() ? g.clipIndex < 0 : !part.clip.valid;
-    part.effects.advance(dt, g.radius, activeVisibility(part), phase, idle);
+    part.effects.advance(dt, g.radius, activeVisibility(part), clipTime, idle);
 }
 
 bool bindParticles(const render::ParticleSystem& fx, const Draw& draw, const float* world) {
@@ -2443,15 +2464,15 @@ bool bindParticles(const render::ParticleSystem& fx, const Draw& draw, const flo
     bgfx::setVertexBuffer(0, &buffer);
     return true;
 }
-// Slot 14 needs a snapshot that cannot include the glass itself. Both
-// attachments follow the backbuffer through resizes. Only the colour is read.
+// Refraction and soft particles read opaque colour and depth before any
+// translucent surfaces are drawn. Both attachments follow backbuffer resizes.
 bool prepareOpaqueScene() {
     if (!bgfx::isValid(g.opaqueScene)) {
         const bgfx::TextureHandle targets[] = {
             bgfx::createTexture2D(bgfx::BackbufferRatio::Equal, false, 1,
                                   bgfx::TextureFormat::BGRA8, BGFX_TEXTURE_RT),
             bgfx::createTexture2D(bgfx::BackbufferRatio::Equal, false, 1,
-                                  bgfx::TextureFormat::D24S8, BGFX_TEXTURE_RT_WRITE_ONLY)
+                                  bgfx::TextureFormat::D24S8, BGFX_TEXTURE_RT | BGFX_SAMPLER_POINT)
         };
         if (bgfx::isValid(targets[0]) && bgfx::isValid(targets[1]))
             g.opaqueScene = bgfx::createFrameBuffer(2, targets, true);
@@ -2465,6 +2486,24 @@ bool prepareOpaqueScene() {
     bgfx::setViewFrameBuffer(kOpaqueView, g.opaqueScene);
     bgfx::setViewRect(kOpaqueView, 0, 0, uint16_t(g.width), uint16_t(g.height));
     bgfx::touch(kOpaqueView);
+    g.paperDollBackground.draw(kOpaqueView);
+    return true;
+}
+
+// Slot 12 uses (clipZ + viewport width) / viewport height, which can exceed
+// one. Keep the one-pixel far plane as a fallback if the pass is unavailable.
+bool encodeSceneDepth(float nearZ, float farZ) {
+    if (!g.depthPass.prepare(true)) return false;
+    if (!bgfx::isValid(g.sceneDepth)) {
+        g.sceneDepth = bgfx::createFrameBuffer(bgfx::BackbufferRatio::Equal, bgfx::TextureFormat::R32F,
+                                               BGFX_TEXTURE_RT | BGFX_SAMPLER_POINT);
+        if (!bgfx::isValid(g.sceneDepth)) return false;
+    }
+    bgfx::setViewFrameBuffer(kDepthView, g.sceneDepth);
+    bgfx::setViewRect(kDepthView, 0, 0, uint16_t(g.width), uint16_t(g.height));
+    const float params[4] = {nearZ, farZ, float(g.width), float(g.height)};
+    bgfx::setUniform(g.depthPass.projection, params);
+    g.depthPass.submit(kDepthView, bgfx::getTexture(g.opaqueScene, 1));
     return true;
 }
 } // namespace
@@ -2578,7 +2617,7 @@ void render() {
     // ------------------------------------------------------------------
     const bool active = g.clipIndex >= 0 && g.clipIndex < int(g.clips.size());
     const bool posed = active && !g.poseBones.empty();
-    float phase = 0;
+    float clipTime = 0;
     if (active) {
         const castlemist::granny::Anim& clip = g.clips[g.clipIndex];
         if (g.playing) {
@@ -2589,14 +2628,9 @@ void render() {
         // Wrap rather than clamp, so a clip loops instead of freezing on its
         // last key. granny_anim.hpp's sampler replicates boundary knots and does
         // not loop by itself -- that is a playback decision, not a curve one.
-        float t = g.animTime;
-        if (clip.duration > 1e-6f) {
-            t = std::fmod(t, clip.duration);
-            if (t < 0.0f) t += clip.duration;
-            phase = t / clip.duration;
-        }
-        if (posed) granny::composePose(g.poseBones, &clip, t, g.pose, &g.trackByName, &g.faceFactors);
-        if (g.body) g.body->effects.frame.update(&clip, t);
+        clipTime = mdl::clip_time(g.animTime, clip.duration);
+        if (posed) granny::composePose(g.poseBones, &clip, clipTime, g.pose, &g.trackByName, &g.faceFactors);
+        if (g.body) g.body->effects.frame.update(&clip, clipTime);
     } else if (g.body) {
         g.body->effects.frame.update(nullptr, 0);
     }
@@ -2609,9 +2643,9 @@ void render() {
         const float* grip = p->grip < 0 ? nullptr : p->bones[p->grip].invWorld;
         if (p->clip.valid) {
             // The held item's visibility keys and skeleton use its own clip duration.
-            const float t = p->clip.duration > 0 ? std::fmod(posed ? g.animTime : time, p->clip.duration) : 0;
+            const float t = mdl::clip_time(posed ? g.animTime : time, p->clip.duration);
             p->effects.frame.update(&p->clip, t);
-            p->phase = p->clip.duration > 0 ? t / p->clip.duration : 0;
+            p->clipTime = t;
             granny::composePose(p->bones, &p->clip, t, p->pose, &p->tracks);
             if (p->grip >= 0) {
                 float animatedGrip[16];
@@ -2629,13 +2663,25 @@ void render() {
     }
 
     if (g.hasParticles) {
-        if (g.body) advanceParticles(*g.body, dt, phase);
-        for (auto& [slot, part] : g.parts) advanceParticles(*part, dt, part->phase);
+        if (g.body) advanceParticles(*g.body, dt, clipTime);
+        for (auto& [slot, part] : g.parts) advanceParticles(*part, dt, part->clipTime);
     }
     const bool inspect = !g.map && g.mode <= CharacterMode::Wireframe;
-    const bool captureScene = !g.map && !inspect && std::any_of(g.ordered.begin(), g.ordered.end(), [](const auto& pair) {
-        return pair.second->visible && pair.second->samplesScene;
-    }) && prepareOpaqueScene();
+    const auto visible = [&](Part* part, const Draw& d) {
+        if (!d.visible) return false;
+        if (d.particles) return render::show_effects() && !part->effects.particles.empty();
+        return part->overrides.shown(uint32_t(d.meshIndex), d.visBone, activeVisibility(*part),
+                                     part == g.body.get() ? clipTime : part->clipTime);
+    };
+    bool needsColor = false, needsDepth = false;
+    if (!g.map && !inspect) for (const auto& [part, draw] : g.ordered) {
+        if (!(draw->samplesScene || draw->samplesDepth) || !visible(part, *draw)) continue;
+        needsColor |= draw->samplesScene;
+        needsDepth |= draw->samplesDepth;
+    }
+    const bool captureScene = (needsColor || needsDepth) && prepareOpaqueScene();
+    const bool captureDepth = captureScene && needsDepth && encodeSceneDepth(zn, zf);
+    if (needsDepth) trace(" slot 12 %s\n", captureDepth ? "opaque scene depth" : "far plane fallback");
     // Keep the existing Game 1:1 draw path for both renderers. For a scene,
     // each submission carries its own transform and a distance-selected LOD.
     struct Submission { Part* part; Draw* draw; const float* world; float distance; float radius; };
@@ -2703,10 +2749,8 @@ void render() {
     for (const auto& submission : submissions) {
         auto* part=submission.part; auto* draw=submission.draw;
         const Draw& d = *draw;
-        if (!d.visible || (d.samplesScene && !captureScene)) continue;
+        if (!visible(part, d) || (d.samplesScene && !captureScene)) continue;
         if (d.particles && (g.mode == CharacterMode::Plain || g.mode == CharacterMode::Wireframe)) continue;
-        if (!d.particles && !part->overrides.shown(uint32_t(d.meshIndex), d.visBone, activeVisibility(*part), part == g.body.get() ? phase : part->phase))
-            continue;
         const bool attached = part->socket >= 0;
         const float* world = submission.world ? submission.world : attached ? part->world : g.world;
         const auto& pose = attached ? part->pose : g.pose;
@@ -2828,9 +2872,9 @@ void render() {
                     }
                 }
                 if (u.type() == 2 && u.num <= 1) {
-                    auto value = part->effects.frame.uniform(d.target, u.constantToken, u.name);
+                    auto value = part->effects.frame.uniform(d.target, u.constantToken, u.name, time);
                     if (value) {
-                        setVec4(value->data(), "ANIM");
+                        setVec4(value->data(), "animated");
                         continue;
                     }
                 }
@@ -2882,6 +2926,8 @@ void render() {
         for (const auto& binding : d.textures) {
             auto texture = d.samplesScene && binding.slot == 14
                          ? bgfx::getTexture(g.opaqueScene) : binding.texture;
+            if (captureDepth && d.samplesDepth && binding.slot == 12)
+                texture = bgfx::getTexture(g.sceneDepth);
             bgfx::setTexture(binding.slot, binding.sampler, texture, binding.flags);
         }
 
@@ -2897,7 +2943,8 @@ void render() {
         }
         bgfx::setState(state);
         // Reuse the complete draw, including its bone palette, in both views.
-        if (captureScene && !d.samplesScene && !(state & BGFX_STATE_BLEND_MASK))
+        if (captureScene && !d.samplesScene && !d.samplesDepth && !d.particles &&
+            !(state & BGFX_STATE_BLEND_MASK))
             bgfx::submit(kOpaqueView, d.program, 0, BGFX_DISCARD_NONE);
         bgfx::submit(kPreviewView, d.program, 0, BGFX_DISCARD_ALL);
         if(g.map) ++g.map->draws;

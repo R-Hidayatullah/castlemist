@@ -131,9 +131,15 @@ with twice the width and height of the referenced ATEX texture. Its archive
 row can occur anywhere. The referenced texture remains usable when the
 extra level is absent. Composite blits always use full-size source pixels.
 
-The detail view omits flagged `lod` proxy geometry when the model also
-contains regular meshes. **Effects** transforms new particles by the
-emitter and its current joint, including nonuniform scale. Plane shaders
+The detail view omits flagged distance meshes when the model also
+contains regular meshes. The distance label can be on the mesh, visibility
+bone or material. For example, file 1634390 has a generic `pasted` mesh
+with material `LODshader1`. Its 256-square baked image otherwise covers
+the detailed roof even with **Full-res tex** selected.
+
+**Effects** transforms new particles by the emitter and its current joint.
+Uniform joint scale applies to plane size and growth as well as position.
+Nonuniform scale shapes the spawn volume. Plane shaders
 receive a facing normal, colour and up to four texture coordinates. Some
 shaders interpolate between sprite frames. ANIM cloud tracks control
 lifetime, color, opacity, flipbook rate, emission rate, spawn radius and
@@ -142,10 +148,17 @@ Selecting a clip clears the idle particles. Plane motion and dimensions
 are simulated on the CPU. Mesh particles, streaks and lightning still
 need separate drawing paths.
 
+ANIM visibility keys are toggle times in seconds. A group starts visible,
+so a zero key hides it immediately. The bind pose holds the final visibility
+of an authored `On` transition when available. Selecting a clip restores
+its timed changes for both parts and emitters.
+
 ANIM material tracks address the MODL material ID or its index, depending
 on the schema. The AMAT constant list pairs with the non-sampler uniforms
 in shader order. At each frame a matching track overrides the static MODL
 value. UV tracks use the texture's `uvAnimId` and `uvPSInputIndex`.
+Constant MODL `texTransforms.scroll` values use the effect clock, including
+in bind pose. Periodic transforms and material flipbooks remain unsupported.
 The preview assumes rotation around the tile center and frequency in Hz.
 These conventions still need comparison with the client.
 
@@ -153,15 +166,22 @@ The following file IDs exercise the standalone preview in **Game 1:1**.
 
 | File ID | What to check |
 | --- | --- |
+| 712103, 729753 | Orbit behind the folded paper or below the stairs. Middle-click to compare the original culling. |
+| 91494 | The brazier's `cageHalf` is a separate fire dome. Its two texture layers scroll at different rates. The `Off` clip stops fire emission around 0.67 seconds and hides the dome around 2.97 seconds. |
+| 527448 | The glass in the Clean variant samples the scene through a scrolling distortion map. |
+| 1377640 | The splash joints shrink the fountain's spray to about 8% and 20% of its local size. |
 | 2212721 | Royal Flame Sword opens upright. Fire spreads along the blade. `StowedA` hides it. |
 | 1601555 | Shooshadoo uses stowed visibility at rest. Play `stoweda02` to see the quaggan peek over the rim around 0.8 s. `DrawnA` enables the combat splash. |
 | 17797 | Check skin detail at the default light level, then adjust **Light**. Standalone props omit the character backlight and keep the material's original gain. |
 | 17582, 17576 | Look down at the tray during `ugmidle` and `ugmfidget`. Both snack meshes have a null joint binding. A rigid detail can inherit a unique enclosing prop's joint when the material matches and the prop name is a prefix of the detail name. |
 
 The shader binaries are original. The host supplies an offline scene.
-The preview uses a neutral reflection cube, shadow map and background
-depth. Refraction can sample a copy of the opaque scene. Middle-click
-toggles two-sided inspection. By default the AMAT culling flags apply.
+The preview uses a neutral reflection cube and shadow map. In standalone
+Game 1:1, refraction samples opaque colour at slot 14. Glass and soft
+particles read opaque depth converted to the AMAT clip-space encoding
+at slot 12, with a far-plane fallback. Middle-click toggles two-sided
+inspection. It starts enabled on static opaque props. Characters and
+blended materials keep the AMAT culling flags by default.
 Runtime dye transforms, cut masks, automatic equipment hiding, face and
 body morphs, cloth, particles and full scene compositing are incomplete.
 Mesh overlaps and skin patterns can differ from the client. Some wardrobe

@@ -18,13 +18,19 @@ static std::vector<EffectLightCPU> lights;
 static float playbackSpeed = 1;
 
 void set_animation_speed(float multiplier) {
+    if (multiplier == 0) { playbackSpeed = 0; return; }
     playbackSpeed = std::isfinite(multiplier) ? std::clamp(multiplier, 0.1f, 4.0f) : 1.0f;
 }
 float animation_speed() { return playbackSpeed; }
 
 void set_show_effects(bool on) { g_show_effects = on; if (!on) simulation.particles.clear(); }
 bool show_effects() { return g_show_effects; }
-bool has_effects() { return effects_present(); }
+bool has_effects() {
+    return (g_show_effects && effects_present()) || (g_mode == RenderMode::GameShader && !scene_shown() &&
+        std::any_of(g_game_mats.begin(), g_game_mats.end(), [](const auto& mat) {
+            return mat.ok && !mat.target.scrolls.empty();
+        }));
+}
 void effect_stats(int& cloudCount, int& emitterCount, int& lightCount, int& live) {
     cloudCount = int(simulation.clouds.size());
     emitterCount = int(simulation.emitters.size());
@@ -62,7 +68,7 @@ void update_particles(float dt) {
             if (light.boneJoint >= 0 && size_t(light.boneJoint) < pose.size())
                 std::copy_n(pose[light.boneJoint].pos, 3, light.pos);
     }
-    simulation.advance(dt, g_radius, g_visibility.select(g_clip_index), visibility_phase(), g_clip_index < 0);
+    simulation.advance(dt, g_radius, g_visibility.select(g_clip_index), visibility_time(), g_clip_index < 0);
 }
 bool effects_present() { return !simulation.clouds.empty() || !lights.empty(); }
 
@@ -217,6 +223,18 @@ void ParticleSystem::spawn(int emIdx, float radius) {
         p.sy = p.sx * aspect;
         p.dy = p.dx * aspect;
     }
+    // A uniformly scaled emitter defines both the spawn volume and the size
+    // of its planes. The fountain uses 0.082 and 0.2 scale on its splash
+    // joints. A stretched joint instead shapes the volume in local axes.
+    if (!surface && !localCloud && e.boneJoint >= 0) {
+        const auto x = toModel({1,0,0}), y = toModel({0,1,0}), z = toModel({0,0,1});
+        const float xx = dot(x,x), yy = dot(y,y), zz = dot(z,z);
+        if (std::isfinite(xx) && std::abs(xx-yy) <= xx * .001f && std::abs(xx-zz) <= xx * .001f) {
+            const float scale = std::sqrt(xx);
+            p.sx *= scale; p.sy *= scale;
+            p.dx *= scale; p.dy *= scale;
+        }
+    }
     p.rot = fxSample(e.rotationInitial); p.rotVel = fxSample(e.rotationChange);
     particles.push_back(p);
 }
@@ -228,27 +246,27 @@ void ParticleSystem::restart() {
     rng = 0x1234567u;
 }
 
-void ParticleSystem::advance(float dt, float radius, const model::Visibility& visibility, float phase, bool idle) {
+void ParticleSystem::advance(float dt, float radius, const model::Visibility& visibility, float clipTime, bool idle) {
     // Show a continuous idle effect at steady state on the first preview
     // frame. Never run ahead of an animation's visibility or emission keys.
     if (idle && time == 0 && g_show_effects) {
         float lifetime = 0;
         for (const auto& e : emitters)
-            if ((!gameShaders || e.hasPlane) && visibility.shown(e.visBone, phase))
+            if ((!gameShaders || e.hasPlane) && visibility.shown(e.visBone, clipTime))
                 lifetime = std::max(lifetime, e.lifetime[0] + e.lifetime[1]);
         // Bound preview startup work for long-lived environmental emitters.
         for (float s = std::min(lifetime, 2.f); s > 0; s -= 1.f / 30)
-            update(std::min(s, 1.f / 30), radius, visibility, phase);
+            update(std::min(s, 1.f / 30), radius, visibility, clipTime);
     }
     if (!visibility.tracks.empty())
-        std::erase_if(particles, [&](const auto& p) { return !visibility.shown(emitters[p.emitter].visBone, phase); });
+        std::erase_if(particles, [&](const auto& p) { return !visibility.shown(emitters[p.emitter].visBone, clipTime); });
     // The speed multiplier can produce several integration steps per frame.
     // Keep the whole interval so high speeds work on slower machines too.
     for (dt = std::min(dt, 0.4f); dt > 0; dt -= 1.0f / 30)
-        update(std::min(dt, 1.0f / 30), radius, visibility, phase);
+        update(std::min(dt, 1.0f / 30), radius, visibility, clipTime);
 }
 
-void ParticleSystem::update(float dt, float radius, const model::Visibility& visibility, float phase) {
+void ParticleSystem::update(float dt, float radius, const model::Visibility& visibility, float clipTime) {
     if (!g_show_effects || dt <= 0 || clouds.empty()) { if (!particles.empty() && !g_show_effects) particles.clear(); return; }
     time += dt;
     const size_t kMaxParticles = 6000;
@@ -256,7 +274,7 @@ void ParticleSystem::update(float dt, float radius, const model::Visibility& vis
     for (int ei = 0; ei < (int)emitters.size(); ++ei) {
         if (emitterCloud[ei] < 0) continue;
         const ParticleEmitterCPU& e = emitters[ei];
-        if (!visibility.shown(e.visBone, phase)) continue;
+        if (!visibility.shown(e.visBone, clipTime)) continue;
         if (gameShaders && !e.hasPlane) continue;
         if (!gameShaders && fxIsDistortion(e)) continue;
         // Store fractional emissions. A frequency key changes the rate from

@@ -50,7 +50,7 @@ struct ParticleSystem {
     void init(const ModelPreview& model);
     void setPose(std::span<const granny::PoseXform> pose);
     void restart();
-    void advance(float dt, float radius, const model::Visibility& visibility, float phase, bool idle = false);
+    void advance(float dt, float radius, const model::Visibility& visibility, float clipTime, bool idle = false);
     Sprite sprite(const FxParticle& p, float defaultIntensity = 1.0f) const;
 
     template<class Mesh>
@@ -83,7 +83,7 @@ private:
     static bool usesSurface(const ParticleEmitterCPU& e) {
         return (e.spawnShape == 4 || e.spawnShape == 5) && !localVolume(e);
     }
-    void update(float dt, float radius, const model::Visibility& visibility, float phase);
+    void update(float dt, float radius, const model::Visibility& visibility, float clipTime);
     void spawn(int emitter, float radius);
     Vec3 surfacePoint();
     float fxRand01() { // xorshift, deterministic

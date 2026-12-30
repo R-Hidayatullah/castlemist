@@ -1949,7 +1949,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         }
         if (wparam == TIMER_ANIM &&
             (castlemist::render::is_playing() || castlemist::render::cloth_enabled() ||
-             (castlemist::render::has_effects() && castlemist::render::show_effects()))) {
+             castlemist::render::has_effects())) {
             InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
         }
         // The two surfaces are alternate modes on the same pane and only the

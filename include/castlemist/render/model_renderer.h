@@ -187,10 +187,10 @@ void set_gizmo_hover(int axis);   // -1 = none; drives handle highlight
 /// model has effects, the host should keep pumping render() (WM_TIMER) so the
 /// animation advances. Toggle hides/clears them.
 void set_show_effects(bool on);
-void set_animation_speed(float multiplier);
+void set_animation_speed(float multiplier); // zero freezes clip and effect clocks
 float animation_speed();
 bool show_effects();
-bool has_effects();   // true if the current model carries any clouds/lights
+bool has_effects();   // enabled clouds/lights, or scrolling materials in Shader mode
 void effect_stats(int& clouds, int& emitters, int& lights, int& live); // debug counts
 
 /// --- live cloth simulation (single-model reconstruction path) ---------------
