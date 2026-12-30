@@ -366,14 +366,22 @@ scene for keyboard control. **Done** returns to the same equipment and pose.
 
 | Control | Action |
 | --- | --- |
-| WASD | Run forward, strafe sideways, walk backward |
-| Shift, E | Hold Shift to walk or E to sprint forward |
-| Drag, wheel | Orbit the character, zoom |
+| WASD or arrows | Move and strafe. Combine directions for diagonal movement |
+| Q, E | Turn left or right. Strafe while steering with the right button |
+| Shift, C | Hold Shift to walk or C for combat pace. Full forward speed selects sprint automatically |
+| R or Num Lock | Toggle auto-run. W or S cancels it |
+| Left drag, right drag | Look around independently, steer the character |
+| Both mouse buttons, wheel | Move forward while steering, zoom |
+| V or double-tap a direction | Dodge on foot. V with no direction rolls backward |
 | Space | Jump on land or rise in water |
 | Ctrl | Dive in deep water |
 | 1, 2, 3, 4 | Sit, laugh, wave, dance |
 | More emotes, Stop | Play another decoded emote or return to idle |
 | Reset position | Return to the start facing the lake |
+
+Try W+D, then release W to continue strafing right. **Clip** shows both
+animations during a diagonal blend. **Endurance** shows how many dodges
+are ready. Each dodge costs 50 points.
 
 Choose a mount, mini or chair novelty from the lists, or type a **model
 file ID** from the open archive. Remove the current model to change it.
@@ -381,9 +389,11 @@ Try Raptor `1749836`, Springer `1750673`, rabbit `26096` or seat `70005`.
 Walking ends a seated pose. Laugh and wave also have chair animations.
 Deep water automatically dismounts the rider.
 
-This is an offline test scene with generated terrain. Movement speeds,
-camera, water depth and mini size are preview settings. Mounts need riding
-clips and a seat socket. Chair novelties need a seat socket. The viewer
+This is an offline test scene with generated terrain. Ground speeds follow
+the [GW2 movement table](https://wiki.guildwars2.com/wiki/Movement_Speed).
+Acceleration, jump physics, camera, water depth and mini size are preview
+settings. Mounts need riding clips and a seat socket. Chair novelties
+need a seat socket. The viewer
 does not resolve collectible IDs or run novelty scripts. See the
 [movement and animation notes](docs/research/character-movement.md).
 

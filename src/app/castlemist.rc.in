@@ -126,7 +126,7 @@ CAPTION "Explore - Character preview"
 FONT 9, "Segoe UI"
 BEGIN
     LTEXT "Movement", -1, 10, 8, 140, 12
-    LTEXT "WASD   Move    Shift   Walk    E   Sprint\nSpace   Jump / rise     Ctrl   Dive\nDrag to orbit. Scroll to zoom.\nFollow the trail ahead to the lake.", -1, 10, 23, 146, 49
+    LTEXT "WASD  Move    Q / E  Turn    R  Auto-run\nShift  Walk    C  Combat pace    V  Dodge\nSpace  Jump / rise    Ctrl  Dive\nLeft drag  Orbit    Right drag  Steer", -1, 10, 23, 146, 49
     LTEXT "", IDC_MOVE_CLIP, 10, 73, 145, 13, SS_NOPREFIX
     GROUPBOX "Emotes", -1, 7, 88, 149, 55
     PUSHBUTTON "1 Sit", IDC_MOVE_EMOTE_FIRST, 12, 100, 30, 16
@@ -145,7 +145,8 @@ BEGIN
     LTEXT "Chair novelty", -1, 12, 229, 138, 11
     COMBOBOX IDC_MOVE_CHAIR, 12, 241, 92, 90, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
     PUSHBUTTON "Use", IDC_MOVE_SIT, 107, 240, 44, 16
-    LTEXT "Click the scene for keyboard control.", IDC_MOVE_MESSAGE, 10, 278, 144, 31, SS_NOPREFIX
+    LTEXT "", IDC_MOVE_ENDURANCE, 10, 274, 144, 12
+    LTEXT "Click the scene for keyboard control.", IDC_MOVE_MESSAGE, 10, 288, 144, 25, SS_NOPREFIX
     PUSHBUTTON "Reset position", IDC_MOVE_RESET, 9, 317, 75, 18
     PUSHBUTTON "Done", IDCANCEL, 87, 317, 68, 18
     CONTROL "", IDC_MOVE_VIEW, "Static", SS_BLACKRECT, 163, 0, 425, 343

@@ -4,9 +4,14 @@ struct MovementDialog {
     HWND surface = nullptr, parent = nullptr;
     RECT previous{};
     SIZE minimum{};
-    int left = 0, clip = -2;
+    int left = 0, clip = -2, side = -1, endurance = -1;
     ULONGLONG lastTick = 0;
     int quick[4] = {-1,-1,-1,-1};
+    POINT mouse{};
+    bool orbit = false, steer = false, turned = false, autoRun = false;
+    bool dodge = false, jump = false;
+    WPARAM lastKey = 0;
+    ULONGLONG lastPress = 0;
 };
 
 struct ModelControl {
@@ -22,10 +27,24 @@ constexpr ModelControl modelControls[] = {
 };
 
 void movementLabels(HWND dlg, MovementDialog& state) {
-    if (state.clip != view::current_animation()) {
+    const auto status = view::movement_status();
+    if (state.clip != view::current_animation() || state.side != status.sideClip) {
         state.clip = view::current_animation();
-        auto label = L"Clip   " + core::from_ascii(view::animation_name(state.clip));
+        state.side = status.sideClip;
+        auto name = [](int index) {
+            auto s = core::from_ascii(view::animation_name(index));
+            s.erase(std::remove(s.begin(),s.end(),L' '),s.end());
+            return s;
+        };
+        auto label = L"Clip   " + name(state.clip);
+        if (state.side >= 0) label += L" + " + name(state.side);
         SetDlgItemTextW(dlg,IDC_MOVE_CLIP,label.c_str());
+    }
+    if (state.endurance != status.endurance) {
+        state.endurance = status.endurance;
+        auto label = L"Endurance   " + std::to_wstring(state.endurance) +
+                     L" / 100     Dodges   " + std::to_wstring(state.endurance/50);
+        SetDlgItemTextW(dlg,IDC_MOVE_ENDURANCE,label.c_str());
     }
     for (auto& c : modelControls) {
         const bool active = view::companion_file(c.type) != 0;
@@ -36,11 +55,64 @@ void movementLabels(HWND dlg, MovementDialog& state) {
     }
 }
 
-LRESULT CALLBACK movementKeys(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
-    if (msg == WM_GETDLGCODE && wp == VK_SPACE) return DLGC_WANTMESSAGE;
-    if (msg == WM_KEYDOWN && wp >= '1' && wp <= '4') {
-        if (!(lp & (1<<30))) SendMessageW(GetParent(hwnd),WM_COMMAND,IDC_MOVE_EMOTE_FIRST+wp-'1',0);
+LRESULT CALLBACK movementKeys(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data) {
+    auto& state = *reinterpret_cast<MovementDialog*>(data);
+    switch (msg) {
+    case WM_GETDLGCODE:
+        if (wp == VK_SPACE || (wp >= VK_LEFT && wp <= VK_DOWN)) return DLGC_WANTMESSAGE;
+        break;
+    case WM_KEYDOWN:
+        if (lp & (1<<30)) return 0;
+        if (wp >= '1' && wp <= '4')
+            SendMessageW(GetParent(hwnd),WM_COMMAND,IDC_MOVE_EMOTE_FIRST+wp-'1',0);
+        if (wp == 'R' || wp == VK_NUMLOCK) state.autoRun = !state.autoRun;
+        if (wp == 'V') state.dodge = true;
+        if (wp == VK_SPACE) state.jump = true;
+        if (wp == 'W' || wp == 'S' || wp == 'A' || wp == 'D' || (wp >= VK_LEFT && wp <= VK_DOWN)) {
+            if (wp == 'W' || wp == 'S' || wp == VK_UP || wp == VK_DOWN) state.autoRun = false;
+            const auto now = GetTickCount64();
+            if (wp == state.lastKey && now-state.lastPress <= 250) {
+                state.dodge = true;
+                state.lastKey = 0;
+            } else state.lastKey = wp;
+            state.lastPress = now;
+        }
+        break;
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONDBLCLK:
+        SetFocus(hwnd);
+        // Recapturing the same surface can deliver WM_CAPTURECHANGED and
+        // clear the first button while the second is being pressed.
+        if (GetCapture() != hwnd) SetCapture(hwnd);
+        state.orbit = (wp & MK_LBUTTON) != 0;
+        state.steer = (wp & MK_RBUTTON) != 0;
+        state.mouse = {GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
         return 0;
+    case WM_MOUSEMOVE:
+        if (state.orbit || state.steer) {
+            POINT cursor{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+            const float scale = state.steer ? -.006f : .006f;
+            view::orbit((cursor.x-state.mouse.x)*scale,(cursor.y-state.mouse.y)*scale);
+            state.mouse = cursor;
+            state.turned |= state.steer;
+        }
+        return 0;
+    case WM_LBUTTONUP:
+    case WM_RBUTTONUP:
+        if (msg == WM_LBUTTONUP) state.orbit = false;
+        else state.steer = false;
+        if (!state.orbit && !state.steer && GetCapture() == hwnd) ReleaseCapture();
+        return 0;
+    case WM_CAPTURECHANGED:
+        state.orbit = state.steer = false;
+        break;
+    case WM_KILLFOCUS:
+        if (GetCapture() == hwnd) ReleaseCapture();
+        state.turned = state.autoRun = state.dodge = state.jump = false;
+        state.lastKey = 0;
+        break;
     }
     return DefSubclassProc(hwnd,msg,wp,lp);
 }
@@ -100,7 +172,7 @@ INT_PTR CALLBACK movementProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         }
         refresh_theme(dlg);
         resizeMovement(dlg,*state);
-        SetWindowSubclass(surface,movementKeys,1,0);
+        SetWindowSubclass(surface,movementKeys,1,reinterpret_cast<DWORD_PTR>(state));
         ShowWindow(surface,SW_SHOW);
         view::refresh_paper_doll_surface();
         movementLabels(dlg,*state);
@@ -125,12 +197,19 @@ INT_PTR CALLBACK movementProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         view::MovementInput input;
         if (GetFocus() == state->surface) {
             auto held = [](int key) { return (GetAsyncKeyState(key)&0x8000) != 0; };
-            input.forward = float(held('W'))-float(held('S'));
-            input.right = float(held('D'))-float(held('A'));
+            input.steer = state->steer || state->turned;
+            input.freeLook = state->orbit && !input.steer;
+            const bool run = state->autoRun || (state->orbit && state->steer);
+            input.forward = float(run || held('W') || held(VK_UP))-float(held('S') || held(VK_DOWN));
+            input.right = float(held('D') || held(VK_RIGHT))-float(held('A') || held(VK_LEFT));
+            input.turn = float(held('E'))-float(held('Q'));
+            if (input.steer) input.right = std::clamp(input.right+input.turn,-1.f,1.f);
             input.walk = held(VK_SHIFT);
-            input.sprint = held('E');
-            input.jump = held(VK_SPACE);
+            input.combat = held('C');
+            input.jump = state->jump || held(VK_SPACE);
+            input.dodge = state->dodge;
             input.dive = held(VK_CONTROL);
+            if (dt > 0) state->turned = state->jump = state->dodge = false;
         }
         view::move_character(input,dt);
         movementLabels(dlg,*state);
@@ -141,6 +220,7 @@ INT_PTR CALLBACK movementProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         const int id = LOWORD(wp);
         if (id == IDCANCEL) { EndDialog(dlg,0); return TRUE; }
         if (HIWORD(wp) != BN_CLICKED) return FALSE;
+        state->autoRun = false;
         std::string error;
         if (id == IDC_MOVE_RESET) view::reset_movement();
         else if (id == IDC_EMOTES || id == IDC_MOVE_IDLE ||

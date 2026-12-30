@@ -122,16 +122,23 @@ uint32_t wardrobe_variant(uint32_t fileId);
 int character_race();
 bool create_character(Gw2Dat& dat, int race, std::string& error);
 
-/// Offline movement preview. Input axes are camera-relative. A host can
-/// advance the simulation explicitly, including when rendering test frames.
+/// Offline preview. Axes are relative to the character's heading. Steer
+/// aligns it to the camera, while freeLook keeps an independent orbit.
 struct MovementInput {
     float forward = 0, right = 0;
     bool walk = false, jump = false, dive = false, sprint = false;
+    float turn = 0;
+    bool steer = false, freeLook = false, dodge = false, combat = false;
 };
 enum class Companion { Mount, Mini, Chair };
 bool begin_movement(std::string& error);
 void end_movement();
 bool movement_active();
+struct MovementStatus {
+    int sideClip = -1;
+    int endurance = 100;
+};
+MovementStatus movement_status();
 void move_character(MovementInput input, float seconds);
 void reset_movement();
 /// Zero removes the model. A failed replacement leaves the current one intact.

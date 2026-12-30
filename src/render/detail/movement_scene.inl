@@ -27,6 +27,96 @@ void poseActor(SceneActor& actor, int index, float dt) {
     part.effects.frame.update(clip,part.clipTime);
 }
 
+// Estimate where the left foot is planted in a loop. The first harmonic
+// of the foot height difference is insensitive to pelvis bobbing and lets
+// a backward walk start half a cycle away from a forward walk on some rigs.
+float strideOrigin(int index, const std::unordered_map<std::string,int>& tracks) {
+    auto [it,added] = g.movement->strideOrigins.try_emplace(index,0.f);
+    if (!added) return it->second;
+    const int left = detail::find_bone(g.poseBones,"actionpoint:LeftFoot");
+    const int right = detail::find_bone(g.poseBones,"actionpoint:RightFoot");
+    if (left < 0 || right < 0) return 0;
+    const auto& clip = g.clips[index];
+    std::vector<granny::PoseXform> pose;
+    constexpr float tau = 2*detail::CharacterMotion::pi;
+    float c = 0, s = 0;
+    for (int i=0; i<12; ++i) {
+        const float phase = i/12.f;
+        granny::composePose(g.poseBones,&clip,clip.duration*phase,pose,&tracks);
+        const float height = pose[left].pos[2]-pose[right].pos[2];
+        c += height*std::cos(tau*phase);
+        s += height*std::sin(tau*phase);
+    }
+    if (std::hypot(c,s) > 1.f) it->second = std::atan2(s,c)/tau;
+    return it->second;
+}
+
+void animatePlayer(float dt, bool removed) {
+    auto& scene = *g.movement;
+    const auto& p = scene.player;
+    const auto [index,side] = p.clips(scene.names);
+    const auto* secondary = side >= 0 ? &g.clips[side] : nullptr;
+    if (index != current_animation() || scene.sideClip != side) {
+        // Seat changes also move the origin. Never stand on a saddle.
+        if (dt > 0 && !removed) scene.blend.start();
+        else scene.blend.remaining = 0;
+        if (index != current_animation()) set_animation(index);
+        if (scene.sideClip != side) {
+            scene.sideClip = side;
+            scene.side = {};
+            if (secondary) {
+                scene.sideTracks = granny::trackIndexByName(*secondary);
+                scene.side = {secondary,&scene.sideTracks,0,.5f};
+            }
+        }
+    }
+    const bool stride = p.groundStride(), stroke = p.stroke();
+    const float duration = animation_duration(index);
+    const float fade = p.dodgeLeft > 0 || p.airborne || p.landing > 0 ? .07f : .12f;
+    scene.blend.remaining = std::max(0.f,scene.blend.remaining-dt/fade);
+    if ((stride || stroke) && duration > 0) {
+        if (!(stride && scene.striding) && !(stroke && scene.stroking)) scene.phase = 0;
+        // Keep one normalized clock even when strafe and forward clips
+        // have different durations. Measure the offsets once per rig/clip.
+        float rate = 1/duration;
+        if (secondary && secondary->duration > 0) rate = .5f*(rate+1/secondary->duration);
+        scene.phase = mdl::clip_time(scene.phase+dt*rate*(stride ? p.strideRate() : 1.f),1.f);
+        auto sampleTime = [&](int i, const auto& tracks) {
+            const float offset = stride ? strideOrigin(i,tracks) : 0;
+            return mdl::clip_time(scene.phase+offset,1.f)*animation_duration(i);
+        };
+        g.animTime = sampleTime(index,g.trackByName);
+        if (secondary) scene.side.time = sampleTime(side,scene.sideTracks);
+    } else if (p.dodgeLeft > 0) {
+        g.animTime = duration*(1-p.dodgeLeft/p.dodgeDuration);
+    } else if (p.airborne && p.vertical > 0 && !p.mounted) {
+        // Finish takeoff once at the apex, even for short jump clips.
+        g.animTime = duration*std::clamp(1-p.vertical/285.f,0.f,.999f);
+    } else g.animTime += dt;
+    scene.striding = stride;
+    scene.stroking = stroke;
+}
+
+// Tilt around a point near the pelvis along the direction of travel. A
+// backward stroke must tilt the opposite way to a forward stroke.
+void tiltSwimmer(const detail::CharacterMotion& p) {
+    const float angle = p.speed > .01f ? std::atan2(p.vx,p.vz) : p.facing;
+    float align[16], pitch[16], back[16], tmp[16], rotation[16];
+    bx::mtxRotateY(align,angle);
+    bx::mtxRotateX(pitch,p.swimPitch);
+    bx::mtxRotateY(back,-angle);
+    bx::mtxMul(tmp,align,pitch);
+    bx::mtxMul(rotation,tmp,back);
+    const float pivot = p.height*.38f;
+    g.world[12] = g.world[14] = 0;
+    g.world[13] = -pivot;
+    bx::mtxMul(tmp,g.world,rotation);
+    std::copy_n(tmp,16,g.world);
+    g.world[12] += p.x;
+    g.world[13] += p.y+pivot;
+    g.world[14] += p.z;
+}
+
 void updateActors(float dt) {
     auto& scene = *g.movement;
     auto& p = scene.player;
@@ -35,21 +125,9 @@ void updateActors(float dt) {
     if (!p.seated) removed |= scene.actors.erase(Companion::Chair) != 0;
     if (removed) orderDraws();
 
-    int index = p.emote;
-    if (index < 0) index = scene.names.find(p.seated ? "chaira" : p.locomotion());
-    if (index < 0 && p.swimming) index = scene.names.find("uwmswimf");
-    if (index < 0 && p.mounted) index = scene.names.find("ummidle");
-    if (index < 0) index = scene.names.find("ugmidle");
-    if (index != current_animation()) {
-        // A seat change also moves the origin. Switch to the corresponding
-        // pose immediately so the character never stands on the saddle.
-        if (dt > 0 && !removed) scene.blend.start();
-        else scene.blend.remaining = 0;
-        set_animation(index);
-    }
-    scene.blend.remaining = std::max(0.f,scene.blend.remaining-dt/.14f);
-    g.animTime += dt;
+    animatePlayer(dt,removed);
     placeActor(g.world,p.x,p.y,p.z,p.facing);
+    if (p.submerged() && std::abs(p.swimPitch) > .001f) tiltSwimmer(p);
 
     for (auto& [type, ptr] : scene.actors) {
         auto& actor = *ptr;
@@ -75,7 +153,7 @@ void updateActors(float dt) {
         auto anchor = bx::mul(bx::Vec3(seat.pos[0],seat.pos[1],seat.pos[2]),part.world);
         placeActor(g.world,anchor.x,anchor.y,anchor.z,p.facing);
         if (p.mounted && clip >= 0 && actor.clips[clip].duration > 0)
-            g.animTime = part.clipTime * animation_duration(index) / actor.clips[clip].duration;
+            g.animTime = part.clipTime * animation_duration(current_animation()) / actor.clips[clip].duration;
     }
 }
 
@@ -101,6 +179,11 @@ void movementCamera(float* eye, float* at) {
 } // namespace
 
 bool movement_active() { return bool(g.movement); }
+
+MovementStatus movement_status() {
+    if (!g.movement) return {};
+    return {g.movement->sideClip,int(g.movement->player.endurance)};
+}
 
 bool begin_movement(std::string& error) {
     error.clear();
@@ -142,6 +225,8 @@ void reset_movement() {
     if (!g.movement) return;
     auto& p = g.movement->player;
     p = {};
+    g.movement->blend = {};
+    g.animTime = 0;
     p.mounted = g.movement->actors.contains(Companion::Mount);
     int head = detail::find_bone(g.poseBones,"bone:Head");
     if (head >= 0) {
@@ -174,7 +259,7 @@ bool movement_emote(int clip) {
         else p.seated = false;
     } else p.seated = false;
     p.mounted = false;
-    p.moving = false;
+    p.stop();
     p.emote = clip;
     g.animTime = 0;
     updateActors(0);
@@ -269,7 +354,10 @@ bool set_companion(Gw2Dat& dat, Companion type, uint32_t fileId, std::string& er
         player.seated = fileId != 0;
         if (fileId) player.mounted = false;
     }
-    if (type != Companion::Mini) player.emote = -1;
+    if (type != Companion::Mini) {
+        player.emote = -1;
+        player.stop();
+    }
     updateActors(0);
     orderDraws();
     return true;

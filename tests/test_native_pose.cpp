@@ -113,6 +113,36 @@ Curve constantCurve(int dim, std::vector<float> values) {
 
 } // namespace
 
+CM_TEST(pose, live_directional_layer_uses_bind_channels_before_fade) {
+    using namespace castlemist::granny;
+    std::vector<TestBone> bones(2);
+    bones[0].name = "root";
+    bones[1].name = "child";
+    bones[1].parent = 0;
+    bones[1].localPos[0] = 2;
+    auto rig = viewOf(bones);
+    Anim a,b;
+    a.tracks.resize(1);
+    a.tracks[0].name = "root";
+    a.tracks[0].pos = constantCurve(3,{8,0,0});
+    b.tracks.resize(1);
+    b.tracks[0].name = "root";
+    b.tracks[0].ori = constantCurve(4,{0,0,.70710678f,-.70710678f});
+    auto tracks = trackIndexByName(b);
+    PoseLayer layer{&b,&tracks,0,.5f};
+    PoseBlend blend;
+    std::vector<PoseXform> pose;
+    composePose(rig,&a,0,pose,nullptr,nullptr,&blend,&layer);
+    CHECK_NEAR(pose[1].pos[0],4+std::sqrt(2.f),.0001f);
+    CHECK_NEAR(pose[1].pos[1],-std::sqrt(2.f),.0001f);
+    blend.start();
+    blend.remaining = .5f;
+    layer.weight = 0;
+    composePose(rig,&a,0,pose,nullptr,nullptr,&blend,&layer);
+    CHECK_NEAR(pose[1].pos[0],6+2*std::cos(.39269908f),.0001f);
+    CHECK_NEAR(pose[1].pos[1],-2*std::sin(.39269908f),.0001f);
+}
+
 CM_TEST(pose, transition_blends_local_bones_on_the_short_arc) {
     std::vector<TestBone> bones(2);
     bones[1].parent = 0;

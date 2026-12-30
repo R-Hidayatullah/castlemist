@@ -25,19 +25,29 @@ CM_TEST(movement, direction_clips_and_airborne_input) {
     CHECK_EQ(clips.find("ugmrunf"),4);
     CHECK_EQ(clips.find("ugmrunb"),-1);
     view::detail::CharacterMotion p;
-    p.yaw = p.pi/2;
+    p.yaw = p.heading = p.pi/2;
     p.emote = 12;
     p.seated = true;
     p.advance({1,0,true},.1f);
-    CHECK_NEAR(p.x,9.f,.001f);
+    CHECK_NEAR(p.speed,80.f,.001f);
+    CHECK(p.x > 6 && p.x < 8);
     CHECK_NEAR(p.z,0.f,.001f);
     CHECK_FALSE(p.seated);
     CHECK_EQ(p.emote,-1);
+    p.advance({1,1},.1f);
     p.advance({1,1,false,true},.1f);
     CHECK(p.airborne && p.vertical > 0);
-    CHECK_NEAR(std::hypot(p.x-9,p.z),23.5f,.001f);
-    for (int i=0; i<20; ++i) p.advance({0,0,false,true},.05f);
+    const float launchX = p.x;
+    p.advance({0,0,false,true},.1f);
+    CHECK(p.x > launchX && p.speed < 294);
+    CHECK_EQ(std::string(p.locomotion()),"uamjumpf");
+    for (int i=0; i<4; ++i) p.advance({0,0,false,true},.05f);
+    CHECK_EQ(std::string(p.locomotion()),"uamfallf08");
+    for (int i=0; i<12 && p.airborne; ++i) p.advance({0,0,false,true},.05f);
+    CHECK_EQ(std::string(p.locomotion()),"uamland");
+    for (int i=0; i<6; ++i) p.advance({0,0,false,true},.05f);
     CHECK_FALSE(p.airborne);
+    CHECK_EQ(std::string(p.locomotion()),"ugmidle");
     CHECK_NEAR(p.y,view::detail::Meadow::height(p.x,p.z),.001f);
 }
 
@@ -48,8 +58,9 @@ CM_TEST(movement, shore_dive_return_and_bounds) {
     CHECK(p.swimming && !p.mounted && !p.canPose());
     CHECK_NEAR(p.y,p.waterline(),.001f);
     CHECK_EQ(std::string(p.locomotion()),"uwmswims");
-    for (int i=0; i<35; ++i) p.advance({0,0,false,false,true},.05f);
+    for (int i=0; i<12; ++i) p.advance({0,0,false,false,true},.05f);
     CHECK(p.submerged());
+    CHECK(p.swimPitch < -1);
     CHECK_EQ(std::string(p.locomotion()),"uwmswimf");
     CHECK(p.y >= view::detail::Meadow::height(p.x,p.z));
     for (int i=0; i<40; ++i) p.advance({0,0,false,true},.05f);
@@ -60,18 +71,51 @@ CM_TEST(movement, shore_dive_return_and_bounds) {
     CHECK_NEAR(p.y,view::detail::Meadow::height(p.x,p.z),.001f);
 }
 
-CM_TEST(movement, sprint_applies_to_forward_motion_only) {
+CM_TEST(movement, forward_strafe_and_backpedal_use_eight_sectors) {
+    for (int f=-1; f<=1; ++f) for (int r=-1; r<=1; ++r) {
+        if (!f && !r) continue;
+        view::detail::CharacterMotion p;
+        view::MovementInput input{float(f),float(r)};
+        for (int i=0; i<3; ++i) p.advance(input,.05f);
+        const float expected = f > 0 ? 294 : f < 0 ? 105 : 180;
+        CHECK_NEAR(p.speed,expected,.001f);
+        CHECK_NEAR(p.facing,0.f,.001f);
+        CHECK_EQ(p.forward,f);
+        CHECK_EQ(p.strafe,r);
+        if (f && r) {
+            CHECK_NEAR(std::abs(p.x),std::abs(p.z),.001f);
+            CHECK_EQ(std::string(p.locomotion()),f > 0 ? "ugmsprintf" : "ugmwalkb");
+            if (f > 0) CHECK_EQ(std::string(p.sideClip()),r < 0 ? "ugmrunl" : "ugmrunr");
+            else CHECK_EQ(std::string(p.sideClip()),r < 0 ? "ugmwalkl" : "ugmwalkr");
+        }
+        input.walk = true;
+        p.advance(input,.1f);
+        CHECK_NEAR(p.speed,80.f,.001f);
+        CHECK(p.walking && !p.sprinting);
+    }
+}
+
+CM_TEST(movement, thresholds_boost_and_combat_pace) {
     view::detail::CharacterMotion p;
     view::MovementInput input;
-    input.sprint = true;
     input.forward = 1;
-    p.advance(input,.1f);
+    p.advance(input,.02f);
+    CHECK_EQ(std::string(p.locomotion()),"ugmwalkf");
+    p.advance(input,.04f);
+    CHECK_EQ(std::string(p.locomotion()),"ugmrunf");
+    p.advance(input,.05f);
     CHECK_EQ(std::string(p.locomotion()),"ugmsprintf");
-    CHECK_NEAR(p.z,31.5f,.001f);
+    input.combat = true;
+    p.advance(input,.1f);
+    CHECK_NEAR(p.speed,210.f,.001f);
+    input.sprint = true;
+    p.advance(input,.1f);
+    CHECK_NEAR(p.speed,400.f,.001f);
     input.forward = -1;
     p.advance(input,.1f);
+    p.advance(input,.1f);
     CHECK_EQ(std::string(p.locomotion()),"ugmwalkb");
-    CHECK_NEAR(p.z,22.5f,.001f);
+    CHECK_NEAR(p.speed,105.f,.001f);
     input.forward = 0;
     input.right = -1;
     p.advance(input,.1f);
@@ -81,6 +125,84 @@ CM_TEST(movement, sprint_applies_to_forward_motion_only) {
     input.right = 1;
     p.advance(input,.1f);
     CHECK_EQ(std::string(p.locomotion()),"ugmwalkr");
+}
+
+CM_TEST(movement, look_steer_and_turn_in_place) {
+    view::detail::CharacterMotion p;
+    view::MovementInput input{1};
+    input.freeLook = true;
+    p.yaw = p.pi/2;
+    p.advance(input,.1f);
+    CHECK_NEAR(p.x,0.f,.001f);
+    CHECK(p.z > 10);
+    CHECK_NEAR(p.yaw,p.pi/2,.001f);
+    input.freeLook = false;
+    input.steer = true;
+    for (int i=0; i<3; ++i) p.advance(input,.1f);
+    CHECK(p.x > 50);
+    CHECK_NEAR(p.facing,p.pi/2,.001f);
+    p.advance({},.1f);
+    input = {};
+    input.turn = -1;
+    p.advance(input,.1f);
+    CHECK_EQ(std::string(p.locomotion()),"ugmturnl");
+    CHECK_NEAR(p.facing,.4f*p.pi,.001f);
+    CHECK_NEAR(p.yaw,p.facing,.001f);
+}
+
+CM_TEST(movement, roll_tracks_initial_direction_and_spends_endurance_once) {
+    view::detail::CharacterMotion p;
+    view::MovementInput input{-1,1};
+    input.dodge = true;
+    p.advance(input,.05f);
+    CHECK_EQ(std::string(p.locomotion()),"wgmevadeb");
+    CHECK_FALSE(p.canPose());
+    input.forward = input.right = 0;
+    for (int i=0; i<15; ++i) p.advance(input,.05f);
+    CHECK_NEAR(std::hypot(p.x,p.z),300.f,.01f);
+    CHECK_NEAR(p.x,-p.z,.01f);
+    CHECK(p.canPose() && !p.moving);
+    CHECK_NEAR(p.endurance,54.f,.002f);
+    p.advance({},.05f);
+    for (int i=0; i<16; ++i) p.advance(input,.05f);
+    CHECK_NEAR(p.z,-300-300/std::sqrt(2.f),.01f);
+    p.advance({},.05f);
+    p.advance(input,.05f);
+    CHECK(p.dodgeLeft == 0 && p.endurance < 10);
+}
+
+CM_TEST(movement, submerged_diagonals_prefer_authored_clips) {
+    view::detail::CharacterMotion p;
+    view::detail::MotionClips names;
+    names.add("uwmswim   b",1);
+    names.add("uwmswim   r",2);
+    p.z = 1000;
+    p.advance({-1,1,false,false,true},.1f);
+    CHECK(p.submerged());
+    CHECK_EQ(p.clips(names).primary,1);
+    CHECK_EQ(p.clips(names).side,2);
+    names.add("uwmswim   c",3);
+    CHECK_EQ(p.clips(names).primary,3);
+    CHECK_EQ(p.clips(names).side,-1);
+}
+
+CM_TEST(movement, side_jump_and_roll_use_available_banks) {
+    view::detail::CharacterMotion p;
+    view::detail::MotionClips names;
+    names.add("wgmevade  r",1);
+    names.add("uamjump   l",2);
+    names.add("uamfall   l08",3);
+    names.add("uamland   s",4);
+    p.advance({0,-1,false,true},.05f);
+    CHECK_EQ(p.clips(names).primary,2);
+    for (int i=0; i<7; ++i) p.advance({},.05f);
+    CHECK_EQ(p.clips(names).primary,3);
+    for (int i=0; i<6; ++i) p.advance({},.05f);
+    CHECK_EQ(p.clips(names).primary,4);
+    view::MovementInput roll{0,1};
+    roll.dodge = true;
+    p.advance(roll,.05f);
+    CHECK_EQ(p.clips(names).primary,1);
 }
 
 CM_TEST(model_orientation, rig_overrides_prop_extents) {
@@ -485,6 +607,30 @@ CM_TEST(movement, archive_scene_keeps_equipment_and_restores_portrait) {
     CHECK_EQ(view::current_animation(),clips.find("ugmrunf"));
     CHECK(view::movement_emote(clips.find("ugesit08")));
     frame("motion-sit");
+    view::reset_movement();
+    for (int i=0; i<5; ++i) view::move_character({1},.05f);
+    CHECK_EQ(view::current_animation(),clips.find("ugmsprintf"));
+    frame("motion-sprint");
+    const float before = view::anim_time();
+    const float duration = view::animation_duration(view::current_animation());
+    for (int i=0; i<3; ++i) view::move_character({1,1},.05f);
+    CHECK_EQ(view::current_animation(),clips.find("ugmsprintf"));
+    CHECK_EQ(view::movement_status().sideClip,clips.find("ugmrunr"));
+    const float advanced = std::fmod(view::anim_time()-before+duration,duration);
+    CHECK(advanced > .11f && advanced < .17f);
+    frame("motion-diagonal");
+    for (int i=0; i<5; ++i) view::move_character({-1,-1},.05f);
+    CHECK_EQ(view::current_animation(),clips.find("ugmwalkb"));
+    CHECK_EQ(view::movement_status().sideClip,clips.find("ugmwalkl"));
+    frame("motion-back-left");
+    view::MovementInput roll{0,-1};
+    roll.dodge = true;
+    view::move_character(roll,.1f);
+    CHECK_EQ(view::current_animation(),clips.find("ugmevadel"));
+    CHECK_EQ(view::movement_status().sideClip,-1);
+    CHECK_EQ(view::movement_status().endurance,50);
+    for (int i=0; i<3; ++i) view::move_character({},.1f);
+    frame("motion-dodge");
     view::reset_movement();
     add(C::Mount,1749836);
     CHECK_FALSE(view::set_companion(dat,C::Mount,26096,error));

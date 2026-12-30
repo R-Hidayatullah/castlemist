@@ -62,6 +62,7 @@ bool create_character(Gw2Dat&, int, std::string& error) { error = kUnavailable; 
 bool begin_movement(std::string& error) { error = kUnavailable; return false; }
 void end_movement() {}
 bool movement_active() { return false; }
+MovementStatus movement_status() { return {}; }
 void move_character(MovementInput, float) {}
 void reset_movement() {}
 bool set_companion(Gw2Dat&, Companion, uint32_t, std::string& error) { error = kUnavailable; return false; }
@@ -403,6 +404,12 @@ struct SceneActor {
 struct MovementScene {
     detail::MeadowScene meadow;
     granny::PoseBlend blend;
+    granny::PoseLayer side;
+    int sideClip = -1;
+    std::unordered_map<std::string,int> sideTracks;
+    std::unordered_map<int,float> strideOrigins;
+    float phase = 0;
+    bool striding = false, stroking = false;
     detail::CharacterMotion player;
     detail::MotionClips names;
     std::map<Companion, std::unique_ptr<SceneActor>> actors;
@@ -2683,7 +2690,8 @@ void render() {
         // not loop by itself -- that is a playback decision, not a curve one.
         clipTime = mdl::clip_time(g.animTime, clip.duration);
         if (posed) granny::composePose(g.poseBones, &clip, clipTime, g.pose, &g.trackByName, &g.faceFactors,
-                                       g.movement ? &g.movement->blend : nullptr);
+                                       g.movement ? &g.movement->blend : nullptr,
+                                       g.movement ? &g.movement->side : nullptr);
         if (g.body) g.body->effects.frame.update(&clip, clipTime);
     } else if (g.body) {
         g.body->effects.frame.update(nullptr, 0);

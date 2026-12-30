@@ -51,6 +51,29 @@ returns null. Backward diagonals use states 98 and 99 in all three tables.
 The exact connection from each state name to an animation variant remains
 open.
 
+## Input and movement in Explore
+
+The [movement speed table](https://wiki.guildwars2.com/wiki/Movement_Speed)
+gives 294 units/s forward out of combat, 210 in combat, 180 sideways,
+105 backward and 80 walking. Forward and backward take precedence over
+strafe for speed. The controller normalizes diagonal input and selects
+the animation sector from actual velocity relative to the heading.
+The fallback thresholds above allow a forward start to progress through
+walk, run and sprint. C requests combat pace, without simulating combat.
+
+The [movement keys](https://wiki.guildwars2.com/wiki/Controls) include
+Q/E turning, A/D strafing, R auto-run and V or double-tap to dodge.
+Left drag orbits without changing the heading. Right drag steers. Holding
+both buttons drives forward. A [dodge](https://wiki.guildwars2.com/wiki/Dodge)
+on foot commits to its starting direction for 0.75 seconds and travels
+300 units on unobstructed ground. The preview uses a 100-point endurance
+pool, 50 per dodge and 5 per second recovery. It has no damage simulation.
+
+Acceleration, braking, limited airborne steering and jump gravity are
+preview tuning. The controller integrates at most 1/120 second per step.
+Takeoff selects the jump set, the apex switches to its fall loop and
+touchdown briefly uses the landing clip. Water entry cancels the landing.
+
 ## Archive evidence and preview choices
 
 The [animation bank resolver](gw2-animation-banks.md) exposes the following
@@ -69,14 +92,27 @@ in direction fields are omitted below. Bank file IDs here are for HumanFemale
 
 The distinction between the two swim strokes is inferred from their poses.
 For example, at time zero the head of the HumanFemale rig sits 46 units
-above the root for the S variant and 34 for F. Explore uses the directional
-ground rules above, turning the character for diagonals. It uses the
-surface stroke on top and directional clips plus vertical controls below.
-It uses a custom height field and ballistic jump, with the water plane at
-render Y = 0. During locomotion changes the preview blends the last
-displayed local bone transforms into the next clip over 140 ms, taking
-the shorter quaternion arc. The fade length is a preview choice. No
-client process is needed.
+above the root for the S variant and 34 for F. HumanMale bank 16835
+also has Q, E, Z and C underwater strokes. The head offsets at time zero
+point forward left, forward right, backward left and backward right,
+respectively. Explore prefers these strokes on rigs that supply them.
+Other rigs mix their two cardinal strokes. Diving and rising pitch the
+body around the pelvis. The water plane is at render Y = 0.
+
+On land, the playable banks have cardinal walks and runs even though
+the state tables distinguish all eight directions. Explore combines
+the forward or backward clip with the corresponding lateral clip at
+equal weight for diagonals. The character keeps its heading. When
+changing gait, the two clips share a normalized stride clock. For each
+clip, twelve samples of the left and right foot action points estimate
+the phase of left foot contact. This matters on HumanFemale, for example,
+where the backward walk starts on the opposite foot from the side walks.
+
+Both clips are sampled live in local bone space. The last displayed pose
+fades into this combination over 120 ms, or 70 ms entering a roll, jump,
+fall or landing. The mix, contact alignment and fade lengths approximate
+the client. The state table alone does not identify the blend weights.
+No client process is needed.
 
 Raptor 1749836 and Springer 1750673 expose `actionpoint:MountA` and
 their own `umm` tracks. Explore synchronizes the rider to the mount's clip

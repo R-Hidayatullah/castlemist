@@ -20,6 +20,7 @@
 #ifndef GRANNY_POSE_HPP
 #define GRANNY_POSE_HPP
 
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -93,10 +94,51 @@ struct LocalFactors {
     float scale[3] = {1,1,1}, translation[3] = {1,1,1};
 };
 
-/// Optional local-space crossfade. Snapshot the last displayed pose when
-/// switching clips, including when a previous fade has not yet finished.
+/// A second, independently timed animation sampled before the transition
+/// fade. Both tracks start from the same bind transform for sparse clips.
+struct PoseLayer {
+    const Anim* clip = nullptr;
+    const std::unordered_map<std::string,int>* tracks = nullptr;
+    float time = 0, weight = 0;
+};
+
+struct LocalPose {
+    float pos[3] = {}, quat[4] = {0,0,0,1}, ss[9] = {1,0,0,0,1,0,0,0,1};
+
+    void animate(const PoseBone& b, const Anim& clip, float time,
+                 const std::unordered_map<std::string,int>& tracks) {
+        auto it = tracks.find(b.name ? b.name : "");
+        if (it == tracks.end() || it->second < 0 || it->second >= int(clip.tracks.size())) return;
+        const Track& tr = clip.tracks[it->second];
+        sample(tr.pos,time,pos,3);
+        sample(tr.ori,time,quat,4);
+        sample(tr.sca,time,ss,9);
+    }
+
+    void mix(const LocalPose& a, float t) {
+        for (int j=0; j<3; ++j) pos[j] += t*(a.pos[j]-pos[j]);
+        for (int j=0; j<9; ++j) ss[j] += t*(a.ss[j]-ss[j]);
+        // Take the short arc. Normalize before this result becomes input
+        // to another blend, otherwise lengths bias the next interpolation.
+        float dot = 0;
+        for (int j=0; j<4; ++j) dot += a.quat[j]*quat[j];
+        const float weight = dot < 0 ? -t : t;
+        float len2 = 0;
+        for (int j=0; j<4; ++j) {
+            quat[j] = (1-t)*quat[j]+weight*a.quat[j];
+            len2 += quat[j]*quat[j];
+        }
+        if (len2 > 1e-12f) {
+            float inv = 1/std::sqrt(len2);
+            for (float& c : quat) c *= inv;
+        }
+    }
+};
+
+/// Snapshot the last displayed pose when switching clips, including
+/// when a previous fade has not yet finished.
 struct PoseBlend {
-    struct Local { float pos[3], quat[4], ss[9]; };
+    using Local = LocalPose;
     std::vector<Local> current, source;
     float remaining = 0;
 
@@ -104,23 +146,9 @@ struct PoseBlend {
         source = current;
         remaining = source.empty() ? 0.f : 1.f;
     }
-    void sampleBone(size_t i, float* pos, float* quat, float* ss) {
-        auto& out = current[i];
-        if (remaining > 0 && source.size() == current.size()) {
-            const auto& a = source[i];
-            const float t = remaining;
-            for (int j=0; j<3; ++j) pos[j] += t*(a.pos[j]-pos[j]);
-            for (int j=0; j<9; ++j) ss[j] += t*(a.ss[j]-ss[j]);
-            // Interpolate along the shorter quaternion arc. poseQuatToM3
-            // divides by the squared length when constructing the rotation.
-            float dot = 0;
-            for (int j=0; j<4; ++j) dot += a.quat[j]*quat[j];
-            const float weight = dot < 0 ? -t : t;
-            for (int j=0; j<4; ++j) quat[j] = (1-t)*quat[j]+weight*a.quat[j];
-        }
-        std::memcpy(out.pos,pos,sizeof out.pos);
-        std::memcpy(out.quat,quat,sizeof out.quat);
-        std::memcpy(out.ss,ss,sizeof out.ss);
+    void sampleBone(size_t i, Local& pose) {
+        if (remaining > 0 && source.size() == current.size()) pose.mix(source[i],remaining);
+        current[i] = pose;
     }
 };
 
@@ -136,7 +164,8 @@ inline void composePose(const std::vector<PoseBone>& bones,
                         std::vector<PoseXform>& out,
                         const std::unordered_map<std::string, int>* byName = nullptr,
                         const std::vector<LocalFactors>* factors = nullptr,
-                        PoseBlend* blend = nullptr) {
+                        PoseBlend* blend = nullptr,
+                        const PoseLayer* layer = nullptr) {
     using namespace detail;
     out.assign(bones.size(), PoseXform{});
     if (blend) blend->current.resize(bones.size());
@@ -146,27 +175,19 @@ inline void composePose(const std::vector<PoseBone>& bones,
 
     for (size_t i = 0; i < bones.size(); ++i) {
         const PoseBone& b = bones[i];
-        float pos[3] = {0, 0, 0};
-        float quat[4] = {0, 0, 0, 1};
-        float ss[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        LocalPose local;
+        auto& [pos,quat,ss] = local;
         if (b.localPos)   std::memcpy(pos, b.localPos, sizeof pos);
         if (b.localQuat)  std::memcpy(quat, b.localQuat, sizeof quat);
         if (b.localScale) std::memcpy(ss, b.localScale, sizeof ss);
 
-        if (clip && byName) {
-            auto it = byName->find(b.name ? b.name : "");
-            if (it != byName->end() && it->second >= 0 && it->second < (int)clip->tracks.size()) {
-                const Track& tr = clip->tracks[it->second];
-                // sample() leaves the pre-filled bind value alone for an
-                // identity curve, so a track that animates only rotation keeps
-                // the bind translation instead of collapsing to the origin.
-                sample(tr.pos, t, pos, 3);
-                sample(tr.ori, t, quat, 4);
-                sample(tr.sca, t, ss, 9);
-            }
-        }
-
-        if (blend) blend->sampleBone(i,pos,quat,ss);
+        if (layer && layer->clip && layer->tracks && layer->weight > 0) {
+            LocalPose other = local;
+            other.animate(b,*layer->clip,layer->time,*layer->tracks);
+            if (clip && byName) local.animate(b,*clip,t,*byName);
+            local.mix(other,layer->weight);
+        } else if (clip && byName) local.animate(b,*clip,t,*byName);
+        if (blend) blend->sampleBone(i,local);
         if (factors && i < factors->size()) {
             const auto& f = (*factors)[i];
             for (int k = 0; k < 3; ++k) {
