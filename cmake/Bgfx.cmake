@@ -196,6 +196,10 @@ foreach(_t bx bimg bgfx)
     # particular trips -Wattributes and -Wunused-* wholesale under MinGW.
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(${_t} PRIVATE -w)
+        # Keep paths from the graphics libraries' __FILE__ diagnostics
+        # relative to the checkout in the distributed Windows binaries.
+        target_compile_options(${_t} PRIVATE
+            "$<$<CONFIG:Release,MinSizeRel>:-ffile-prefix-map=${PROJECT_SOURCE_DIR}=.>")
     endif()
 endforeach()
 

@@ -12,7 +12,7 @@ Win32 + Direct3D 11, C++20, built with MinGW-w64.
 
 ## Get started on Windows
 
-1. [Download v0.7.0](https://github.com/R-Hidayatullah/castlemist/releases/tag/v0.7.0).
+1. [Download v0.8.0](https://github.com/R-Hidayatullah/castlemist/releases/tag/v0.8.0).
    Choose the standalone `win64.exe` for the browser or extract `win64.zip`
    for the app, command-line tools and Python helpers.
 2. For models, maps and the character editor, extract the **data pack** into
@@ -22,7 +22,7 @@ Win32 + Direct3D 11, C++20, built with MinGW-w64.
    **File > Build Index DB from .dat** to create `dumps/index/gw2_index.db`.
    Wait for indexing to finish before using the NPC Browser or Game Update Tracker.
 
-**Upgrading from v0.6.0?** Keep your existing data pack and index.
+**Upgrading from v0.7.0 or v0.6.0?** Keep your existing data pack and index.
 
 **Upgrading from v0.5.0?** Keep your `dumps` folder. The supplied template
 is unchanged, so you can keep the v0.5.0 data pack. Back up any custom
@@ -39,8 +39,8 @@ If you downloaded the standalone app, use its full filename in place of
 
 ## Web file browser
 
-In a [source build](#building), open your archive and choose **File > Open in
-Web Browser**. Castlemist starts a separate read-only server and opens a tab.
+Open your archive and choose **File > Open in Web Browser**.
+Castlemist starts a separate read-only server and opens a tab.
 Close the server console or press **Ctrl+C** there to stop it. Closing just
 the browser tab leaves the server running.
 
