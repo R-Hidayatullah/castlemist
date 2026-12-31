@@ -237,26 +237,9 @@ void do_open_index(HWND hwnd) {
 // the search climbs towards the repository root and dumps/index/. Silent on
 // absence -- File > Open Index DB still works.
 void try_autoload_index(HWND hwnd, bool background) {
-    wchar_t exe[MAX_PATH];
-    DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    std::wstring dir(exe, n);
-    size_t slash = dir.find_last_of(L"\\/");
-    dir = (slash == std::wstring::npos) ? std::wstring() : dir.substr(0, slash + 1);
-    const std::wstring candidates[] = {
-        dir + L"gw2_index.db",
-        dir + L"..\\..\\..\\dumps\\index\\gw2_index.db",
-        dir + L"..\\..\\dumps\\index\\gw2_index.db",
-        dir + L"..\\dumps\\index\\gw2_index.db",
-        L"dumps\\index\\gw2_index.db",
-    };
-    std::string err;
-    for (const std::wstring& p : candidates) {
-        if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
-        if (!db::open(p, err)) continue;
-        if (background) start_background_load(hwnd);
-        else finish_open_index(hwnd, true);
-        return;
-    }
+    if (!db::open_default_index()) return;
+    if (background) start_background_load(hwnd);
+    else finish_open_index(hwnd, true);
 }
 
 

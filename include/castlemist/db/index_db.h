@@ -18,6 +18,8 @@
 namespace castlemist::db {
 
 bool open(const std::wstring& db_path, std::string& err);
+bool open_default_index(); // shared startup search for the desktop and web browsers
+bool matches_archive(const std::wstring& path, uint64_t size, size_t mft_entries);
 void close();
 bool is_open();
 

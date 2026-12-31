@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
+#include <windows.h>
 
 namespace castlemist::db {
 namespace {
@@ -114,8 +115,9 @@ std::vector<std::string> distinct(const char* col) {
 
 bool open(const std::wstring& db_path, std::string& err) {
     close();
-    // sqlite3_open16 takes a UTF-16 path (wchar_t is UTF-16 on Windows).
-    if (sqlite3_open16(db_path.c_str(), &g_db) != SQLITE_OK) {
+    const auto utf8 = std::filesystem::path(db_path).u8string();
+    if (sqlite3_open_v2(reinterpret_cast<const char*>(utf8.c_str()), &g_db,
+                        SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
         err = g_db ? sqlite3_errmsg(g_db) : "sqlite open failed";
         close();
         return false;
@@ -130,6 +132,38 @@ bool open(const std::wstring& db_path, std::string& err) {
     g_has_usize_col = table_has_column("entries", "uncompressed_size");
     g_archive_names = attach_archive_names(g_db, db_path);
     return true;
+}
+
+bool open_default_index() {
+    wchar_t exe[32768]{};
+    if (GetModuleFileNameW(nullptr, exe, DWORD(std::size(exe))) >= std::size(exe)) return false;
+    const auto dir = std::filesystem::path(exe).parent_path();
+    const std::filesystem::path name = L"dumps/index/gw2_index.db";
+    std::string error;
+    for (const auto& path : {dir / L"gw2_index.db", dir / L"../../.." / name,
+                             dir / L"../.." / name, dir / L".." / name, dir / name, name}) {
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(path, ec) && open(path.wstring(), error))
+            return true;
+    }
+    return false;
+}
+
+bool matches_archive(const std::wstring& path, uint64_t size, size_t mft_entries) {
+    std::error_code ec;
+    if (!g_db || !std::filesystem::equivalent(path, dat_path(), ec)) return false;
+    sqlite3_stmt* st = nullptr;
+    const char* sql = "SELECT key, value FROM meta WHERE key IN ('dat_size','mft_entries')";
+    if (sqlite3_prepare_v2(g_db, sql, -1, &st, nullptr) != SQLITE_OK) return false;
+    // Some older indexes recorded only the path.
+    int rc;
+    bool matches = true;
+    while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
+        const auto expected = std::strcmp(col_text(st, 0), "dat_size") == 0 ? size : mft_entries;
+        matches &= uint64_t(sqlite3_column_int64(st, 1)) == expected;
+    }
+    sqlite3_finalize(st);
+    return matches && rc == SQLITE_DONE;
 }
 
 void close() {

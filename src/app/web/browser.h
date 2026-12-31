@@ -1,0 +1,30 @@
+#pragma once
+
+#include "http.h"
+#include "castlemist/db/browser_index.h"
+#include "castlemist/native/gw2dat.h"
+
+#include <mutex>
+
+namespace castlemist::web {
+
+class Browser {
+public:
+    Browser(std::wstring archive, const std::wstring& index);
+    Response handle(const std::string& path, Query query);
+
+private:
+    Gw2Dat dat;
+    db::BrowserIndex metadata;
+    std::unordered_map<uint32_t, std::wstring> names;
+    std::string summary;
+
+    // Cache just the most recent result order, never the decoded files.
+    std::mutex lock;
+    Query previous;
+    std::vector<std::pair<uint32_t, uint32_t>> results; // sort key, archive row
+    Response files(Query query);
+    Response entry(const std::string& path, uint32_t id);
+};
+
+} // namespace castlemist::web

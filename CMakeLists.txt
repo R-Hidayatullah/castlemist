@@ -181,7 +181,7 @@ include(Resources)
 
 file(GLOB_RECURSE APP_SRCS CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/app/*.cpp")
 add_executable(castlemist WIN32 ${APP_SRCS} ${CASTLEMIST_RES_OBJ})
-target_link_libraries(castlemist PRIVATE castlemist::ui)
+target_link_libraries(castlemist PRIVATE castlemist::ui ws2_32 bcrypt)
 target_include_directories(castlemist PRIVATE "${PROJECT_SOURCE_DIR}/src/app")
 castlemist_link_runtime(castlemist)
 

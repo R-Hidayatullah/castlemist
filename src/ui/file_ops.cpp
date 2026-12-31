@@ -93,6 +93,32 @@ void do_open_file(HWND hwnd) {
     load_dat_path(hwnd, path);
 }
 
+void open_web_browser(HWND hwnd) {
+    if (!g_app->dat_loaded) do_open_file(hwnd);
+    if (!g_app->dat_loaded) return;
+
+    // A separate process owns the listener and its archive snapshot. Opening
+    // a different archive here must never change what an existing tab serves.
+    const auto& dat = g_app->data_gw2;
+    const auto path = std::filesystem::path(dat.file_info.file_path).wstring();
+    wchar_t exe[32768]{};
+    const auto length = GetModuleFileNameW(nullptr, exe, DWORD(std::size(exe)));
+    auto command = L"\"" + std::wstring(exe) + L"\" --web \"" + path + L"\" --port 0 --open";
+    if (db::matches_archive(path, dat.file_info.file_size, dat.mft_data_list.size()))
+        command += L" --index \"" + db::index_path() + L"\"";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!length || length >= std::size(exe) ||
+        !CreateProcessW(exe, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
+                        &startup, &process)) {
+        MessageBoxW(hwnd, L"Could not start the web server.", L"Castlemist", MB_ICONERROR);
+        return;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+}
+
 void do_open_homestead(HWND hwnd) {
     if (!g_app->dat_loaded) do_open_file(hwnd);
     if (!g_app->dat_loaded) return;

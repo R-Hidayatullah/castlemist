@@ -10,6 +10,13 @@ character editor, **Game 1:1**, **Native map** and the bgfx tools.
 
 The presets use Ninja. MSVC is unsupported.
 
+The [web file browser](../README.md#web-file-browser) uses MinGW's `windres`
+to embed the files under `src/app/web/` in the executable. Rebuild the
+`castlemist` target after editing HTML, CSS or JavaScript. The Bootstrap
+styles and SVG icons are checked in with their licenses. Only maintainers
+refreshing that subset need the npm commands in
+[`vendor/build.cjs`](../src/app/web/vendor/build.cjs).
+
 ## Configure and build
 
 ```powershell

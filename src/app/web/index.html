@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Castlemist · File browser</title>
+    <link rel="icon" href="logo.png">
+    <link rel="stylesheet" href="bootstrap.min.css">
+    <link rel="stylesheet" href="browser.css">
+    <script defer src="browser.js"></script>
+</head>
+<body>
+    <header>
+        <button id="menu" class="btn icon mobile" aria-label="Browse file types" data-icon="list"></button>
+        <div class="brand"><img src="logo.png" width="36" height="36" alt="">Castlemist</div>
+        <div class="breadcrumb"><span data-icon="hdd"></span><span id="archive"></span>
+            <span data-icon="chevron-right"></span>File browser</div>
+        <span id="status">Connecting</span>
+        <button id="theme" class="btn icon" aria-label="Switch theme" data-icon="sun"></button>
+    </header>
+    <div id="workspace">
+        <nav id="sidebar" aria-label="Browse archive">
+            <div class="panel-title mobile">Browse
+                <button class="btn icon close-panel" data-icon="x-lg" aria-label="Close filters"></button>
+            </div>
+            <div id="categories"></div>
+            <div class="source">
+                <span data-icon="database"></span>
+                <div><strong id="source-name"></strong><small id="source-info"></small></div>
+            </div>
+        </nav>
+        <main>
+            <div class="toolbar">
+                <div class="heading">
+                    <h1 id="title">All files</h1>
+                    <span id="total" aria-live="polite"></span>
+                    <button id="inspect" class="btn icon" title="Toggle details" aria-label="Toggle details"
+                            aria-pressed="true" data-icon="layout-sidebar-inset-reverse"></button>
+                </div>
+                <div class="filters">
+                    <label class="search">
+                        <span data-icon="search"></span>
+                        <input class="form-control" id="query" type="search" maxlength="120"
+                               title="Use base:562477 or file:20764 to search one ID column"
+                               aria-label="Search by name, base ID or file ID" autocapitalize="none"
+                               placeholder="Search by name, base ID or file ID" autocomplete="off" spellcheck="false">
+                        <kbd>/</kbd>
+                    </label>
+                    <label class="container-filter" hidden>
+                        <span data-icon="sliders"></span>
+                        <select id="container" class="form-select" aria-label="Container">
+                            <option value="">All containers</option>
+                        </select>
+                    </label>
+                </div>
+            </div>
+            <div id="scroll">
+                <table class="table table-hover" aria-label="Archive files">
+                    <thead><tr>
+                        <th scope="col"><button data-sort="base">Base ID</button></th>
+                        <th scope="col"><button data-sort="file" title="Sort by first file ID">File ID</button></th>
+                        <th scope="col" class="type">Type</th>
+                        <th scope="col" class="container-column">Container</th>
+                        <th scope="col"><button data-sort="size">Size</button></th>
+                    </tr></thead>
+                    <tbody id="rows"></tbody>
+                </table>
+                <div id="notice" role="status"><span class="spinner-border spinner-border-sm"></span> Loading files</div>
+            </div>
+            <footer>
+                <span id="range"></span>
+                <div id="pages" hidden>
+                    <button class="btn icon" data-icon="chevron-double-left" aria-label="First page" id="first"></button>
+                    <button class="btn icon" data-icon="chevron-left" aria-label="Previous page" id="prev"></button>
+                    <input class="form-control" id="page" aria-label="Go to page" inputmode="numeric" value="1">
+                    <span id="max-page"></span>
+                    <button class="btn icon" data-icon="chevron-right" aria-label="Next page" id="next"></button>
+                    <button class="btn icon" data-icon="chevron-double-right" aria-label="Last page" id="last"></button>
+                </div>
+            </footer>
+        </main>
+        <aside id="inspector" aria-label="File details">
+            <div class="panel-title">File details
+                <button class="btn icon close-panel" data-icon="x-lg" aria-label="Close details"></button>
+            </div>
+            <div id="detail"></div>
+        </aside>
+    </div>
+    <dialog id="drawer" aria-label="File browser panel"></dialog>
+</body>
+</html>

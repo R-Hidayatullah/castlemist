@@ -72,6 +72,7 @@ void change_decoder(HWND hwnd, UINT_PTR id) {
 HMENU build_menu() {
     g_file_menu = CreatePopupMenu();
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_OPEN, L"&Open .dat...");
+    AppendMenuW(g_file_menu, MF_STRING, ID_FILE_WEB, L"Open in &Web Browser...");
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_OPEN_INDEX, L"Open &Index DB... (gw2index/gw2local)");
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_OPEN_LOOSE, L"Open &File... (outside a .dat)");
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_HOMESTEAD, L"Load &Homestead template...");
@@ -1440,6 +1441,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         switch (LOWORD(wparam)) {
         case ID_FILE_OPEN:
             do_open_file(hwnd);
+            return 0;
+        case ID_FILE_WEB:
+            open_web_browser(hwnd);
             return 0;
         case ID_FILE_OPEN_LOOSE:
             do_open_loose_file(hwnd);

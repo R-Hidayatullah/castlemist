@@ -37,6 +37,51 @@ assume a source checkout. In the extracted ZIP use `.\` in its place.
 If you downloaded the standalone app, use its full filename in place of
 `castlemist.exe`.
 
+## Web file browser
+
+In a [source build](#building), open your archive and choose **File > Open in
+Web Browser**. Castlemist starts a separate read-only server and opens a tab.
+Close the server console or press **Ctrl+C** there to stop it. Closing just
+the browser tab leaves the server running.
+
+You can also run the server without the desktop window. With a default index
+that still points to your archive, use the first command. To choose an archive
+directly, use the second.
+
+```powershell
+.\build\release\bin\castlemist.exe --web --open
+.\build\release\bin\castlemist.exe --web "D:\Guild Wars 2\Gw2.dat" --port 8080
+```
+
+The default address is **http://127.0.0.1:8080/**. Use `--port 0` to pick a
+free port. The menu shortcut uses a free port automatically. The executable
+includes the Bootstrap styles and icons. It works offline with no Node runtime.
+
+- Search by number, `base:562477` or `file:20764`. Select a row to see all
+  file IDs, sizes, text or hex, and previews for supported images and textures.
+  **Download file** saves the decoded asset. The web limit is 256 MiB per
+  stored or decoded file.
+- A matching index adds type and container filters. Use `--index "D:\gw2_index.db"`
+  for a custom location. If the index has names, search by name or choose
+  **Named files**. On a phone, use the menu at the top left for file types.
+- On desktop, press **/** to focus search and use the arrow keys to inspect
+  adjacent rows. Enter a page number at the bottom to jump through the archive.
+
+### Open it on a phone
+
+By default only the same PC can connect. On a trusted home network, replace
+the example address with your PC's private IPv4 address from `ipconfig`.
+
+```powershell
+.\build\release\bin\castlemist.exe --web --bind 192.168.1.20 --port 8080
+```
+
+Open the full link printed by the console on a phone on the same network.
+Each explicit `--bind` creates a new private link. Anyone who can reach it
+and has the link can read and download assets until you stop the server.
+Traffic uses plain HTTP. Keep the link private and avoid public networks
+or port forwarding.
+
 ## Model previews
 
 ![Striped Tri-horn in Game 1:1 with its material textures visible](docs/assets/screenshot-model.png)
