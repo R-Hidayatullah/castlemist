@@ -21,7 +21,8 @@ const names = [
     'chevron-double-left', 'chevron-double-right', 'copy', 'database', 'download', 'file-earmark',
     'file-earmark-binary', 'file-earmark-text', 'files', 'hdd', 'image', 'images',
     'layout-sidebar-inset-reverse', 'list', 'moon', 'music-note-beamed', 'search',
-    'sliders', 'sun', 'tag', 'x-lg'
+    'sliders', 'sun', 'tag', 'x-lg', 'box-seam', 'arrows-fullscreen', 'fullscreen-exit',
+    'zoom-in', 'zoom-out', 'arrow-counterclockwise', 'play-fill', 'pause-fill'
 ];
 const sprite = names.map(name => read('bootstrap-icons/icons/' + name + '.svg')
     .replace(/^<svg[^>]+>/, '<symbol id="' + name + '" viewBox="0 0 16 16">')

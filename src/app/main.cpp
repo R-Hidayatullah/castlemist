@@ -1,7 +1,7 @@
 /// @file
 /// @brief Process entry point.
 ///
-/// Web mode runs without creating the desktop shell or a graphics device.
+/// Web mode skips the desktop shell. Only a model request starts a graphics device.
 
 #include <windows.h>
 #include <shellapi.h>

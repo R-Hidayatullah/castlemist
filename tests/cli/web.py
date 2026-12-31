@@ -2,6 +2,7 @@
 from contextlib import closing, contextmanager
 from http.client import HTTPConnection
 import json
+import os
 from pathlib import Path
 import sqlite3
 import struct
@@ -15,14 +16,18 @@ from asset_types import archive
 
 @contextmanager
 def server(exe, *args):
-    with subprocess.Popen([exe, '--web', '--port', '0', *args],
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+    # Debug bgfx logs every shader binding. An unread stderr pipe fills up
+    # before the renderer can return the first frame.
+    with tempfile.TemporaryFile() as log, subprocess.Popen(
+            [exe, '--web', '--port', '0', *args], stdout=subprocess.PIPE, stderr=log) as process:
         try:
             url = urlsplit(process.stdout.readline().decode().strip())
-            assert url.hostname == '127.0.0.1' and url.port, process.stderr.read()
+            if url.hostname != '127.0.0.1' or not url.port:
+                log.seek(0)
+                raise AssertionError(log.read())
 
             def get(path, status=200, method='GET', **headers):
-                with closing(HTTPConnection(url.hostname, url.port, timeout=5)) as client:
+                with closing(HTTPConnection(url.hostname, url.port, timeout=15)) as client:
                     target = path if path.startswith('/') else url.path + path
                     client.request(method, target, headers=headers)
                     response = client.getresponse()
@@ -30,6 +35,9 @@ def server(exe, *args):
                     assert response.status == status, (path, response.status, data[:120])
                     if response.headers.get_content_type() == 'application/json':
                         return json.loads(data)
+                    if path.startswith('api/model/frame') and status == 200:
+                        assert response.headers.get_content_type() == 'image/png'
+                        assert response.headers['Cache-Control'] == 'no-store'
                     if path.startswith('api/audio') and status in (200, 206, 416):
                         assert response.headers.get_content_type() in ('audio/wav', 'audio/mpeg')
                         assert response.headers['Accept-Ranges'] == 'bytes'
@@ -70,11 +78,11 @@ def check(exe, indexer, folder):
     bank = pack[:8] + b'ABNK' + frame * 3 + bytes(4) + frame * 4
     entries = [b'unmapped', ids, html, pack, texture, b'OK', strings, wav,
                pack[:8] + b'ASND' + wav, bank, pack[:8] + b'AMSP',
-               b'asnd' + frame * 3, b'strs\0\0']
+               b'asnd' + frame * 3, b'strs\0\0', pack + bytes(16)]
     archive(dat, entries + [b'OK'] * (55 - len(entries)))
     with server(exe, dat) as get:
         assert b'bootstrap.min.css' in get('')
-        for asset in ('logo.png', 'browser.css', 'browser.js', 'bootstrap.min.css', 'icons.svg'):
+        for asset in ('logo.png', 'browser.css', 'browser.js', 'model.js', 'bootstrap.min.css', 'icons.svg'):
             assert get(asset)
         meta = get('api/archive')
         assert meta['total'] == 53 and not meta['indexed'] and meta['archive'] == dat.name
@@ -91,6 +99,14 @@ def check(exe, indexer, folder):
         assert detail['files'] == [501, 502] and detail['text'].encode() == html
         assert get('api/download?id=3') == html
         assert get('api/entry?id=4')['container'] == 'MODL'
+        get('api/model?id=0', 400)
+        get('api/model?id=1', 404)
+        get('api/model?id=3', 415)
+        get('api/model/frame?id=5', 415)
+        get('api/model?id=4', 422)
+        for arg in ('size=0', 'size=1025', 'size=320x', 'time=-1', 'time=inf', 'yaw=nan',
+                    'pitch=8', 'zoom=0', 'clip=-2', 'clip=1.5'):
+            get('api/model/frame?id=14&' + arg, 400)
         pixels = get('api/texture?id=5')
         assert struct.unpack_from('<II', pixels) == (8, 8) and len(pixels) == 8 + 8 * 8 * 4
         records = get('api/strings?id=7')
@@ -139,7 +155,10 @@ def check(exe, indexer, folder):
     with server(exe, '--index', db, '--bind', '127.0.0.1') as get:
         get('/api/archive', 404)  # need the per-run link
         assert get('api/archive')['indexed']
-        assert get('api/files?container=MODL')['total'] == 1
+        assert get('api/archive')['models'] == 2
+        assert get('api/files?container=MODL')['total'] == 2
+        assert [row['id'] for row in get('api/files?type=model')['items']] == [4, 14]
+        get('/api/model/frame?id=4', 404)
         assert get('api/files?type=packfile')['items'][0]['id'] == 4
         assert get('api/files?type=packfile&container=ASND')['total'] == 1
         assert get('api/archive')['sounds'] == 5
@@ -154,6 +173,35 @@ def check(exe, indexer, folder):
         assert result.returncode != 0 and not result.stdout
 
 
+def check_model(exe, dat):
+    args = [dat, '--bind', '127.0.0.1']
+    if template := os.getenv('GW2_TEST_TEMPLATE'):
+        args.extend(['--template', template])
+    with server(exe, *args) as get:
+        rows = get('api/files?q=file%3A1875296')['items']
+        if not rows:
+            return  # model absent in this build of the game
+        base = rows[0]['id']
+        info = get(f'api/model?id={base}')
+        assert 'draws' in info['status'] and info['clips']
+        route = f'api/model/frame?id={base}'
+        get(route + '&clip=' + str(len(info['clips'])), 404)
+
+        def frame(size, params=''):
+            png = get(route + f'&size={size}' + params)
+            assert png.startswith(b'\x89PNG\r\n\x1a\n')
+            assert struct.unpack_from('>II', png, 16) == (size, size)
+            return png
+
+        first = frame(384)
+        assert frame(384, '&yaw=0.7&pitch=0.2&zoom=0.9') != first
+        frame(768)
+        assert frame(384) == first
+        assert frame(384, '&clip=1&time=0.25') != frame(384, '&clip=1&time=0.65')
+
+
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as tmp:
         check(sys.argv[1], sys.argv[2], Path(tmp))
+    if dat := os.getenv('GW2_TEST_BGFX_DAT'):
+        check_model(sys.argv[1], dat)

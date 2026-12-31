@@ -57,7 +57,7 @@ function typeLabel(type) {
 function fileIcon(type, container) {
     const [, symbol, color] = kind(['ASND', 'AMSP', 'ABNK'].includes(container) ? 'audio' : type);
     const wrapper = node('span', null, 'file-icon ' + color);
-    wrapper.append(icon(symbol));
+    wrapper.append(icon(container === 'MODL' ? 'box-seam' : symbol));
     return wrapper;
 }
 
@@ -165,6 +165,7 @@ async function start() {
         document.title = archive.archive + ' · Castlemist';
         category('All files', archive.total, 'files');
         if (archive.named) category('Named files', archive.named, 'tag', '', '', '1');
+        if (archive.models) category('Models', archive.models, 'box-seam', 'pack', 'model');
         if (archive.sounds) category('Sounds', archive.sounds, 'music-note-beamed', 'sound', 'audio');
         if (archive.indexed) {
             $('categories').append(node('h2', 'File types'));
@@ -306,7 +307,8 @@ $('page').onchange = () => {
     else $('page').value = state.page;
 };
 document.addEventListener('keydown', event => {
-    if (event.target.matches('input, select, audio') || $('drawer').open || event.ctrlKey || event.metaKey) return;
+    if (event.defaultPrevented || event.target.matches('input, select, audio') ||
+        document.querySelector('dialog[open]') || event.ctrlKey || event.metaKey) return;
     if (event.key === '/') {
         event.preventDefault();
         $('query').focus();
@@ -556,6 +558,7 @@ async function showDetail(item) {
         download.download = detail.filename;
         panel.replaceChildren(identity, detail.downloadable ? download :
             node('p', 'This file exceeds the web download limit of 256 MiB.', 'message'));
+        if (detail.container === 'MODL' && detail.downloadable) modelPreview(panel, item.id, signal);
         if (detail.clips || detail.sources) soundPreview(panel, item.id, detail, signal);
         if (detail.type === 'strs') stringPreview(panel, item.id, signal);
         if (detail.image || detail.type === 'texture' || detail.type === 'dds') {

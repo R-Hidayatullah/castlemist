@@ -55,6 +55,7 @@ add_custom_command(
             "${_app}/web/index.html"
             "${_app}/web/browser.css"
             "${_app}/web/browser.js"
+            "${_app}/web/model.js"
             "${_app}/web/vendor/bootstrap.min.css"
             "${_app}/web/vendor/icons.svg"
     COMMENT "Compiling resources (icon, version, manifest)"

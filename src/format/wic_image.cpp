@@ -12,37 +12,64 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 void ensure_com_initialized() {
-    static bool initialized = false;
-    if (!initialized) {
-        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        initialized = true;
-    }
+    // Archive decoding and the web render surface may use different threads.
+    struct Apartment {
+        HRESULT result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        ~Apartment() { if (SUCCEEDED(result)) CoUninitialize(); }
+    };
+    thread_local Apartment apartment;
 }
 
-} // namespace
+bool valid_frame(int width, int height, const std::vector<uint32_t>& pixels) {
+    return width > 0 && height > 0 && pixels.size() == size_t(width) * height &&
+           pixels.size() <= UINT32_MAX / 4;
+}
 
-bool save_opaque_png(const wchar_t* path, int width, int height, std::vector<uint32_t> pixels) {
-    if (!path || width <= 0 || height <= 0 || pixels.size() != size_t(width) * height ||
-        pixels.size() > UINT32_MAX / 4) return false;
-    ensure_com_initialized();
+bool write_png(IWICImagingFactory* factory, IStream* stream, int width, int height,
+               std::vector<uint32_t>& pixels) {
     for (auto& p : pixels) p |= 0xff000000;
-    ComPtr<IWICImagingFactory> factory;
-    ComPtr<IWICStream> stream;
     ComPtr<IWICBitmapEncoder> encoder;
     ComPtr<IWICBitmapFrameEncode> frame;
     WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
-    return SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                      IID_PPV_ARGS(&factory))) &&
-           SUCCEEDED(factory->CreateStream(&stream)) &&
-           SUCCEEDED(stream->InitializeFromFilename(path, GENERIC_WRITE)) &&
-           SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) &&
-           SUCCEEDED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) &&
+    return SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) &&
+           SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache)) &&
            SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) &&
            SUCCEEDED(frame->Initialize(nullptr)) && SUCCEEDED(frame->SetSize(width, height)) &&
            SUCCEEDED(frame->SetPixelFormat(&format)) && format == GUID_WICPixelFormat32bppBGRA &&
            SUCCEEDED(frame->WritePixels(height, width * 4, UINT(pixels.size() * 4),
                                         reinterpret_cast<BYTE*>(pixels.data()))) &&
            SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
+}
+
+} // namespace
+
+bool save_opaque_png(const wchar_t* path, int width, int height, std::vector<uint32_t> pixels) {
+    if (!path || !valid_frame(width, height, pixels)) return false;
+    ensure_com_initialized();
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICStream> stream;
+    return SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                      IID_PPV_ARGS(&factory))) &&
+           SUCCEEDED(factory->CreateStream(&stream)) &&
+           SUCCEEDED(stream->InitializeFromFilename(path, GENERIC_WRITE)) &&
+           write_png(factory.Get(), stream.Get(), width, height, pixels);
+}
+
+std::vector<uint8_t> encode_opaque_png(int width, int height, std::vector<uint32_t> pixels) {
+    if (!valid_frame(width, height, pixels)) return {};
+    ensure_com_initialized();
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IStream> stream;
+    ULARGE_INTEGER size{};
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                 IID_PPV_ARGS(&factory))) ||
+        FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) ||
+        !write_png(factory.Get(), stream.Get(), width, height, pixels) ||
+        FAILED(stream->Seek({}, STREAM_SEEK_END, &size)) || size.HighPart ||
+        FAILED(stream->Seek({}, STREAM_SEEK_SET, nullptr))) return {};
+    std::vector<uint8_t> data(size.LowPart);
+    if (stream->Read(data.data(), size.LowPart, nullptr) != S_OK) return {};
+    return data;
 }
 
 std::optional<WicImage> decode(const uint8_t* data, size_t size) {

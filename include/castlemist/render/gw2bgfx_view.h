@@ -57,10 +57,15 @@ void reset_paper_doll_view();
 /// Queue a new swapchain frame after a host/window transition.
 void refresh_paper_doll_surface();
 
+/// FittedArchive frames the opaque geometry and keeps the original shader
+/// even for standalone UI overlays that the desktop previews as textures.
+enum class ModelPreset { Desktop, FittedArchive };
+
 /// @brief Loads and frames one model.
 /// @param mft_index Index into @p dat 's MFT list -- i.e. `baseId - 1`.
 /// @return false and fills @p error if the entry is not a usable model.
-bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error);
+bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error,
+               ModelPreset preset = ModelPreset::Desktop);
 
 /// Experimental progressive map view. Native prop shaders, reconstructed ground.
 bool set_map(const Gw2Dat& dat, const MapScene& scene, std::string& error);
@@ -282,6 +287,9 @@ int skinned_draw_count();
 
 /// @brief Draws and presents one frame. Cheap no-op when no model is loaded.
 void render();
+
+/// Render a paused model with the clip and shader clocks set by the caller.
+void render_at(float seconds);
 
 /// @brief Human-readable summary of the last load ("9 draws from 9 geosets"),
 ///        or the reason it failed. Shown in the UI's status text.

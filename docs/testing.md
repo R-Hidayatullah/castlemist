@@ -31,7 +31,7 @@ builds, follow the [Release instructions](building.md#configure-and-build).
 | `media` | Audio formats and rejection paths |
 | `ui` | Layout, Hero Equipment, preview routing and manifest lookup |
 | `dat` | End-to-end extraction with a real archive |
-| `cli_web` | Embedded browser assets, loopback routing, private links, pagination, ID aliases, index filters, texture previews, STRS search, audio clips and byte ranges, and decoded downloads using a synthetic archive |
+| `cli_web` | Embedded assets, loopback routing, private links, pagination, ID aliases, index filters, model request validation, texture previews, STRS search, audio clips, byte ranges and decoded downloads using a synthetic archive |
 | `cli_*` | Template generation, character export, decoder options, texture and manifest indexing, asset types, names and Hero artwork IDs |
 | `gw2bgfx_selftest` | Shader selection and drawing checks when bgfx and tools are enabled |
 
@@ -84,6 +84,11 @@ export. With `GW2_TEST_BGFX_DAT` set, the Direct3D test resolves file ID
 1875296 and compares coverage at two camera angles. Setting
 `GW2_TEST_FRAME_PREFIX` also writes `game.png` and `traced.png` with that
 prefix. The `model_renderer` group in `cm_test_ui` checks ID resolution.
+
+With `GW2_TEST_BGFX_DAT` set, `cli_web` also requests Game 1:1 frames from
+the private loopback URL for file ID 1875296. It checks PNG dimensions,
+camera changes, reset after a resize, and two poses from the same clip.
+Set `GW2_TEST_TEMPLATE` for a nonstandard data pack location.
 
 The archive tests use [curated entry IDs](research/curated-test-ids.txt). They are
 **baseIds** (MFT index + 1), not fileIds — mixing the two up is the most common

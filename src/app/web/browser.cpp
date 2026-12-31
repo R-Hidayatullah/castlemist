@@ -122,18 +122,20 @@ Browser::Browser(std::wstring archive, const std::wstring& index) {
     }
 
     std::map<std::string, size_t> counts;
-    size_t named = 0, sounds = 0;
+    size_t named = 0, sounds = 0, model_count = 0;
     for (const auto& file : dat.mft_base_id_data_list) {
         const auto row = metadata.lookup(file.base_id);
         if (row.type < metadata.types.size()) ++counts[metadata.types[row.type]];
         if (is_sound(label(metadata.types, row.type), label(metadata.containers, row.container)))
             ++sounds;
+        if (label(metadata.containers, row.container) == "MODL") ++model_count;
         if (names.contains(file.base_id)) ++named;
     }
     summary = serialize({{"archive", utf8(std::filesystem::path(archive).filename().wstring())},
                          {"bytes", dat.file_info.file_size}, {"named", named},
                          {"total", dat.mft_base_id_data_list.size()}, {"types", counts}, {"sounds", sounds},
-                         {"containers", metadata.containers}, {"indexed", db::is_open()}});
+                         {"models", model_count}, {"containers", metadata.containers},
+                         {"indexed", db::is_open()}});
 }
 
 Response Browser::files(Query query) {
@@ -167,6 +169,8 @@ Response Browser::files(Query query) {
             if (type == "audio") {
                 if (!is_sound(label(metadata.types, row.type), label(metadata.containers, row.container)))
                     continue;
+            } else if (type == "model") {
+                if (label(metadata.containers, row.container) != "MODL") continue;
             } else if (!type.empty() && label(metadata.types, row.type) != type) continue;
             if (!container.empty() && label(metadata.containers, row.container) != container) continue;
             if (!text.empty() && by_id) {
@@ -215,6 +219,9 @@ Response Browser::entry(const std::string& path, uint32_t id, Query& query) {
     if (mft.size > max_bytes) return Response::error(413, "File exceeds the 256 MiB web limit");
     const auto& source = dat.file_info.file_path;
     try {
+        const bool frame = path == "/api/model/frame";
+        const bool model = frame || path == "/api/model";
+        if (model && models.loaded(id)) return models.request(dat, id, frame, query);
         if (path == "/api/texture") {
             auto image = extract::decode_pimg_page(source, mft, 768);
             // Two little-endian dimensions, followed by packed RGBA for ImageData.
@@ -232,6 +239,11 @@ Response Browser::entry(const std::string& path, uint32_t id, Query& query) {
         auto data = cmp::decode_archive_payload_with_policy(bytes, mft.extra_bytes(), full ? max_bytes : 4096);
         const auto type = core::asset_type(data);
         const auto container = type == "packfile" ? std::string(data.begin() + 8, data.begin() + 12) : "";
+        if (model) {
+            if (container != "MODL") return Response::error(415, "Expected a MODL packfile");
+            if (data.size() < 28) return Response::error(422, "Incomplete MODL packfile");
+            return models.request(dat, id, frame, query);
+        }
         const auto load_full = [&] {
             if (data.size() < info.decoded_size)
                 data = cmp::decode_archive_payload_with_policy(bytes, mft.extra_bytes(), max_bytes);
@@ -309,7 +321,8 @@ Response Browser::handle(const std::string& path, Query query) {
     if (path == "/api/archive") return Response::text("application/json", summary);
     if (path == "/api/files") return files(std::move(query));
     if (path == "/api/entry" || path == "/api/download" || path == "/api/strings" || path == "/api/audio" ||
-        path == "/api/texture" || path == "/api/image") {
+        path == "/api/texture" || path == "/api/image" || path == "/api/model" ||
+        path == "/api/model/frame") {
         const auto id = number(query["id"]);
         if (!id) return Response::error(400, "Expected a positive base ID");
         return entry(path, id, query);

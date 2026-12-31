@@ -106,6 +106,8 @@ void open_web_browser(HWND hwnd) {
     auto command = L"\"" + std::wstring(exe) + L"\" --web \"" + path + L"\" --port 0 --open";
     if (db::matches_archive(path, dat.file_info.file_size, dat.mft_data_list.size()))
         command += L" --index \"" + db::index_path() + L"\"";
+    const auto schema = std::filesystem::path(tpl::source_path());
+    if (!schema.empty()) command += L" --template \"" + schema.wstring() + L"\"";
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};

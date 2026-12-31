@@ -64,6 +64,10 @@ includes the Bootstrap styles and icons. It works offline with no Node runtime.
 - A matching index adds type and container filters. Use `--index "D:\gw2_index.db"`
   for a custom location. If the index has names, search by name or choose
   **Named files**. On a phone, use the menu at the top left for file types.
+- Choose **Models** and select a row to open **Game 1:1**. Without an index,
+  search for a MODL by ID, for example `file:1875296`. Drag to orbit, pinch
+  or scroll to zoom, and use **Expand preview** for a larger view. Select a
+  clip to play it, then pause or drag the timeline to inspect a pose.
 - Choose **Sounds** and press play in the preview. Use the clip list for
   multi-clip banks or step through samples linked by an AMSP sound script.
   Playback and seeking use your browser's built-in audio controls. Supported
@@ -74,6 +78,20 @@ includes the Bootstrap styles and icons. It works offline with no Node runtime.
   String previews are limited to tables up to 4 MiB.
 - On desktop, press **/** to focus search and use the arrow keys to inspect
   adjacent rows. Enter a page number at the bottom to jump through the archive.
+
+The PC runs the original precompiled AMAT vertex and pixel shaders from
+`Gw2.dat` through the desktop Game 1:1 renderer. It needs a bgfx build,
+Direct3D 11 and the data pack. For a custom template, pass
+`--template "D:\gw2_packfile.json"` or load it in the desktop app before
+opening the web browser. Other previews work without a graphics device.
+
+The phone receives lossless PNG frames over the local connection. Frames
+are smaller during playback and dragging, then sharpen when you stop.
+Only the most recent model stays loaded on the PC. Switching between models
+in different tabs can slow playback. The usual [offline lighting and effect
+limitations](docs/research/bgfx-character.md) apply. Materials without a
+usable shader pair are skipped. Standalone UI effects can be invisible
+without their in-game background.
 
 ### Open it on a phone
 

@@ -29,7 +29,7 @@ bool set_paper_doll_background(unsigned, unsigned, const std::vector<uint8_t>&) 
 void clear_paper_doll_background() {}
 void reset_paper_doll_view() {}
 void refresh_paper_doll_surface() {}
-bool set_model(Gw2Dat&, uint32_t, std::string& error) { error = kUnavailable; return false; }
+bool set_model(Gw2Dat&, uint32_t, std::string& error, ModelPreset) { error = kUnavailable; return false; }
 bool set_trace_model(Gw2Dat&, uint32_t, pathtrace::Mesh&, std::string& error) { error = kUnavailable; return false; }
 void reset_trace_view(const pathtrace::Mesh&) {}
 bool capture_trace_frame(pathtrace::Frame&) { return false; }
@@ -105,6 +105,7 @@ void set_playing(bool) {}
 bool is_playing() { return false; }
 int skinned_draw_count() { return 0; }
 void render() {}
+void render_at(float) {}
 const std::string& last_status() { return kUnavailable; }
 } // namespace castlemist::gw2bgfxview
 
@@ -551,6 +552,7 @@ struct State {
     /// Camera distance as a multiple of the bounding radius, like
     /// castlemist::render's g_dist, so zoom feels the same in both views.
     float distMul = 3.0f;
+    float fittedRotation[16]{}, fittedDistance = 0;
 
     // Initially enabled for standalone static, opaque props.
     bool forceTwoSided = false;
@@ -670,6 +672,7 @@ void destroyDraws() {
     g.regionWeights.clear();
     g.faceFactors.clear();
     g.originalRadius = 0;
+    g.fittedDistance = 0;
     g.timeDependent = false;
     g.hasParticles = false;
     g.trace.reset();
@@ -963,8 +966,13 @@ void zoom(float factor) {
 void reset_view() {
     if (g.movement) { reset_movement(); return; }
     if (g.map) { frame_map_layer(-1); return; }
-    bx::mtxIdentity(g.rot);
-    g.distMul = 3.0f;
+    if (g.fittedDistance > 0) {
+        std::copy_n(g.fittedRotation, 16, g.rot);
+        g.distMul = g.fittedDistance;
+    } else {
+        bx::mtxIdentity(g.rot);
+        g.distMul = 3.0f;
+    }
     buildWorld();
 }
 
@@ -2032,7 +2040,7 @@ void set_mount_colors(const extract::DyeColors& colors) {
     if (has_mount_dyes()) g.body->mount->colors = colors;
 }
 
-// Only the separate renderer needs CPU geometry. Use the successful draws to
+// Use the successful draws for camera fitting and the separate CPU tracer to
 // exclude missing shaders, distance proxies, invisible parts and effect cards.
 static void collectTraceMesh(const Part& body, const std::vector<mdl::GeosetRaw>& sets,
                              pathtrace::Mesh& mesh) {
@@ -2061,7 +2069,7 @@ static void collectTraceMesh(const Part& body, const std::vector<mdl::GeosetRaw>
 }
 
 static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& error,
-                     pathtrace::Mesh* traceMesh = nullptr) {
+                     pathtrace::Mesh* traceMesh = nullptr, bool previewOverlays = true) {
     if (!g.inited) { error = "bgfx surface not initialised"; return false; }
     destroyDraws();
     openTrace();
@@ -2199,7 +2207,7 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
     if (traceMesh) collectTraceMesh(*body, geosets, *traceMesh);
     // Small UI overlays depend on a host surface and animated opacity.
     // Show the textured geometry when it is the entire standalone asset.
-    if (race < 0 && body->draws.size() == 1 && g.radius < 5 && g.clips.empty()) {
+    if (previewOverlays && race < 0 && body->draws.size() == 1 && g.radius < 5 && g.clips.empty()) {
         auto& d = body->draws.front();
         const auto blend = BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
         if (!d.particles && !(d.state & BGFX_STATE_DEPTH_TEST_MASK) &&
@@ -2242,8 +2250,16 @@ static bool loadBase(Gw2Dat& dat, uint32_t mft_index, int race, std::string& err
     return true;
 }
 
-bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error) {
-    return loadBase(dat, mft_index, -1, error);
+bool set_model(Gw2Dat& dat, uint32_t mft_index, std::string& error, ModelPreset preset) {
+    if (preset == ModelPreset::Desktop) return loadBase(dat, mft_index, -1, error);
+    pathtrace::Mesh mesh;
+    if (!loadBase(dat, mft_index, -1, error, &mesh, false)) return false;
+    reset_trace_view(mesh);
+    // The web viewport keeps the same aspect ratio at every resolution.
+    // Remember the fitted camera without retaining any CPU triangles.
+    std::copy_n(g.rot, 16, g.fittedRotation);
+    g.fittedDistance = g.distMul;
+    return true;
 }
 
 bool set_trace_model(Gw2Dat& dat, uint32_t mft_index, pathtrace::Mesh& mesh, std::string& error) {
@@ -2666,7 +2682,7 @@ bool encodeSceneDepth(float nearZ, float farZ) {
 }
 } // namespace
 
-static void renderFrame(pathtrace::Frame* capture) {
+static void renderFrame(pathtrace::Frame* capture, float seconds = -1) {
     if (!g.inited) return;
 
     // WM_SIZE may arrive while the old host is still active. Always use the
@@ -2701,10 +2717,18 @@ static void renderFrame(pathtrace::Frame* capture) {
     // The screen-space UVs refer to this render viewport.
     const float screenDims[4] = {1.0f / width, 1.0f / height, width, height};
     const auto now = GetTickCount64();
-    const float dt = g.lastEffectTick ? std::min(0.1f, float(now - g.lastEffectTick) * 0.001f)
-                                       * render::animation_speed() : 0;
+    float dt = g.lastEffectTick ? std::min(0.1f, float(now - g.lastEffectTick) * 0.001f)
+                                 * render::animation_speed() : 0;
     g.lastEffectTick = now;
-    g.effectTime += dt;
+    if (seconds >= 0) {
+        // Requests can be delayed or repeated. A paused orbit must not advance
+        // shader time, and a seek must not simulate minutes of particle steps.
+        if (seconds < g.effectTime && g.body) g.body->effects.restart();
+        dt = std::clamp(seconds - float(g.effectTime), 0.f, .1f);
+        g.effectTime = g.animTime = seconds;
+    } else {
+        g.effectTime += dt;
+    }
     const float time = static_cast<float>(g.effectTime);
     trace(" frame viewport %dx%d time %.3f\n", g.width, g.height, time);
 
@@ -2791,7 +2815,7 @@ static void renderFrame(pathtrace::Frame* capture) {
     float clipTime = 0;
     if (active) {
         const castlemist::granny::Anim& clip = g.clips[g.clipIndex];
-        if (g.playing) {
+        if (g.playing && seconds < 0) {
             if (g.lastTickMs != 0 && now > g.lastTickMs)
                 g.animTime += float(now - g.lastTickMs) * 0.001f * render::animation_speed();
             g.lastTickMs = now;
@@ -3215,6 +3239,7 @@ static void renderFrame(pathtrace::Frame* capture) {
 }
 
 void render() { renderFrame(nullptr); }
+void render_at(float seconds) { renderFrame(nullptr, seconds); }
 
 bool capture_trace_frame(pathtrace::Frame& frame) {
     if (!has_model() || g.map || g.movement || g.race >= 0 || g.clipIndex >= 0) return false;

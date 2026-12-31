@@ -84,6 +84,10 @@ CM_TEST(path_trace, png_exports_bgra_as_opaque_without_flipping_rows) {
     auto decoded = castlemist::wic::decode(data.data(), data.size());
     CHECK(decoded && decoded->width == 1 && decoded->height == 2);
     CHECK(decoded->rgba == std::vector<uint8_t>({0x12, 0x34, 0x56, 255, 0x44, 0x11, 0xff, 255}));
+    auto png = castlemist::wic::encode_opaque_png(1, 2, {0x00123456, 0x804411ff});
+    auto memory = castlemist::wic::decode(png.data(), png.size());
+    CHECK(memory && memory->width == 1 && memory->height == 2 && memory->rgba == decoded->rgba);
+    CHECK(castlemist::wic::encode_opaque_png(2, 2, {0}).empty());
 }
 
 CM_TEST(path_trace, archive_frame_matches_the_game_camera) {
@@ -105,9 +109,11 @@ CM_TEST(path_trace, archive_frame_matches_the_game_camera) {
     Mesh mesh;
     CHECK(view::set_trace_model(dat, base - 1, mesh, error));
     CHECK(!mesh.empty());
+    std::vector<uint32_t> gameFrames[2];
     for (int angle = 0; angle < 2; ++angle) {
         Frame frame;
         CHECK(view::capture_trace_frame(frame));
+        gameFrames[angle] = frame.bgra;
         CHECK_EQ(frame.width, 192);
         CHECK_EQ(frame.height, 144);
         int changed = 0, covered = 0;
@@ -132,4 +138,15 @@ CM_TEST(path_trace, archive_frame_matches_the_game_camera) {
         view::orbit(.7f, .3f);
         view::zoom(.85f);
     }
+    // Check the web preset against untraced Game 1:1 at both camera angles.
+    CHECK(view::set_model(dat, base - 1, error, view::ModelPreset::FittedArchive));
+    view::orbit(.7f, .3f);
+    view::zoom(.85f);
+    view::request_frame();
+    view::render_at(0);
+    CHECK(view::captured_frame() == gameFrames[1]);
+    view::reset_view();
+    view::request_frame();
+    view::render_at(0);
+    CHECK(view::captured_frame() == gameFrames[0]);
 }

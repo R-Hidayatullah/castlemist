@@ -1,6 +1,7 @@
 #pragma once
 
 #include "http.h"
+#include "model.h"
 #include "castlemist/db/browser_index.h"
 #include "castlemist/native/gw2dat.h"
 
@@ -18,8 +19,9 @@ private:
     db::BrowserIndex metadata;
     std::unordered_map<uint32_t, std::wstring> names;
     std::string summary;
+    ModelRenderer models;
 
-    // Cache just the most recent result order, never the decoded files.
+    // Cache the most recent result order independently of the active GPU model.
     std::mutex lock;
     Query previous;
     std::vector<std::pair<uint32_t, uint32_t>> results; // sort key, archive row

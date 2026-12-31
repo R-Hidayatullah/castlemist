@@ -78,6 +78,7 @@ bool auto_load() {
     const std::string dir = exe_dir();
     const std::vector<std::string> candidates = {
         dir + "gw2_packfile.json",
+        dir + "dumps\\packfile\\gw2_packfile.json",
         dir + "..\\..\\..\\dumps\\packfile\\gw2_packfile.json",
         dir + "..\\..\\dumps\\packfile\\gw2_packfile.json",
         dir + "..\\dumps\\packfile\\gw2_packfile.json",

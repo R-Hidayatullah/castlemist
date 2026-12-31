@@ -1,6 +1,8 @@
 /// Startup and embedded assets for castlemist.exe --web.
 #include "browser.h"
 #include "resource.h"
+#include "castlemist/core/text.h"
+#include "castlemist/format/struct_template.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -8,7 +10,7 @@
 
 namespace castlemist::web {
 namespace {
-constexpr char usage[] = "Usage: castlemist.exe --web [Gw2.dat] [--index index.db] "
+constexpr char usage[] = "Usage: castlemist.exe --web [Gw2.dat] [--index index.db] [--template gw2_packfile.json] "
                          "[--port 8080] [--open] [--bind private-ipv4]";
 
 std::string_view resource(LPCWSTR name, LPCWSTR type = RT_RCDATA) {
@@ -22,6 +24,7 @@ Response route(Browser& browser, const std::string& path, Query query) {
     if (path == "/") return Response::text("text/html; charset=utf-8", resource(L"WEB_HTML"));
     if (path == "/browser.css") return Response::text("text/css", resource(L"WEB_CSS"));
     if (path == "/browser.js") return Response::text("text/javascript", resource(L"WEB_JS"));
+    if (path == "/model.js") return Response::text("text/javascript", resource(L"WEB_MODEL_JS"));
     if (path == "/bootstrap.min.css") return Response::text("text/css", resource(L"WEB_BOOTSTRAP"));
     if (path == "/icons.svg") return Response::text("image/svg+xml", resource(L"WEB_ICONS"));
     if (path == "/logo.png") {
@@ -47,13 +50,14 @@ int run(int argc, wchar_t** argv) {
     }
     bool launch = false;
     try {
-        std::wstring archive, index, bind_ip;
+        std::wstring archive, index, bind_ip, schema;
         uint16_t port = 8080;
         for (int i = 2; i < argc; ++i) {
             std::wstring arg = argv[i];
             if (arg == L"--open") launch = true;
             else if (arg == L"--bind" && i + 1 < argc) bind_ip = argv[++i];
             else if (arg == L"--index" && i + 1 < argc) index = argv[++i];
+            else if (arg == L"--template" && i + 1 < argc) schema = argv[++i];
             else if (arg == L"--port" && i + 1 < argc) {
                 std::wstring value = argv[++i];
                 if (value.empty() || value.size() > 5 ||
@@ -67,6 +71,10 @@ int run(int argc, wchar_t** argv) {
             else throw std::runtime_error(usage);
         }
         resource(L"WEB_HTML");
+        if (!schema.empty()) {
+            std::string error;
+            if (!tpl::load_from_file(core::to_ansi(schema), error)) throw std::runtime_error(error);
+        }
         std::fprintf(stderr, "Loading the archive and available index...\n");
         Browser browser(archive, index);
         serve(bind_ip, port, [&](const auto& path, Query query) {
