@@ -4,6 +4,7 @@
 #include "internal.h"
 #include "asset_layout.h"
 #include "sound_script.h"
+#include "castlemist/extract/audio_bank.h"
 #include "castlemist/format/struct_template.h"
 #include "castlemist/native/packfile_schema.hpp"
 #include "castlemist/core/packfile.h"
@@ -172,16 +173,16 @@ void apply_skin_sounds(Gw2Dat& dat, ModelPreview& model, uint32_t script) {
     }
 }
 
-bool build_amsp_audio(const std::vector<uint8_t>& amsp, const std::string& dat_path, ExtractedEntry& result) {
+static std::vector<uint32_t> collect_sources(const std::vector<uint8_t>& amsp, Gw2Dat* archive,
+                                              const std::string& path, std::vector<uint32_t>& scripts) {
     auto doc = tpl::get_or_auto_load();
-    std::vector<uint32_t> scripts;
     auto ids = parse_amsp_sound_ids(amsp, doc.get(), &scripts);
     std::set<uint32_t> seen(ids.begin(), ids.end()), visited;
-    std::wstring summary = L"AMSP sound script\r\n";
-    if (!dat_path.empty() && !scripts.empty()) {
+    if ((archive || !path.empty()) && !scripts.empty()) {
         try {
-            Gw2Dat dat;
-            load_dat_file(dat, dat_path);
+            Gw2Dat local;
+            if (!archive) load_dat_file(local, path);
+            auto& dat = archive ? *archive : local;
             for (size_t i = 0; i < scripts.size() && visited.size() < 32 && ids.size() < 50000; ++i) {
                 if (!visited.insert(scripts[i]).second) continue;
                 const auto base = get_by_base_id(dat, scripts[i]);
@@ -196,6 +197,18 @@ bool build_amsp_audio(const std::vector<uint8_t>& amsp, const std::string& dat_p
             }
         } catch (const std::exception&) {}
     }
+    return ids;
+}
+
+std::vector<uint32_t> amsp_sources(Gw2Dat& dat, const std::vector<uint8_t>& script) {
+    std::vector<uint32_t> refs;
+    return collect_sources(script, &dat, {}, refs);
+}
+
+bool build_amsp_audio(const std::vector<uint8_t>& amsp, const std::string& dat_path, ExtractedEntry& result) {
+    std::vector<uint32_t> scripts;
+    auto ids = collect_sources(amsp, nullptr, dat_path, scripts);
+    std::wstring summary = L"AMSP sound script\r\n";
     summary += std::to_wstring(ids.size()) + L" sample files\r\n";
     if (!scripts.empty()) {
         summary += L"\r\nShared scripts\r\n";

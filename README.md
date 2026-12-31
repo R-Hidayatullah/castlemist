@@ -64,6 +64,14 @@ includes the Bootstrap styles and icons. It works offline with no Node runtime.
 - A matching index adds type and container filters. Use `--index "D:\gw2_index.db"`
   for a custom location. If the index has names, search by name or choose
   **Named files**. On a phone, use the menu at the top left for file types.
+- Choose **Sounds** and press play in the preview. Use the clip list for
+  multi-clip banks or step through samples linked by an AMSP sound script.
+  Playback and seeking use your browser's built-in audio controls. Supported
+  formats depend on your browser and include MP3, Ogg, WAV and FLAC.
+- Choose **Strings** to browse a STRS table. Search by text or record number
+  and page through the results. Only readable strings appear by default.
+  **Include locked and empty records** shows their positions in the table.
+  String previews are limited to tables up to 4 MiB.
 - On desktop, press **/** to focus search and use the arrow keys to inspect
   adjacent rows. Enter a page number at the bottom to jump through the archive.
 

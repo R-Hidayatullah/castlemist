@@ -3,8 +3,11 @@
 
 #include "castlemist/core/asset_type.h"
 #include "castlemist/core/text.h"
+#include "castlemist/extract/audio_bank.h"
 #include "castlemist/extract/pimg.h"
+#include "castlemist/format/strs_view.h"
 #include "castlemist/native/cmp_decompress_method0.hpp"
+#include "castlemist/native/gw2_audio.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -43,6 +46,60 @@ std::string_view label(const std::vector<std::string>& values, uint16_t id) {
     if (id < values.size()) return values[id];
     return {};
 }
+
+bool contains_text(const std::wstring& text, const std::wstring& needle) {
+    return needle.empty() || (!text.empty() &&
+        FindNLSStringEx(LOCALE_NAME_INVARIANT, FIND_FROMSTART | NORM_IGNORECASE,
+                        text.data(), int(text.size()), needle.data(), int(needle.size()),
+                        nullptr, nullptr, nullptr, 0) >= 0);
+}
+
+audio::Codec raw_codec(std::string_view type) {
+    if (type == "mp3") return audio::CODEC_MP3;
+    if (type == "ogg") return audio::CODEC_OGG;
+    if (type == "wav") return audio::CODEC_WAV;
+    if (type == "flac") return audio::CODEC_FLAC;
+    return audio::CODEC_UNKNOWN;
+}
+
+bool is_sound(std::string_view type, std::string_view container) {
+    return type == "asnd" || raw_codec(type) != audio::CODEC_UNKNOWN ||
+           container == "ASND" || container == "ABNK" || container == "AMSP";
+}
+
+Response play_clip(audio::Codec codec, std::vector<uint8_t> data) {
+    switch (codec) {
+    case audio::CODEC_MP3: return {"audio/mpeg", std::move(data)};
+    case audio::CODEC_OGG: return {"audio/ogg", std::move(data)};
+    case audio::CODEC_WAV: return {"audio/wav", std::move(data)};
+    case audio::CODEC_FLAC: return {"audio/flac", std::move(data)};
+    default: return Response::error(415, "Unsupported audio format");
+    }
+}
+
+Response strings(const std::vector<uint8_t>& data, Query& query) {
+    constexpr size_t per_page = 25;
+    const auto page = query.contains("page") ? number(query.at("page")) : 1;
+    const auto& q = query["q"];
+    if (!page || q.size() > 512) return Response::error(400, "Invalid search or page");
+    const auto needle = core::bytes_to_wide({q.begin(), q.end()});
+    const bool readable = query["readable"] == "1";
+    const auto records = strs::records(data.data(), data.size());
+    const size_t first = (page - 1) * per_page;
+    size_t matches = 0, empty = 0, locked = 0;
+    auto items = json::array();
+    for (const auto& record : records) {
+        if (record.locked) ++locked;
+        else if (record.text.empty()) ++empty;
+        if (readable && (record.locked || record.text.empty())) continue;
+        if (!contains_text(record.text, needle) && std::to_string(record.index) != q) continue;
+        if (matches++ < first || items.size() == per_page) continue;
+        items.push_back({{"index", record.index}, {"text", utf8(record.text)},
+                         {"locked", record.locked}, {"length", record.recLen}});
+    }
+    return Response::text("application/json", serialize({{"items", items}, {"total", matches},
+        {"count", records.size()}, {"empty", empty}, {"locked", locked}, {"pageSize", per_page}}));
+}
 } // namespace
 
 Browser::Browser(std::wstring archive, const std::wstring& index) {
@@ -65,15 +122,17 @@ Browser::Browser(std::wstring archive, const std::wstring& index) {
     }
 
     std::map<std::string, size_t> counts;
-    size_t named = 0;
+    size_t named = 0, sounds = 0;
     for (const auto& file : dat.mft_base_id_data_list) {
         const auto row = metadata.lookup(file.base_id);
         if (row.type < metadata.types.size()) ++counts[metadata.types[row.type]];
+        if (is_sound(label(metadata.types, row.type), label(metadata.containers, row.container)))
+            ++sounds;
         if (names.contains(file.base_id)) ++named;
     }
     summary = serialize({{"archive", utf8(std::filesystem::path(archive).filename().wstring())},
                          {"bytes", dat.file_info.file_size}, {"named", named},
-                         {"total", dat.mft_base_id_data_list.size()}, {"types", counts},
+                         {"total", dat.mft_base_id_data_list.size()}, {"types", counts}, {"sounds", sounds},
                          {"containers", metadata.containers}, {"indexed", db::is_open()}});
 }
 
@@ -105,7 +164,10 @@ Response Browser::files(Query query) {
             const auto& item = files[i];
             const auto b = item.base_id;
             const auto row = metadata.lookup(b);
-            if (!type.empty() && label(metadata.types, row.type) != type) continue;
+            if (type == "audio") {
+                if (!is_sound(label(metadata.types, row.type), label(metadata.containers, row.container)))
+                    continue;
+            } else if (!type.empty() && label(metadata.types, row.type) != type) continue;
             if (!container.empty() && label(metadata.containers, row.container) != container) continue;
             if (!text.empty() && by_id) {
                 const bool match_base = !file && b == id;
@@ -115,9 +177,7 @@ Response Browser::files(Query query) {
             if (named || !by_id) {
                 auto name = names.find(b);
                 if (name == names.end()) continue;
-                if (!by_id && FindNLSStringEx(LOCALE_NAME_INVARIANT, FIND_FROMSTART | NORM_IGNORECASE,
-                        name->second.c_str(), -1, needle.c_str(), -1, nullptr, nullptr, nullptr, 0) < 0)
-                    continue;
+                if (!by_id && !contains_text(name->second, needle)) continue;
             }
             uint32_t key = b;
             if (sort == "size") key = dat.mft_data_list[b - 1].size;
@@ -148,7 +208,7 @@ Response Browser::files(Query query) {
                                                          {"pageSize", page_size}}));
 }
 
-Response Browser::entry(const std::string& path, uint32_t id) {
+Response Browser::entry(const std::string& path, uint32_t id, Query& query) {
     auto ids = get_by_file_id(dat, id);
     if (ids.empty()) return Response::error(404, "File not found");
     const auto& mft = dat.mft_data_list.at(id - 1);
@@ -168,12 +228,37 @@ Response Browser::entry(const std::string& path, uint32_t id) {
         auto info = cmp::inspect_archive_payload(bytes, mft.extra_bytes());
         if (path != "/api/entry" && info.decoded_size > max_bytes)
             return Response::error(413, "Decoded file exceeds the 256 MiB web limit");
-        auto data = cmp::decode_archive_payload_with_policy(bytes, mft.extra_bytes(),
-                                                            path == "/api/entry" ? 4096 : max_bytes);
+        const bool full = path == "/api/image" || path == "/api/download";
+        auto data = cmp::decode_archive_payload_with_policy(bytes, mft.extra_bytes(), full ? max_bytes : 4096);
         const auto type = core::asset_type(data);
+        const auto container = type == "packfile" ? std::string(data.begin() + 8, data.begin() + 12) : "";
+        const auto load_full = [&] {
+            if (data.size() < info.decoded_size)
+                data = cmp::decode_archive_payload_with_policy(bytes, mft.extra_bytes(), max_bytes);
+        };
+        if (path == "/api/strings") {
+            if (type != "strs") return Response::error(415, "Expected a STRS table");
+            // Bound record allocation even for a table made entirely of empty strings.
+            if (info.decoded_size > (4u << 20)) return Response::error(413, "String table exceeds 4 MiB");
+            load_full();
+            return strings(data, query);
+        }
+        if (path == "/api/audio") {
+            if (!is_sound(type, container) || container == "AMSP")
+                return Response::error(415, "Expected a sound file or bank");
+            const auto clip = query.contains("clip") ? number(query.at("clip")) : 1;
+            if (!clip) return Response::error(400, "Expected a positive clip number");
+            load_full();
+            if (raw_codec(type) != audio::CODEC_UNKNOWN) {
+                if (clip != 1) return Response::error(404, "Clip not found");
+                return play_clip(raw_codec(type), std::move(data));
+            }
+            auto clips = audio::extract(data.data(), data.size());
+            if (clip > clips.size()) return Response::error(404, "Clip not found");
+            return play_clip(clips[clip - 1].codec, std::move(clips[clip - 1].data));
+        }
         const auto filename = std::to_string(id) + "." + core::asset_extension(data);
-        if (path == "/api/download")
-            return {"application/octet-stream", std::move(data), filename};
+        if (path == "/api/download") return {"application/octet-stream", std::move(data), filename};
         const bool image = info.decoded_size <= max_bytes && (type == "png" || type == "jpeg" ||
                            type == "webp" || type == "gif" || type == "bmp");
         if (path == "/api/image") {
@@ -185,8 +270,29 @@ Response Browser::entry(const std::string& path, uint32_t id) {
                        {"decoded", info.decoded_size}, {"compressed", info.compressed},
                        {"type", type}, {"image", image}, {"chunks", index.chunks},
                        {"downloadable", info.decoded_size <= max_bytes}, {"container", index.container}};
-        if (type == "packfile") detail["container"] = std::string(data.begin() + 8, data.begin() + 12);
-        if (core::looks_like_text(data) && !image && type != "binary" && type != "packfile")
+        if (type == "packfile") detail["container"] = container;
+        if (is_sound(type, container) && info.decoded_size <= max_bytes) {
+            if (container == "AMSP") {
+                load_full();
+                auto sources = json::array();
+                for (auto file : extract::amsp_sources(dat, data)) {
+                    if (auto base = get_by_base_id(dat, file))
+                        sources.push_back({{"file", file}, {"id", base}});
+                }
+                detail["sources"] = std::move(sources);
+            } else {
+                auto clips = json::array();
+                if (const auto codec = raw_codec(type); codec != audio::CODEC_UNKNOWN) {
+                    clips.push_back({{"codec", audio::codecName(codec)}, {"bytes", info.decoded_size}});
+                } else {
+                    load_full();
+                    for (const auto& clip : audio::extract(data.data(), data.size()))
+                        clips.push_back({{"codec", audio::codecName(clip.codec)}, {"bytes", clip.data.size()}});
+                }
+                detail["clips"] = std::move(clips);
+            }
+        } else if (core::looks_like_text(data) && !image && type != "binary" && type != "packfile" &&
+                   type != "strs")
             detail["text"] = std::string(data.begin(), data.end());
         if (data.size() > 256) data.resize(256);
         detail["bytes"] = data;
@@ -202,11 +308,11 @@ Response Browser::handle(const std::string& path, Query query) {
     std::lock_guard guard(lock);
     if (path == "/api/archive") return Response::text("application/json", summary);
     if (path == "/api/files") return files(std::move(query));
-    if (path == "/api/entry" || path == "/api/download" ||
+    if (path == "/api/entry" || path == "/api/download" || path == "/api/strings" || path == "/api/audio" ||
         path == "/api/texture" || path == "/api/image") {
         const auto id = number(query["id"]);
         if (!id) return Response::error(400, "Expected a positive base ID");
-        return entry(path, id);
+        return entry(path, id, query);
     }
     return Response::error(404, "Not found");
 }

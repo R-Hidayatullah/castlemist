@@ -37,7 +37,7 @@ bool decode(std::string_view input, std::string& output) {
 }
 
 Response request(SOCKET client, const std::string& host, const std::string& root,
-                 const Handler& handle) {
+                 const Handler& handle, std::string& range) {
     std::string headers;
     const auto start = GetTickCount64();
     while (headers.find("\r\n\r\n") == std::string::npos) {
@@ -66,6 +66,7 @@ Response request(SOCKET client, const std::string& host, const std::string& root
         for (char& c : key) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
         auto value = field.substr(colon + 1);
         value.erase(0, value.find_first_not_of(" \t"));
+        if (key == "range") range = value;
         if (key == "host") {
             if (seen_host || value != host) return Response::error(403, "Unrecognized host");
             seen_host = true;
@@ -110,22 +111,66 @@ bool write_all(SOCKET socket, const void* data, size_t length) {
     return true;
 }
 
-void send_response(SOCKET client, const Response& response) {
-    auto headers = "HTTP/1.1 " + std::to_string(response.status)
-        + (response.status == 200 ? " OK" : " Error")
+// Mobile media players probe a few bytes before starting playback and use
+// single byte ranges to seek. Offsets refer to the clip, not its bank.
+bool audio_range(std::string_view range, size_t size, size_t& first, size_t& length) {
+    if (!range.starts_with("bytes=") || !size) return false;
+    range.remove_prefix(6);
+    auto dash = range.find('-');
+    if (dash == range.npos) return false;
+    auto parse = [](std::string_view s, size_t& value) {
+        const auto end = s.data() + s.size();
+        auto result = std::from_chars(s.data(), end, value);
+        return result.ec == std::errc{} && result.ptr == end;
+    };
+    if (!dash) {
+        if (!parse(range.substr(1), length) || !length) return false;
+        length = std::min(length, size);
+        first = size - length;
+        return true;
+    }
+    size_t last = size - 1;
+    if (!parse(range.substr(0, dash), first) || first >= size) return false;
+    if (dash + 1 < range.size() && !parse(range.substr(dash + 1), last)) return false;
+    if (last < first) return false;
+    length = std::min(last, size - 1) - first + 1;
+    return true;
+}
+
+void send_response(SOCKET client, const Response& response, const std::string& range = {}) {
+    const auto size = response.body.size();
+    size_t first = 0, length = size;
+    int status = response.status;
+    std::string extra;
+    if (status == 200 && response.type.starts_with("audio/")) {
+        extra = "\r\nAccept-Ranges: bytes";
+        if (!range.empty()) {
+            if (audio_range(range, size, first, length)) {
+                status = 206;
+                extra += "\r\nContent-Range: bytes " + std::to_string(first) + "-" +
+                         std::to_string(first + length - 1) + "/" + std::to_string(size);
+            } else {
+                status = 416;
+                length = 0;
+                extra += "\r\nContent-Range: bytes */" + std::to_string(size);
+            }
+        }
+    }
+    auto headers = "HTTP/1.1 " + std::to_string(status)
+        + (status == 200 ? " OK" : status == 206 ? " Partial Content" : " Error")
         + "\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff"
           "\r\nReferrer-Policy: no-referrer"
           "\r\nCross-Origin-Resource-Policy: same-origin"
           "\r\nContent-Security-Policy: default-src 'self'; img-src 'self' data:; "
           "frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
           "\r\nContent-Type: " + response.type
-        + "\r\nContent-Length: " + std::to_string(response.body.size());
+        + "\r\nContent-Length: " + std::to_string(length) + extra;
     if (response.status == 405) headers += "\r\nAllow: GET";
     if (!response.filename.empty())
         headers += "\r\nContent-Disposition: attachment; filename=\"" + response.filename + "\"";
     headers += "\r\n\r\n";
-    if (write_all(client, headers.data(), headers.size()))
-        write_all(client, response.body.data(), response.body.size());
+    if (write_all(client, headers.data(), headers.size()) && length)
+        write_all(client, response.body.data() + first, length);
 }
 
 // An explicit bind gets a private link for this run, including when testing
@@ -191,7 +236,9 @@ void serve(const std::wstring& bind_ip, uint16_t port, const Handler& handle,
                 setsockopt(client.value, SOL_SOCKET, opt,
                            reinterpret_cast<const char*>(&timeout), sizeof timeout);
             try {
-                send_response(client.value, request(client.value, host, root, handle));
+                std::string range;
+                auto response = request(client.value, host, root, handle, range);
+                send_response(client.value, response, range);
             } catch (const std::exception&) {
                 send_response(client.value, Response::error(500, "Failed to read archive data"));
             }

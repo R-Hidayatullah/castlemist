@@ -43,7 +43,7 @@ function kind(type) {
     if (types.has(type)) return types.get(type);
     const name = type.toUpperCase();
     if (['png', 'webp', 'jpeg', 'bmp', 'gif'].includes(type)) return [name, 'image', 'picture'];
-    if (['wav', 'mp3', 'ogg', 'asnd', 'riff'].includes(type)) return [name, 'music-note-beamed', 'sound'];
+    if (['wav', 'mp3', 'ogg', 'asnd', 'flac', 'audio'].includes(type)) return [name, 'music-note-beamed', 'sound'];
     if (['js', 'json', 'xml', 'html', 'css'].includes(type)) return [name, 'braces', 'document'];
     return [name || 'File', 'file-earmark', ''];
 }
@@ -54,8 +54,8 @@ function typeLabel(type) {
     return kind(type)[0];
 }
 
-function fileIcon(type) {
-    const [, symbol, color] = kind(type);
+function fileIcon(type, container) {
+    const [, symbol, color] = kind(['ASND', 'AMSP', 'ABNK'].includes(container) ? 'audio' : type);
     const wrapper = node('span', null, 'file-icon ' + color);
     wrapper.append(icon(symbol));
     return wrapper;
@@ -165,6 +165,7 @@ async function start() {
         document.title = archive.archive + ' · Castlemist';
         category('All files', archive.total, 'files');
         if (archive.named) category('Named files', archive.named, 'tag', '', '', '1');
+        if (archive.sounds) category('Sounds', archive.sounds, 'music-note-beamed', 'sound', 'audio');
         if (archive.indexed) {
             $('categories').append(node('h2', 'File types'));
             const groups = Object.entries(archive.types).sort((a, b) => b[1] - a[1]);
@@ -212,7 +213,7 @@ function fileRow(item) {
     if (!item.name) subtitle.className = 'mobile-type';
     else subtitle.title = item.name;
     title.append(subtitle);
-    button.append(fileIcon(item.type), title);
+    button.append(fileIcon(item.type, item.container), title);
     button.setAttribute('aria-label', 'Inspect base ID ' + item.id);
     cell.append(button);
     const file = node('td', item.file);
@@ -305,7 +306,7 @@ $('page').onchange = () => {
     else $('page').value = state.page;
 };
 document.addEventListener('keydown', event => {
-    if (event.target.matches('input, select') || $('drawer').open || event.ctrlKey || event.metaKey) return;
+    if (event.target.matches('input, select, audio') || $('drawer').open || event.ctrlKey || event.metaKey) return;
     if (event.key === '/') {
         event.preventDefault();
         $('query').focus();
@@ -349,6 +350,179 @@ function hexPreview(bytes) {
     return pre;
 }
 
+function stepButton(direction, label) {
+    const button = node('button', null, 'btn icon');
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    button.append(icon('chevron-' + direction));
+    return button;
+}
+
+function soundPreview(panel, id, detail, signal) {
+    const section = node('section', null, 'sound-preview');
+    const controls = node('div');
+    panel.append(node('h2', 'Sound preview'), section);
+    section.append(controls);
+    let player, loading;
+    function stop() {
+        loading?.abort();
+        if (player) {
+            player.pause();
+            player.removeAttribute('src');
+            player.load();
+            player = null;
+        }
+    }
+    signal.addEventListener('abort', stop, {once: true});
+
+    function clips(base, list) {
+        controls.replaceChildren();
+        if (!list?.length) {
+            controls.textContent = 'No playable clips found in this file.';
+            return;
+        }
+        const select = node('select', null, 'form-select');
+        select.setAttribute('aria-label', 'Sound clip');
+        list.forEach((clip, i) => {
+            const label = 'Clip ' + (i + 1) + ' · ' + clip.codec + ' · ' + size(clip.bytes);
+            select.add(new Option(label, i + 1));
+        });
+        const error = node('small', null, 'play-error');
+        player = node('audio');
+        player.controls = true;
+        player.preload = 'none';
+        player.setAttribute('aria-label', 'Play selected clip');
+        player.onerror = () => { error.textContent = 'This browser could not play the selected clip.'; };
+        select.onchange = () => {
+            error.textContent = '';
+            player.pause();
+            player.src = 'api/audio?id=' + base + '&clip=' + select.value;
+        };
+        controls.append(list.length === 1 ? select.options[0].text : select, player, error);
+        select.onchange();
+    }
+
+    const sources = detail.sources;
+    if (!sources) return clips(id, detail.clips);
+    if (!sources.length) {
+        controls.textContent = 'No samples from this sound script could be resolved.';
+        return;
+    }
+    // A shared script may have thousands of sources. Load only the active bank.
+    const picker = node('div', null, 'preview-tools');
+    const input = node('input', null, 'form-control');
+    input.type = 'number';
+    input.min = 1;
+    input.max = sources.length;
+    input.setAttribute('aria-label', 'Sample number');
+    const prev = stepButton('left', 'Previous sample');
+    const next = stepButton('right', 'Next sample');
+    const sourceName = node('small');
+    picker.append(prev, 'Sample', input, 'of ' + format(sources.length), next);
+    section.prepend(picker, sourceName);
+    async function choose(index) {
+        stop();
+        index = Math.max(0, Math.min(sources.length - 1, Math.trunc(index)));
+        input.value = index + 1;
+        prev.disabled = index === 0;
+        next.disabled = index === sources.length - 1;
+        const source = sources[index];
+        sourceName.textContent = 'File ID ' + source.file + ' · Base ID ' + source.id;
+        controls.textContent = 'Loading sample…';
+        loading = new AbortController();
+        const pending = loading.signal;
+        try {
+            const sample = await (await request('api/entry?id=' + source.id, pending)).json();
+            if (!pending.aborted) clips(source.id, sample.clips);
+        } catch {
+            if (!pending.aborted) controls.textContent = 'Could not load this sample.';
+        }
+    }
+    prev.onclick = () => choose(Number(input.value) - 2);
+    next.onclick = () => choose(Number(input.value));
+    input.onchange = () => choose(Number(input.value) - 1);
+    input.onkeydown = event => { if (event.key === 'Enter') input.blur(); };
+    choose(0);
+}
+
+function stringPreview(panel, id, signal) {
+    const section = node('section', null, 'strings');
+    const summary = node('small');
+    const search = node('input', null, 'form-control');
+    search.type = 'search';
+    search.maxLength = 120;
+    search.placeholder = 'Find text or record number';
+    search.setAttribute('aria-label', 'Find in STRS');
+    const all = node('input');
+    all.type = 'checkbox';
+    const label = node('label');
+    label.append(all, 'Include locked and empty records');
+    const records = node('div', null, 'records');
+    const pages = node('div', null, 'preview-tools');
+    const count = node('span');
+    count.setAttribute('aria-live', 'polite');
+    const prev = stepButton('left', 'Previous strings');
+    const next = stepButton('right', 'Next strings');
+    pages.append(prev, count, next);
+    pages.hidden = true;
+    section.append(summary, search, label, records, pages);
+    panel.append(node('h2', 'STRS string table'), section);
+
+    let page = 1, pending, timer;
+    function cancel() {
+        clearTimeout(timer);
+        pending?.abort();
+    }
+    signal.addEventListener('abort', cancel, {once: true});
+    async function read(number) {
+        cancel();
+        pending = new AbortController();
+        const current = pending.signal;
+        const query = new URLSearchParams({id, page: number, q: search.value.trim(), readable: all.checked ? 0 : 1});
+        try {
+            const result = await (await request('api/strings?' + query, current)).json();
+            if (current.aborted) return;
+            const {items, total, pageSize, locked, empty} = result;
+            page = number;
+            const readable = result.count - locked - empty;
+            summary.textContent = format(readable) + ' readable · ' + format(locked) + ' locked · ' + format(empty) + ' empty';
+            label.hidden = !locked && !empty;
+            records.replaceChildren();
+            records.scrollTop = 0;
+            for (const record of items) {
+                const row = node('div');
+                const text = node('span', record.locked ? 'Locked' : record.text || 'Empty');
+                if (record.locked || !record.text) text.className = 'unavailable';
+                row.append(node('small', '#' + record.index), text);
+                row.title = record.length + ' bytes';
+                records.append(row);
+            }
+            if (!total) {
+                records.textContent = !result.count ? 'No complete records found.' :
+                    !all.checked && !readable ? 'This table has no readable strings.' : 'No matching records.';
+            }
+            const first = (page - 1) * pageSize;
+            count.textContent = format(first + 1) + '–' + format(first + items.length) + ' of ' + format(total);
+            pages.hidden = total <= pageSize;
+            prev.disabled = page === 1;
+            next.disabled = first + pageSize >= total;
+        } catch (error) {
+            if (!current.aborted) {
+                records.textContent = error.message;
+                pages.hidden = true;
+            }
+        }
+    }
+    prev.onclick = () => read(page - 1);
+    next.onclick = () => read(page + 1);
+    all.onchange = () => read(1);
+    search.oninput = () => {
+        cancel();
+        timer = setTimeout(() => read(1), 200);
+    };
+    read(1);
+}
+
 async function showDetail(item) {
     preview?.abort();
     preview = new AbortController();
@@ -375,13 +549,15 @@ async function showDetail(item) {
                 window.prompt('Copy base ID', item.id);
             }
         };
-        identity.append(fileIcon(detail.type), name, copy);
+        identity.append(fileIcon(detail.type, detail.container), name, copy);
         const download = node('a', 'Download file', 'btn btn-primary download');
         download.prepend(icon('download'));
         download.href = 'api/download?id=' + item.id;
         download.download = detail.filename;
         panel.replaceChildren(identity, detail.downloadable ? download :
             node('p', 'This file exceeds the web download limit of 256 MiB.', 'message'));
+        if (detail.clips || detail.sources) soundPreview(panel, item.id, detail, signal);
+        if (detail.type === 'strs') stringPreview(panel, item.id, signal);
         if (detail.image || detail.type === 'texture' || detail.type === 'dds') {
             const frame = node('div', null, 'preview');
             panel.append(node('h2', 'Preview'), frame);

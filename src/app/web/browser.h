@@ -24,7 +24,7 @@ private:
     Query previous;
     std::vector<std::pair<uint32_t, uint32_t>> results; // sort key, archive row
     Response files(Query query);
-    Response entry(const std::string& path, uint32_t id);
+    Response entry(const std::string& path, uint32_t id, Query& query);
 };
 
 } // namespace castlemist::web

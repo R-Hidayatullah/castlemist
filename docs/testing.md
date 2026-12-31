@@ -31,7 +31,7 @@ builds, follow the [Release instructions](building.md#configure-and-build).
 | `media` | Audio formats and rejection paths |
 | `ui` | Layout, Hero Equipment, preview routing and manifest lookup |
 | `dat` | End-to-end extraction with a real archive |
-| `cli_web` | Embedded browser assets, loopback routing, private links, pagination, ID aliases, index filters, previews and decoded downloads using a synthetic archive |
+| `cli_web` | Embedded browser assets, loopback routing, private links, pagination, ID aliases, index filters, texture previews, STRS search, audio clips and byte ranges, and decoded downloads using a synthetic archive |
 | `cli_*` | Template generation, character export, decoder options, texture and manifest indexing, asset types, names and Hero artwork IDs |
 | `gw2bgfx_selftest` | Shader selection and drawing checks when bgfx and tools are enabled |
 
