@@ -48,6 +48,15 @@ Response Browser::pimg(uint32_t id, bool tiles, Query& query) {
             return Response::error(415, "Expected a PIMG packfile");
         extract::PimgImage image;
         if (!extract::parse_pimg(data, image)) return Response::error(422, "Invalid PIMG page table");
+        const auto ids = get_by_file_id(dat, id);
+        extract::TyriaLayout next;
+        if (extract::tyria_detail(ids, image.views.front())) {
+            auto world = image.views.front();
+            next = extract::prepare_tyria(dat, ids, world);
+            image.views.front().label = "Stored PIMG - " + image.views.front().label;
+            if (next.background_count) image.views.insert(image.views.begin(), std::move(world));
+        }
+        layout = std::move(next);
         atlas = std::move(image);
         atlas_id = id;
     }
@@ -59,7 +68,9 @@ Response Browser::pimg(uint32_t id, bool tiles, Query& query) {
         for (const auto& v : atlas.views) {
             total += v.pages.size();
             if (total > 100000) return Response::error(413, "PIMG exceeds 100,000 pages");
-            const auto units = extract::tyria_units(ids, v);
+            const bool detail = extract::tyria_detail(ids, v);
+            const bool composed = layout.background_count && views.empty();
+            const auto units = detail && !composed ? 0 : extract::tyria_units(ids, v);
             world |= units != 0;
             // Cell coordinates are relative to the cropped image. Preserve
             // the absolute pixel origin separately for continent projections.
@@ -73,6 +84,17 @@ Response Browser::pimg(uint32_t id, bool tiles, Query& query) {
                              {"tw", v.tileW}, {"th", v.tileH}, {"units", units},
                              {"ox", uint64_t(v.minX) * v.tileW}, {"oy", uint64_t(v.minY) * v.tileH},
                              {"pages", std::move(pages)}});
+            if (composed) {
+                auto& map = views.back();
+                map["backgroundCount"] = layout.background_count;
+                map["backgroundSpan"] = layout.background_span;
+                map["clips"] = layout.clips;
+                map["detailScale"] = extract::map_styles[unsigned(extract::MapKind::Map)].minimum;
+            } else if (detail && !layout.background_count) {
+                views.back()["notice"] = extract::map_overlay().empty()
+                    ? "Stored PIMG. Run tools/gw2_api.py --map-overlays and restart to load the world map."
+                    : "Stored PIMG. The Tyria background or map boundaries are unavailable.";
+            }
         }
         json info = {{"views", std::move(views)}};
         if (world) info["overlay"] = overlay();

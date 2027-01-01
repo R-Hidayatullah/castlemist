@@ -200,6 +200,18 @@ def check(exe, indexer, folder):
         result = subprocess.run([exe, '--web', dat, *args], capture_output=True, timeout=10)
         assert result.returncode != 0 and not result.stdout
 
+    # A partial archive has the sparse world layer but no painted background.
+    # It must still open, without projecting labels onto the stored layout.
+    partial = folder / 'partial.dat'
+    detail = bytearray(pimg())
+    struct.pack_into('<II', detail, 64, 512, 512)
+    archive(partial, [b'unmapped', struct.pack('<II', 96106, 3), bytes(detail)])
+    with server(exe, partial) as get:
+        info = get('api/pimg?id=3')
+        assert 'overlay' not in info and len(info['views']) == 1
+        view = info['views'][0]
+        assert view['units'] == 0 and view['name'].startswith('Stored PIMG') and view['notice']
+
 
 def check_model(exe, dat):
     args = [dat, '--bind', '127.0.0.1']

@@ -52,7 +52,7 @@ def map_overlays(floors):
         if floor["texture_dims"] != [81920, 114688]:
             raise ValueError("Unexpected Tyria reference size")
         for region in floor["regions"].values():
-            regions.setdefault(region["id"], region)
+            selected = set()
             for area in region["maps"].values():
                 # Story instances often reuse an entire open-world rectangle.
                 # Prefer the version with the most waypoints and objectives.
@@ -60,9 +60,15 @@ def map_overlays(floors):
                 if not waypoints and not area["tasks"]:
                     continue
                 key = tuple(map(tuple, area["continent_rect"]))
+                selected.add(key)
                 score = waypoints + len(area["tasks"])
                 if key not in maps or maps[key][0] < score:
                     maps[key] = score, area
+            # A region may appear on several floors with different anchors.
+            # Floor 1 only has Istan for the Desert. Floor 49 has the mainland.
+            previous = regions.get(region["id"])
+            if selected and (not previous or len(selected) > len(previous[1])):
+                regions[region["id"]] = region, selected
 
     marks = []
 
@@ -77,10 +83,27 @@ def map_overlays(floors):
             mark["level"] = item["level"]
         marks.append(mark)
 
-    for region in regions.values():
-        add("region", region)
+    def contains(rect, coord):
+        (left, top), (right, bottom) = rect
+        return coord and left <= coord[0] <= right and top <= coord[1] <= bottom
+
+    def center(rect):
+        return [(a + b) / 2 for a, b in zip(*rect)]
+
+    for region, rectangles in regions.values():
+        coord = region.get("label_coord")
+        if not any(contains(rect, coord) for rect in rectangles):
+            # Some API labels sit over empty space. Anchor them to the
+            # closest member map, even when the API region rectangle is stale.
+            def distance(rect):
+                return sum((a - b) ** 2 for a, b in zip(center(rect), coord or [0, 0])), rect
+            coord = center(min(rectangles, key=distance))
+        add("region", dict(region, label_coord=coord))
     for _, area in maps.values():
-        add("map", area, bounds=area["continent_rect"])
+        rect = area["continent_rect"]
+        if not contains(rect, area.get("label_coord")):
+            area = dict(area, label_coord=center(rect))
+        add("map", area, bounds=rect)
         for sector in area["sectors"].values():
             add("sector", sector)
         for task in area["tasks"].values():

@@ -9,6 +9,8 @@ namespace castlemist::extract {
 // Continent coordinates per PIMG pixel. Zero for terrain weights, local
 // interiors and any other image without a known world-space registration.
 unsigned tyria_units(std::span<const uint32_t> file_ids, const PimgView& view);
+inline constexpr unsigned tyria_width = 81920, tyria_height = 114688;
+bool tyria_detail(std::span<const uint32_t> file_ids, const PimgView& view);
 
 enum class MapKind { Region, Map, Sector, Waypoint, Heart, Landmark, Vista, Hero, Mastery, Unlock, Adventure };
 enum class MapLayer { Names, Waypoints, Hearts, Interests, Challenges, Coverage, Borders, Count };
@@ -50,5 +52,17 @@ struct MapMark {
 
 std::vector<MapMark> parse_map_overlay(std::string_view text);
 const std::vector<MapMark>& map_overlay();
+
+// The detail atlas contains two placements of older zones. Use one
+// continent-sized background, then only the current map footprints.
+using MapClip = std::array<float, 4>; // left, top, right, bottom in local tile UV
+struct TyriaLayout {
+    size_t background_count = 0;
+    unsigned background_span = 1; // in detail cells
+    std::vector<std::vector<MapClip>> clips; // one list per detail page
+};
+TyriaLayout compose_tyria(PimgView& detail, unsigned units, const PimgView& background,
+                           std::span<const MapMark> marks);
+TyriaLayout prepare_tyria(Gw2Dat& dat, std::span<const uint32_t> ids, PimgView& view);
 
 } // namespace castlemist::extract

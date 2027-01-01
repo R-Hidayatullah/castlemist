@@ -53,11 +53,26 @@ marker positions and polygon vertices from the same floor snapshot.
 | 96178, 93586 | 8 |
 | 96113, 93526 | 32 |
 
-Use the file ID aliases, since base IDs change. A sparse layer can have
-large empty margins. Dividing by its occupied width would stretch the
-overlay. For each vertex, divide by the layer's units per pixel and subtract
-the first page's grid origin in pixels. Apply the image's fit, zoom, pan and
-desktop rotation to the result. Text and markers remain upright.
+Use the file ID aliases, since base IDs change. In the tested archive,
+`96106` has 5,433 stored cells in a cropped 68,608 by 105,984 image.
+Some areas appear twice, 64 columns and 32 rows apart in the 512-pixel
+grid. The two placements can reference different files. Cropping a whole
+side of the image would also remove current western areas.
+
+Castlemist builds a single 81,920 by 114,688 continent in reference units.
+The overview uses the painted 20 by 28 grid from `96178` (or the 5 by 7
+grid from `96113` at 32 units per pixel). At the map-name zoom threshold
+it adds detail pages clipped to the union of the selected maps' published
+`continent_rect` values. A page can straddle more than one map. Clipping
+in page coordinates keeps the result aligned through rotation. This is a
+viewer reconstruction. Rectangular edges can remain visible where the
+detailed and painted artwork meet. **Stored PIMG** preserves the original
+page layout without projected labels, including in partial archives.
+
+Divide each marker or polygon vertex by the layer's units per pixel and
+subtract the view's grid origin in pixels (zero for the composed map).
+Apply the image's fit, zoom, pan and desktop rotation to the result.
+Text and markers remain upright.
 
 ## Public snapshot and scope
 
@@ -65,7 +80,14 @@ desktop rotation to the result. Text and markers remain upright.
 and [floor 49](https://api.guildwars2.com/v2/continents/1/floors/49) for
 the Crystal Desert. It keeps maps with waypoints or tasks, preferring the
 record with the most such features for each shared map rectangle. This
-reduces duplicate story instances. Every heart uses the task's published
+reduces duplicate story instances. For regions on both floors, the floor
+with more distinct selected map rectangles supplies the label. In particular,
+floor 1 has only Domain of Istan for Crystal Desert, while floor 49 puts
+the label on the mainland. Labels outside all of a region's member maps
+move to the closest member map center. A map label outside its own bounds
+moves to its center.
+
+Every heart uses the task's published
 `bounds`. Sector polygons come from the separate `sectors` collection.
 A polygon describes the published footprint. In-game eligibility can depend
 on additional state.

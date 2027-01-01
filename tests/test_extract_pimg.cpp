@@ -105,6 +105,38 @@ CM_TEST(pimg, world_registration_cropped_and_rotated) {
         CHECK(std::abs(mark.y0-(cell.y0+cell.y1)/2)<.001);
     }
 }
+CM_TEST(pimg, world_map_keeps_current_footprints_only) {
+    PimgView detail, background;
+    detail.tileW=detail.tileH=background.tileW=background.tileH=512;
+    detail.maxX=87; detail.maxY=118;
+    // An older copy 64 columns west and 32 rows north, two mainland
+    // tiles and a real western map that a simple half-atlas crop would lose.
+    detail.pages={{22,25,1},{86,57,2},{7,118,3},{87,57,4}};
+    background.maxX=19; background.maxY=27;
+    for (unsigned y=0;y<28;++y) for (unsigned x=0;x<20;++x)
+        background.pages.push_back({x,y,1000+y*20+x});
+    MapMark mainland, west;
+    mainland.kind=west.kind=MapKind::Map;
+    mainland.bounds={{86*512+128,57*512+64},{87*512+256,58*512}};
+    west.bounds={{7*512,118*512},{8*512,119*512}};
+    const MapMark marks[]={mainland,west};
+    CHECK(!compose_tyria(detail,1,{},marks).background_count);
+    CHECK(!compose_tyria(detail,1,background,{}).background_count);
+    CHECK_EQ(detail.pages.size(),size_t(4));
+    const auto layout=compose_tyria(detail,1,background,marks);
+    CHECK_EQ(detail.width(),81920u); CHECK_EQ(detail.height(),114688u);
+    CHECK_EQ(layout.background_count,size_t(560)); CHECK_EQ(layout.background_span,8u);
+    CHECK_EQ(detail.pages.size(),size_t(563)); CHECK_EQ(layout.clips.size(),size_t(3));
+    CHECK_EQ(detail.pages[560].fileId,2u); CHECK_EQ(detail.pages[561].fileId,3u);
+    CHECK_EQ(detail.pages[562].fileId,4u);
+    CHECK((layout.clips[0][0]==MapClip{.25f,.125f,1,1}));
+    CHECK((layout.clips[1][0]==MapClip{0,0,1,1}));
+    CHECK((layout.clips[2][0]==MapClip{0,.125f,.5f,1}));
+    PimgTransform tx(detail.width(),detail.height(),901,500,3.5,.3,-.24,1);
+    auto a=tx.page(detail,detail.pages[0],layout.background_span);
+    auto b=tx.page(detail,detail.pages[1],layout.background_span);
+    CHECK_EQ(a.y0,b.y1);
+}
 CM_TEST(pimg, overlay_geometry_and_invalid_inputs) {
     auto marks=parse_map_overlay(R"({"size":[81920,114688],"marks":[
         {"kind":"heart","name":"Help out","level":4,"coord":[3,4],"bounds":[[0,0],[4,2],[2,8]]},

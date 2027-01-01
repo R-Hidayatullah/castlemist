@@ -112,7 +112,7 @@ void append_image_info(std::wstring& text, const ExtractedEntry& entry) {
                 else if(!pg.fileId) ++absent;
             }
             text+=L"\r\n"+std::wstring(v.label.begin(),v.label.end())+L"\r\n";
-            text+=L"Dimensions: "+std::to_wstring(v.width())+L" x "+std::to_wstring(v.height())+L"\r\n";
+            text+=L"Stored dimensions: "+std::to_wstring(v.width())+L" x "+std::to_wstring(v.height())+L"\r\n";
             text+=L"Page size: "+std::to_wstring(v.tileW)+L" x "+std::to_wstring(v.tileH)+L"\r\n";
             text+=L"Pages: "+std::to_wstring(v.pages.size())+L" ("+std::to_wstring(solids)+L" solid, "+std::to_wstring(absent)+L" no reference)\r\n";
             auto format=[&](const wchar_t* name,uint32_t f) {

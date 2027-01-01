@@ -79,11 +79,16 @@ void search_preview(bool open_file) {
     SetWindowTextW(g_app->hwnd_status_label, L"Match selected in preview.");
 }
 
-static void select_atlas_view(const extract::PimgView& view) {
+static uint32_t atlas_base_id() {
     const auto index = g_app->current_entry.kind == PreviewKind::Content ?
         g_app->content_sub_mft_index : g_app->current_mft_index;
-    gfx::set_pimg(g_app->data_gw2, view, index + 1);
+    return index + 1;
+}
+
+static void select_atlas_view(const extract::PimgView& view, bool stored=false) {
+    gfx::set_pimg(g_app->data_gw2, view, stored ? 0 : atlas_base_id());
     auto label = gfx::pimg_map_units() ? L"Map layers..." : core::from_ascii(view.label);
+    if (stored) label = L"Stored PIMG...";
     SetWindowTextW(g_app->hwnd_pimg_layer, label.c_str());
 }
 
@@ -99,7 +104,7 @@ void show_pimg_preview(const ExtractedEntry& entry) {
     SendMessageW(g_app->hwnd_alpha,CB_SETCURSEL,0,0);
 }
 
-static void focus_area(const extract::PimgView& v, const extract::MapMark& area) {
+static void focus_area(const extract::MapMark& area) {
     const auto units = gfx::pimg_map_units();
     if (!units || area.bounds.size() != 2) return;
     const auto a = area.bounds[0], b = area.bounds[1];
@@ -107,15 +112,14 @@ static void focus_area(const extract::PimgView& v, const extract::MapMark& area)
     RECT r{};
     GetClientRect(g_app->hwnd_preview, &r);
     const float w = std::max<LONG>(1, r.right), h = std::max<LONG>(1, r.bottom);
-    const float fit = std::min(w / v.width(), h / v.height());
-    const float x = (a.x + b.x) / (2 * units) - v.minX * v.tileW;
-    const float y = (a.y + b.y) / (2 * units) - v.minY * v.tileH;
-    g_app->preview_pan_x = (x - v.width() * .5f) * fit / w;
-    g_app->preview_pan_y = (y - v.height() * .5f) * fit / h;
+    // Fit and pan refer to the composed continent, including its margins.
+    const float fit = std::min(w / extract::tyria_width, h / extract::tyria_height);
+    g_app->preview_pan_x = (a.x + b.x - extract::tyria_width) * .5f * fit / w;
+    g_app->preview_pan_y = (a.y + b.y - extract::tyria_height) * .5f * fit / h;
     g_app->preview_rotation_quarters = 0;
     gfx::set_rotation(0);
     g_app->preview_zoom = 1;
-    zoom_by(.92f * units * std::min(w / (b.x-a.x), h / (b.y-a.y)) / fit);
+    zoom_by(.92f * std::min(w / (b.x-a.x), h / (b.y-a.y)) / fit);
 }
 
 void choose_pimg_layer(HWND hwnd) {
@@ -124,13 +128,18 @@ void choose_pimg_layer(HWND hwnd) {
     auto atlas=e.pimg;
     HMENU menu=CreatePopupMenu();
     if(!menu) return;
+    constexpr UINT world = 199, toggle = 200, jump = 300;
+    const auto ids = get_by_file_id(g_app->data_gw2, atlas_base_id());
+    const bool detail = extract::tyria_detail(ids, atlas->views.front());
+    if (detail)
+        AppendMenuW(menu, gfx::pimg_map_units() ? MF_CHECKED : MF_STRING, world, L"Tyria world map");
     for(size_t i=0;i<atlas->views.size();++i) {
         const auto& v=atlas->views[i];
         std::wstring label(v.label.begin(),v.label.end());
+        if (detail) label = L"Stored PIMG - " + label;
         label+=L" - "+std::to_wstring(v.width())+L" x "+std::to_wstring(v.height());
         AppendMenuW(menu,MF_STRING,UINT_PTR(i+1),label.c_str());
     }
-    constexpr UINT toggle = 200, jump = 300;
     std::vector<std::pair<std::wstring, const extract::MapMark*>> areas;
     if (gfx::pimg_map_units()) {
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -159,16 +168,16 @@ void choose_pimg_layer(HWND hwnd) {
     DestroyMenu(menu);
     if(!choice || e.pimg!=atlas) return;
     if (choice >= jump && choice-jump < areas.size()) {
-        focus_area(atlas->views.front(), *areas[choice-jump].second);
+        focus_area(*areas[choice-jump].second);
         return;
     }
     if (choice >= toggle && choice-toggle < extract::map_layers.size()) {
         gfx::set_pimg_layers(gfx::pimg_layers() ^ (1u << (choice-toggle)));
         return;
     }
-    if (choice > atlas->views.size()) return;
-    const auto& view=atlas->views[choice-1];
-    select_atlas_view(view);
+    if (choice != world && choice > atlas->views.size()) return;
+    const auto& view=atlas->views[choice == world ? 0 : choice-1];
+    select_atlas_view(view, detail && choice != world);
     g_app->preview_rotation_quarters=0; fit_view();
 }
 

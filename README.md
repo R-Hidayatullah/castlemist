@@ -196,8 +196,13 @@ default material permutation or emitter list. Those columns and
 
 ### Tyria map overlays
 
-Open `file:96106` for the detailed Tyria layer or `file:97460` for the
-background. In the desktop preview choose **Map layers... > Go to area >
+Open `file:96106` for **Tyria world map**. The overview shows the painted
+continent. Zoom in for detailed tiles inside each map's boundaries. To see
+the original page grid, including repeated areas, choose **Stored PIMG**
+in the desktop layer menu or the web layer picker. The stored view has
+no geographic labels. Open `file:97460` for the higher-resolution background.
+
+In the desktop preview choose **Map layers... > Go to area >
 Queensdale**. In the web preview choose **Expand atlas** and select
 **Queensdale**. Zoom in to see area names and symbols. Point to a symbol
 for its name or heart objective. On a touch screen, tap it.
@@ -207,8 +212,9 @@ features on and off. Gold polygons show the published renown heart areas.
 **Sector borders** draws the separate area boundaries. The overlays show
 static geography and do not reflect your character's progress.
 
-If the build has no map data, or to refresh it, run the following command
-from the project root. It uses the public GW2 API without an account key.
+If the build has no map data or an older snapshot places Crystal Desert
+over Istan, run the following command from the project root. It uses the
+public GW2 API without an account key.
 
 ```powershell
 python tools/gw2_api.py --map-overlays

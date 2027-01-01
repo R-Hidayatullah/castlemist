@@ -1,4 +1,5 @@
 #include "castlemist/extract/map_overlay.h"
+#include "castlemist/native/cmp_decompress_method0.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -21,6 +22,83 @@ unsigned tyria_units(std::span<const uint32_t> ids, const PimgView& v) {
         }
     }
     return 0;
+}
+
+bool tyria_detail(std::span<const uint32_t> ids, const PimgView& v) {
+    for (auto id : ids)
+        if (id == 97460 || id == 96435 || id == 96178 || id == 96113) return false;
+    return tyria_units(ids, v) != 0;
+}
+
+TyriaLayout compose_tyria(PimgView& detail, unsigned units, const PimgView& background,
+                           std::span<const MapMark> marks) {
+    if (!units || units > 32 || detail.tileW != 512 || detail.tileH != 512 ||
+        background.pages.empty() || background.tileW != 512 || background.tileH != 512 ||
+        background.minX || background.minY || !background.width() || !background.height()) return {};
+    const unsigned edge = 512 * units;
+    const unsigned span = tyria_width / background.width() / units;
+    if (!span || background.width() * span * units != tyria_width ||
+        background.height() * span * units != tyria_height ||
+        background.pages.size() != size_t(background.maxX + 1) * (background.maxY + 1)) return {};
+
+    TyriaLayout layout;
+    layout.background_span = span;
+    layout.background_count = background.pages.size();
+    auto pages = background.pages;
+    for (auto& page : pages) {
+        page.x *= span;
+        page.y *= span;
+    }
+    // Clip at map edges, not just page edges. Several legacy and current
+    // zones occupy different parts of the same 512-pixel page.
+    std::vector<MapClip> areas;
+    for (const auto& mark : marks) {
+        if (mark.kind != MapKind::Map || mark.bounds.size() != 2) continue;
+        auto a = mark.bounds[0], b = mark.bounds[1];
+        areas.push_back({a.x/edge, a.y/edge, b.x/edge, b.y/edge});
+    }
+    if (areas.empty()) return {};
+    for (const auto& page : detail.pages) {
+        if (page.x >= tyria_width/edge || page.y >= tyria_height/edge ||
+            page.is_solid() || !page.fileId) continue;
+        std::vector<MapClip> clips;
+        for (const auto& area : areas) {
+            float left = std::max(0.f, area[0] - page.x), top = std::max(0.f, area[1] - page.y);
+            float right = std::min(1.f, area[2] - page.x), bottom = std::min(1.f, area[3] - page.y);
+            if (left < right && top < bottom) clips.push_back({left, top, right, bottom});
+        }
+        if (clips.empty()) continue;
+        pages.push_back(page);
+        layout.clips.push_back(std::move(clips));
+    }
+    detail.pages = std::move(pages);
+    detail.minX = detail.minY = 0;
+    detail.maxX = tyria_width/edge - 1;
+    detail.maxY = tyria_height/edge - 1;
+    detail.label = "Tyria world map";
+    return layout;
+}
+
+TyriaLayout prepare_tyria(Gw2Dat& dat, std::span<const uint32_t> ids, PimgView& view) {
+    if (!tyria_detail(ids, view) || map_overlay().empty()) return {};
+    const auto units = tyria_units(ids, view);
+    // The 20 x 28 painted atlas is inexpensive at fit and covers all gaps
+    // between maps. The smallest detail layer has its own 5 x 7 companion.
+    const auto base = get_by_base_id(dat, units == 32 ? 96113 : 96178);
+    if (!base || base > dat.mft_data_list.size()) return {};
+    const auto& entry = dat.mft_data_list[base - 1];
+    constexpr size_t limit = 1u << 20;
+    if (entry.size > limit) return {};
+    try {
+        auto bytes = read_entry_bytes(dat.file_info.file_path, entry);
+        auto data = cmp::decode_archive_payload_with_policy(bytes, entry.extra_bytes(), limit);
+        PimgImage background;
+        if (parse_pimg(data, background))
+            return compose_tyria(view, units, background.views.front(), map_overlay());
+    } catch (const std::exception&) {
+        // The source atlas is still inspectable in a partial archive.
+    }
+    return {};
 }
 
 std::vector<MapMark> parse_map_overlay(std::string_view text) {

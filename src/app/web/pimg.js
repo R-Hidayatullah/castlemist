@@ -102,7 +102,8 @@ async function pimgPreview(panel, id, signal) {
     options.append(filters);
     function showOptions() {
         jump.hidden = filters.hidden = !view.units || !maps.length;
-        note.hidden = !view.units;
+        note.hidden = !view.units && !view.notice;
+        note.textContent = view.notice || '';
     }
     showOptions();
     viewPicker.onchange = () => {
@@ -259,12 +260,18 @@ async function pimgPreview(panel, id, signal) {
         const scale = fit() * zoom, mode = Number(channels.value);
         const left = w / 2 - cx * scale, top = h / 2 - cy * scale;
         const tw = view.tw * scale, th = view.th * scale;
+        const backgrounds = view.backgroundCount || 0;
+        const overview = backgrounds && scale / view.units < view.detailScale;
         const visible = [];
+        let visibleBackgrounds = 0;
         view.pages.forEach(([x, y, solid], i) => {
+            if (overview && i >= backgrounds) return;
+            const span = i < backgrounds ? view.backgroundSpan : 1;
             const a = left + x * tw, b = top + y * th;
-            if (a >= w || b >= h || a + tw <= 0 || b + th <= 0) return;
+            if (a >= w || b >= h || a + tw * span <= 0 || b + th * span <= 0) return;
             const x0 = Math.round(a * ratio), y0 = Math.round(b * ratio);
-            const dx = Math.round((a + tw) * ratio) - x0, dy = Math.round((b + th) * ratio) - y0;
+            const dx = Math.round((a + tw * span) * ratio) - x0;
+            const dy = Math.round((b + th * span) * ratio) - y0;
             if (!dx || !dy) return;
             if (solid !== undefined) {
                 const rgba = new Uint8ClampedArray([solid & 255, (solid >>> 8) & 255, (solid >>> 16) & 255, solid >>> 24]);
@@ -272,20 +279,40 @@ async function pimgPreview(panel, id, signal) {
                 ctx.fillStyle = 'rgba(' + rgba.slice(0, 3).join(',') + ',' + rgba[3] / 255 + ')';
                 ctx.fillRect(x0, y0, dx, dy);
             } else {
-                visible.push({i, distance: (a + tw / 2 - w / 2) ** 2 + (b + th / 2 - h / 2) ** 2});
+                if (i < backgrounds) ++visibleBackgrounds;
+                visible.push({i, distance: (a + tw * span / 2 - w / 2) ** 2 + (b + th * span / 2 - h / 2) ** 2});
                 const tile = cache.get(i);
                 if (tile) {
                     cache.delete(i);
                     cache.set(i, tile);
-                    if (tile.bitmap) ctx.drawImage(tile.bitmap, x0, y0, dx, dy);
+                    if (!tile.bitmap) return;
+                    const clips = i >= backgrounds && view.clips?.[i - backgrounds];
+                    if (clips) {
+                        ctx.save();
+                        ctx.beginPath();
+                        for (const [l, t, r, b] of clips) {
+                            const x = Math.round(l * dx), y = Math.round(t * dy);
+                            ctx.rect(x0 + x, y0 + y, Math.round(r * dx) - x, Math.round(b * dy) - y);
+                        }
+                        ctx.clip();
+                    }
+                    ctx.drawImage(tile.bitmap, x0, y0, dx, dy);
+                    if (clips) ctx.restore();
                 }
             }
         });
-        let edge = 8;
-        while (edge < Math.max(tw, th) * ratio && edge < 1024) edge *= 2;
-        edge = Math.min(edge, Math.max(view.tw, view.th));
-        while (edge > 8 && visible.length * edge * edge * 4 > budget) edge = Math.floor(edge / 2);
-        const missing = visible.filter(({i}) => !cache.has(i) || cache.get(i).edge !== edge);
+        function tileSize(count, span) {
+            let edge = 8;
+            while (edge < Math.max(tw, th) * ratio * span && edge < 1024) edge *= 2;
+            edge = Math.min(edge, Math.max(view.tw, view.th));
+            const limit = backgrounds ? budget / 2 : budget;
+            while (edge > 8 && count * edge * edge * 4 > limit) edge = Math.floor(edge / 2);
+            return edge;
+        }
+        const baseEdge = tileSize(visibleBackgrounds, view.backgroundSpan || 1);
+        const detailEdge = tileSize(visible.length - visibleBackgrounds, 1);
+        const wanted = i => i < backgrounds ? baseEdge : detailEdge;
+        const missing = visible.filter(({i}) => cache.get(i)?.edge !== wanted(i));
         const bad = visible.filter(({i}) => cache.has(i) && !cache.get(i).bitmap).length;
         if (bytes > budget || cache.size > 12000) {
             const active = new Set(visible.map(p => p.i));
@@ -298,9 +325,10 @@ async function pimgPreview(panel, id, signal) {
             }
         }
         if (missing.length && !loading && !failed) {
+            const edge = wanted(missing[0].i);
             const count = Math.min(48, Math.floor(4194304 / (edge * edge)));
-            missing.sort((a, b) => a.distance - b.distance);
-            fetchTiles(missing.slice(0, count).map(p => p.i), edge, mode);
+            const batch = missing.filter(p => wanted(p.i) === edge).sort((a, b) => a.distance - b.distance);
+            fetchTiles(batch.slice(0, count).map(p => p.i), edge, mode);
         }
         summary.textContent = failed ? 'Load failed · Fit to retry' : Math.round(zoom * 100) + '% · ' +
             (missing.length ? (visible.length - missing.length) + '/' + visible.length : view.w + ' × ' + view.h) +

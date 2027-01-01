@@ -69,7 +69,7 @@ cbuffer ViewParams : register(b0) {
     float2 offset;
     float rotation;
     float alphaMode;   // 0 RGB, 1 composite, 2 A, 3 R, 4 G, 5 B
-    float tileMode; // 0 image, 1 texture page, 2 background, 3 solid page, 4 sky chart
+    float tileMode; // 0 image, 1 texture page, 2 background, 3 solid page, 4 sky chart, 5 clipped map
     float _pad;
     float4 background; // RGB plus a checkerboard flag
     float4 solidColor;
@@ -80,7 +80,7 @@ struct VSOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 VSOut VSMain(uint id : SV_VertexID) {
     float2 pos[4] = { float2(-1,-1), float2(-1,1), float2(1,-1), float2(1,1) };
     VSOut o;
-    o.pos = float4((tileMode == 1.0 || tileMode == 3.0) ? pos[id]*imageScale+offset : pos[id], 0.0, 1.0);
+    o.pos = float4((tileMode == 1.0 || tileMode == 3.0 || tileMode == 5.0) ? pos[id]*imageScale+offset : pos[id], 0.0, 1.0);
     float2 p = tileMode > 0.5 ? pos[id] * float2(0.5, -0.5)
                               : (pos[id] - offset) * float2(0.5, -0.5) / imageScale;
     float s = sin(rotation), c = cos(rotation);
@@ -98,6 +98,9 @@ float4 PSMain(VSOut input) : SV_TARGET {
         bg = (fmod(cb.x + cb.y, 2.0) < 1.0) ? 0.62 : 0.40;
     }
     if (tileMode == 2.0) return float4(bg, 1.0);
+    // Clip in unrotated page coordinates. Leave the painted atlas visible
+    // outside the current map, even for a partially occupied edge tile.
+    if (tileMode == 5.0 && (any(input.uv < solidColor.xy) || any(input.uv >= solidColor.zw))) discard;
     if (any(input.uv < 0.0) || any(input.uv > 1.0))
         return float4(bg, 1.0);
     float4 texel = tileMode == 4.0 ? float4(5.0/255, 10.0/255, 24.0/255, 1.0)
@@ -210,6 +213,7 @@ struct PageCache {
 };
 struct PimgState {
     extract::PimgView view;
+    extract::TyriaLayout layout;
     detail::MapOverlay overlay;
     std::map<uint32_t,MftData> entries;
     std::shared_ptr<const std::string> path;
@@ -245,14 +249,16 @@ ComPtr<ID3D11ShaderResourceView> page_srv(uint32_t w,uint32_t h,const uint8_t* r
     return result;
 }
 
-void draw_page(const detail::PimgRect& r,ID3D11ShaderResourceView* srv,float mode,uint32_t solid=0) {
+void draw_page(const detail::PimgRect& r,ID3D11ShaderResourceView* srv,float mode,uint32_t solid=0,
+               const extract::MapClip* clip=nullptr) {
     const COLORREF bg=g_image_background;
     ViewParams v{float((r.x1-r.x0)/g_client_width),float((r.y1-r.y0)/g_client_height),
         float((r.x0+r.x1)/g_client_width-1.),float(1.-(r.y0+r.y1)/g_client_height),
-        mode>1.5f?0.f:float(g_rotation_quarters)*kPi*.5f,
+        mode==1.f || clip ? float(g_rotation_quarters)*kPi*.5f : 0.f,
         static_cast<float>(g_image_view),mode,0,
         {GetRValue(bg)/255.f,GetGValue(bg)/255.f,GetBValue(bg)/255.f,bg==CLR_INVALID?1.f:0.f},
         {float(solid&255)/255.f,float((solid>>8)&255)/255.f,float((solid>>16)&255)/255.f,float(solid>>24)/255.f}};
+    if (clip) std::copy(clip->begin(), clip->end(), v.solid);
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if(FAILED(g_context->Map(g_view_cbuffer.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped))) return;
     std::memcpy(mapped.pData,&v,sizeof(v));
@@ -267,19 +273,30 @@ void render_pimg() {
     auto& view=state.view;
     detail::PimgTransform transform(view.width(),view.height(),g_client_width,g_client_height,
                                    g_zoom,g_pan_x,g_pan_y,g_rotation_quarters);
+    const auto& layout = state.layout;
+    const auto backgrounds = layout.background_count;
+    const auto detail_scale = extract::map_styles[unsigned(extract::MapKind::Map)].minimum;
+    const bool overview = backgrounds && transform.scale / state.overlay.units < detail_scale;
     struct Visible { size_t index; detail::PimgRect rect; double priority; };
     std::vector<Visible> visible;
-    for(size_t i=0;i<view.pages.size();++i) {
-        auto r=transform.page(view,view.pages[i]);
+    size_t visible_backgrounds=0;
+    for(size_t i=0;i<(overview ? backgrounds : view.pages.size());++i) {
+        auto r=transform.page(view,view.pages[i],i<backgrounds ? layout.background_span : 1);
         if(!transform.visible(r)) continue;
+        if(i<backgrounds) ++visible_backgrounds;
         double dx=(r.x0+r.x1-g_client_width)*.5,dy=(r.y0+r.y1-g_client_height)*.5;
         visible.push_back({i,r,dx*dx+dy*dy});
     }
-    uint32_t target=extract::pimg_page_target(std::max(view.tileW,view.tileH)*transform.scale,
-                                               std::max(view.tileW,view.tileH));
+    const auto native=std::max(view.tileW,view.tileH);
+    uint32_t detail_target=extract::pimg_page_target(native*transform.scale,native);
+    uint32_t background_target=extract::pimg_page_target(native*layout.background_span*transform.scale,native);
     // Respect the cache budget for a very large fit view. Never skip alternating
     // pages. Adjust the requested per-page resolution instead.
-    while(target>8 && uint64_t(visible.size())*target*target*4>kPimgBudget/2) target=(target+1)/2;
+    const auto budget = backgrounds ? kPimgBudget/4 : kPimgBudget/2;
+    while(detail_target>8 && (visible.size()-visible_backgrounds)*detail_target*detail_target*4>budget)
+        detail_target=(detail_target+1)/2;
+    while(background_target>8 && visible_backgrounds*background_target*background_target*4>budget)
+        background_target=(background_target+1)/2;
     for(auto& r:g_pimg_stream->take()) {
         if(r.generation!=state.generation) continue;
         auto& c=state.cache[{r.id,r.target}];
@@ -297,11 +314,22 @@ void render_pimg() {
         c.bytes=uint64_t(r.pixels.width)*r.pixels.height*4; state.bytes+=c.bytes;
     }
     draw_page({0,0,double(g_client_width),double(g_client_height)},nullptr,2);
-    std::sort(visible.begin(),visible.end(),[](const Visible& a,const Visible& b){return a.priority<b.priority;});
+    // Keep the two passes in painter's order, nearest tiles first within each.
+    auto middle = visible.begin() + visible_backgrounds;
+    auto nearest = [](const Visible& a,const Visible& b){return a.priority<b.priority;};
+    std::sort(visible.begin(),middle,nearest);
+    std::sort(middle,visible.end(),nearest);
     std::vector<PimgStream::Job> wanted;
     size_t ready=0,failed=0,missing=0;
     for(const auto& v:visible) {
         const auto& pg=view.pages[v.index];
+        const auto target=v.index<backgrounds ? background_target : detail_target;
+        auto draw = [&](ID3D11ShaderResourceView* srv) {
+            if (backgrounds && v.index>=backgrounds) {
+                for (const auto& clip : layout.clips[v.index-backgrounds])
+                    draw_page(v.rect,srv,5,0,&clip);
+            } else draw_page(v.rect,srv,1);
+        };
         if(pg.is_solid()) {
             draw_page(v.rect,nullptr,3,pg.rgba);
             ++ready; continue;
@@ -311,7 +339,7 @@ void render_pimg() {
         auto exact=state.cache.find(key);
         if(exact!=state.cache.end() && exact->second.srv) {
             exact->second.lastUse=state.frame;
-            draw_page(v.rect,exact->second.srv.Get(),1);
+            draw(exact->second.srv.Get());
             ++ready; continue;
         }
         // Prefer a cached sharper image or the largest available coarser
@@ -325,7 +353,7 @@ void render_pimg() {
         }
         if(best!=state.cache.end()) {
             best->second.lastUse=state.frame;
-            draw_page(v.rect,best->second.srv.Get(),1);
+            draw(best->second.srv.Get());
         }
         if(exact!=state.cache.end() && exact->second.failed) {
             exact->second.lastUse=state.frame;
@@ -352,7 +380,7 @@ void render_pimg() {
         // mip arrives; never evict the only visible tile to create a hole.
     }
     state.status=L"PIMG: "+std::to_wstring(ready)+L"/"+std::to_wstring(visible.size())+
-        L" visible pages at requested "+std::to_wstring(target)+L" px/page";
+        L" visible pages at requested "+std::to_wstring(overview ? background_target : detail_target)+L" px/page";
     if(failed || missing) state.status+=L"; "+std::to_wstring(failed)+L" failed, "+std::to_wstring(missing)+L" missing";
     bool busy=g_pimg_stream->schedule(state.generation,wanted);
     if(busy) SetTimer(g_hwnd,PIMG_TIMER,30,nullptr); else KillTimer(g_hwnd,PIMG_TIMER);
@@ -608,10 +636,18 @@ void set_pimg(Gw2Dat& dat,const extract::PimgView& view, uint32_t base_id) {
     if(!g_device || view.pages.empty()) return;
     auto state=std::make_unique<PimgState>();
     state->view=view;
-    state->overlay.units = extract::tyria_units(get_by_file_id(dat, base_id), view);
+    const auto ids = get_by_file_id(dat, base_id);
+    state->overlay.units = extract::tyria_units(ids, view);
+    state->layout = extract::prepare_tyria(dat, ids, state->view);
+    if (extract::tyria_detail(ids, view) && !state->layout.background_count) {
+        state->overlay.units = 0;
+        state->overlay.hint = extract::map_overlay().empty()
+            ? L"Stored PIMG. Run tools/gw2_api.py --map-overlays and restart to load the world map."
+            : L"Stored PIMG. The Tyria background or map boundaries are unavailable.";
+    }
     state->generation=g_pimg_generation;
     state->path=std::make_shared<const std::string>(dat.file_info.file_path);
-    for(const auto& pg:view.pages) {
+    for(const auto& pg:state->view.pages) {
         if(pg.is_solid() || !pg.fileId || state->entries.count(pg.fileId)) continue;
         uint32_t base=get_by_base_id(dat,pg.fileId);
         if(base && base<=dat.mft_data_list.size()) state->entries.emplace(pg.fileId,dat.mft_data_list[base-1]);
@@ -619,7 +655,7 @@ void set_pimg(Gw2Dat& dat,const extract::PimgView& view, uint32_t base_id) {
     if(!g_pimg_stream) g_pimg_stream=std::make_unique<PimgStream>();
     g_pimg_stream->reset(state->generation);
     g_pimg=std::move(state);
-    g_tex_width=view.width(); g_tex_height=view.height();
+    g_tex_width=g_pimg->view.width(); g_tex_height=g_pimg->view.height();
     g_rotation_quarters=0; reset_view();
 }
 

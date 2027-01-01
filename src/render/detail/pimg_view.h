@@ -25,9 +25,9 @@ struct PimgTransform {
         default: return {centerX+x0,centerY+y0,centerX+x1,centerY+y1};
         }
     }
-    PimgRect page(const extract::PimgView& v,const extract::PimgPage& p) const {
+    PimgRect page(const extract::PimgView& v,const extract::PimgPage& p, unsigned span=1) const {
         double x=double(p.x-v.minX)*v.tileW,y=double(p.y-v.minY)*v.tileH;
-        return rect(x,y,x+v.tileW,y+v.tileH);
+        return rect(x,y,x+span*v.tileW,y+span*v.tileH);
     }
     PimgRect continent(const extract::PimgView& v, unsigned units, extract::MapPoint p) const {
         const double x = double(p.x)/units - double(v.minX)*v.tileW;

@@ -202,6 +202,11 @@ layer button lists stripped and raw page tables separately. A page with bit
 zero set in its flags is a solid fill. Missing references otherwise leave a gap.
 
 * On desktop and web open `file:96106` with the public overlay snapshot.
+  At Fit the painted continent should appear once, with Crystal Desert
+  over the mainland. Zoom in to Crystal Oasis and Amnytas. Detail should
+  line up with the markers in both areas. Select **Stored PIMG** to check
+  the repeated tiles are still inspectable with no labels. Switch back
+  to **Tyria world map**.
   Go to Queensdale and point at Scaver Waypoint. Check the heart polygons
   and sector borders independently. Rotate on desktop, resize and pan. The
   symbols should stay attached to the same features. Repeat on `file:97460`
