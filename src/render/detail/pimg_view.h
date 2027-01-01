@@ -1,5 +1,6 @@
 #pragma once
 #include "castlemist/extract/pimg.h"
+#include "castlemist/extract/map_overlay.h"
 #include <cmath>
 
 namespace castlemist::gfx::detail {
@@ -27,6 +28,11 @@ struct PimgTransform {
     PimgRect page(const extract::PimgView& v,const extract::PimgPage& p) const {
         double x=double(p.x-v.minX)*v.tileW,y=double(p.y-v.minY)*v.tileH;
         return rect(x,y,x+v.tileW,y+v.tileH);
+    }
+    PimgRect continent(const extract::PimgView& v, unsigned units, extract::MapPoint p) const {
+        const double x = double(p.x)/units - double(v.minX)*v.tileW;
+        const double y = double(p.y)/units - double(v.minY)*v.tileH;
+        return rect(x, y, x, y);
     }
     bool visible(const PimgRect& r) const { return r.x1>0 && r.y1>0 && r.x0<clientW && r.y0<clientH; }
 };

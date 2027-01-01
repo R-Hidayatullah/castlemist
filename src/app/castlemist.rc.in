@@ -33,6 +33,8 @@ WEB_HTML RCDATA "@PROJECT_SOURCE_DIR@/src/app/web/index.html"
 WEB_CSS RCDATA "@PROJECT_SOURCE_DIR@/src/app/web/browser.css"
 WEB_JS RCDATA "@PROJECT_SOURCE_DIR@/src/app/web/browser.js"
 WEB_MODEL_JS RCDATA "@PROJECT_SOURCE_DIR@/src/app/web/model.js"
+WEB_PIMG_JS RCDATA "@PROJECT_SOURCE_DIR@/src/app/web/pimg.js"
+@CM_MAP_RESOURCE@
 WEB_BOOTSTRAP RCDATA "@PROJECT_SOURCE_DIR@/src/app/web/vendor/bootstrap.min.css"
 WEB_ICONS RCDATA "@PROJECT_SOURCE_DIR@/src/app/web/vendor/icons.svg"
 

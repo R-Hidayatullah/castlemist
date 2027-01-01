@@ -2,6 +2,7 @@
 
 #include "http.h"
 #include "model.h"
+#include "castlemist/extract/pimg.h"
 #include "castlemist/db/browser_index.h"
 #include "castlemist/native/gw2dat.h"
 
@@ -20,6 +21,9 @@ private:
     std::unordered_map<uint32_t, std::wstring> names;
     std::string summary;
     ModelRenderer models;
+    uint32_t atlas_id = 0;
+    extract::PimgImage atlas;
+    Response pimg(uint32_t id, bool tiles, Query& query);
 
     // Cache the most recent result order independently of the active GPU model.
     std::mutex lock;

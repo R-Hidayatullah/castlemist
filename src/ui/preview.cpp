@@ -7,6 +7,7 @@
 #include "castlemist/core/text.h"
 #include "castlemist/extract/dye.h"
 #include "castlemist/extract/homestead_preview.h"
+#include "castlemist/extract/map_overlay.h"
 #include "castlemist/render/gw2bgfx_view.h"
 
 #include <algorithm>
@@ -78,18 +79,43 @@ void search_preview(bool open_file) {
     SetWindowTextW(g_app->hwnd_status_label, L"Match selected in preview.");
 }
 
+static void select_atlas_view(const extract::PimgView& view) {
+    const auto index = g_app->current_entry.kind == PreviewKind::Content ?
+        g_app->content_sub_mft_index : g_app->current_mft_index;
+    gfx::set_pimg(g_app->data_gw2, view, index + 1);
+    auto label = gfx::pimg_map_units() ? L"Map layers..." : core::from_ascii(view.label);
+    SetWindowTextW(g_app->hwnd_pimg_layer, label.c_str());
+}
+
 void show_pimg_preview(const ExtractedEntry& entry) {
     if(!entry.pimg || entry.pimg->views.empty()) return;
     const auto& view=entry.pimg->views.front();
-    castlemist::gfx::set_pimg(g_app->data_gw2,view);
+    select_atlas_view(view);
     g_app->preview_zoom=1.f; g_app->preview_pan_x=g_app->preview_pan_y=0.f;
     g_app->preview_rotation_quarters=0;
     // PIMG can carry independent channels (terrain A is a fourth weight).
     // Compositing by default hides all RGB data wherever A is zero.
     castlemist::gfx::set_image_view(castlemist::gfx::ImageView::RGB);
     SendMessageW(g_app->hwnd_alpha,CB_SETCURSEL,0,0);
-    std::wstring label(view.label.begin(),view.label.end());
-    SetWindowTextW(g_app->hwnd_pimg_layer,label.c_str());
+}
+
+static void focus_area(const extract::PimgView& v, const extract::MapMark& area) {
+    const auto units = gfx::pimg_map_units();
+    if (!units || area.bounds.size() != 2) return;
+    const auto a = area.bounds[0], b = area.bounds[1];
+    if (b.x <= a.x || b.y <= a.y) return;
+    RECT r{};
+    GetClientRect(g_app->hwnd_preview, &r);
+    const float w = std::max<LONG>(1, r.right), h = std::max<LONG>(1, r.bottom);
+    const float fit = std::min(w / v.width(), h / v.height());
+    const float x = (a.x + b.x) / (2 * units) - v.minX * v.tileW;
+    const float y = (a.y + b.y) / (2 * units) - v.minY * v.tileH;
+    g_app->preview_pan_x = (x - v.width() * .5f) * fit / w;
+    g_app->preview_pan_y = (y - v.height() * .5f) * fit / h;
+    g_app->preview_rotation_quarters = 0;
+    gfx::set_rotation(0);
+    g_app->preview_zoom = 1;
+    zoom_by(.92f * units * std::min(w / (b.x-a.x), h / (b.y-a.y)) / fit);
 }
 
 void choose_pimg_layer(HWND hwnd) {
@@ -104,15 +130,46 @@ void choose_pimg_layer(HWND hwnd) {
         label+=L" - "+std::to_wstring(v.width())+L" x "+std::to_wstring(v.height());
         AppendMenuW(menu,MF_STRING,UINT_PTR(i+1),label.c_str());
     }
+    constexpr UINT toggle = 200, jump = 300;
+    std::vector<std::pair<std::wstring, const extract::MapMark*>> areas;
+    if (gfx::pimg_map_units()) {
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        for (const auto& m : extract::map_overlay()) {
+            if (m.kind == extract::MapKind::Map && m.bounds.size() == 2)
+                areas.emplace_back(core::bytes_to_wide({m.name.begin(), m.name.end()}), &m);
+        }
+        if (areas.empty()) {
+            AppendMenuW(menu, MF_GRAYED, 0, L"Generate map_overlays.json to enable overlays");
+        } else {
+            std::sort(areas.begin(), areas.end(), [](auto& a, auto& b) { return a.first < b.first; });
+            HMENU maps = CreatePopupMenu();
+            for (size_t i=0; i<areas.size(); ++i)
+                AppendMenuW(maps, i && i%25 == 0 ? MF_MENUBARBREAK : MF_STRING,
+                            jump+i, areas[i].first.c_str());
+            AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(maps), L"Go to area");
+            for (unsigned i=0; i<extract::map_layers.size(); ++i) {
+                const auto label = core::from_ascii(extract::map_layers[i]);
+                AppendMenuW(menu, gfx::pimg_layers() & (1u << i) ? MF_CHECKED : MF_STRING,
+                            toggle+i, label.c_str());
+            }
+        }
+    }
     RECT r{}; GetWindowRect(g_app->hwnd_pimg_layer,&r);
     UINT choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,r.left,r.bottom,0,hwnd,nullptr);
     DestroyMenu(menu);
-    if(!choice || choice>atlas->views.size() || e.pimg!=atlas) return;
+    if(!choice || e.pimg!=atlas) return;
+    if (choice >= jump && choice-jump < areas.size()) {
+        focus_area(atlas->views.front(), *areas[choice-jump].second);
+        return;
+    }
+    if (choice >= toggle && choice-toggle < extract::map_layers.size()) {
+        gfx::set_pimg_layers(gfx::pimg_layers() ^ (1u << (choice-toggle)));
+        return;
+    }
+    if (choice > atlas->views.size()) return;
     const auto& view=atlas->views[choice-1];
-    castlemist::gfx::set_pimg(g_app->data_gw2,view);
+    select_atlas_view(view);
     g_app->preview_rotation_quarters=0; fit_view();
-    std::wstring label(view.label.begin(),view.label.end());
-    SetWindowTextW(g_app->hwnd_pimg_layer,label.c_str());
 }
 
 void update_preview_texture() {

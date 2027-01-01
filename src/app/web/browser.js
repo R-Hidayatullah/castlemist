@@ -166,6 +166,7 @@ async function start() {
         category('All files', archive.total, 'files');
         if (archive.named) category('Named files', archive.named, 'tag', '', '', '1');
         if (archive.models) category('Models', archive.models, 'box-seam', 'pack', 'model');
+        if (archive.pimgs) category('PIMG atlases', archive.pimgs, 'images', 'picture', 'pimg');
         if (archive.sounds) category('Sounds', archive.sounds, 'music-note-beamed', 'sound', 'audio');
         if (archive.indexed) {
             $('categories').append(node('h2', 'File types'));
@@ -559,6 +560,7 @@ async function showDetail(item) {
         panel.replaceChildren(identity, detail.downloadable ? download :
             node('p', 'This file exceeds the web download limit of 256 MiB.', 'message'));
         if (detail.container === 'MODL' && detail.downloadable) modelPreview(panel, item.id, signal);
+        if (detail.container === 'PIMG' && detail.downloadable) pimgPreview(panel, item.id, signal);
         if (detail.clips || detail.sources) soundPreview(panel, item.id, detail, signal);
         if (detail.type === 'strs') stringPreview(panel, item.id, signal);
         if (detail.image || detail.type === 'texture' || detail.type === 'dds') {

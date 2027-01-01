@@ -25,6 +25,7 @@ Response route(Browser& browser, const std::string& path, Query query) {
     if (path == "/browser.css") return Response::text("text/css", resource(L"WEB_CSS"));
     if (path == "/browser.js") return Response::text("text/javascript", resource(L"WEB_JS"));
     if (path == "/model.js") return Response::text("text/javascript", resource(L"WEB_MODEL_JS"));
+    if (path == "/pimg.js") return Response::text("text/javascript", resource(L"WEB_PIMG_JS"));
     if (path == "/bootstrap.min.css") return Response::text("text/css", resource(L"WEB_BOOTSTRAP"));
     if (path == "/icons.svg") return Response::text("image/svg+xml", resource(L"WEB_ICONS"));
     if (path == "/logo.png") {

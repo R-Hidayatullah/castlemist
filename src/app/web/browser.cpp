@@ -122,19 +122,20 @@ Browser::Browser(std::wstring archive, const std::wstring& index) {
     }
 
     std::map<std::string, size_t> counts;
-    size_t named = 0, sounds = 0, model_count = 0;
+    size_t named = 0, sounds = 0, model_count = 0, pimgs = 0;
     for (const auto& file : dat.mft_base_id_data_list) {
         const auto row = metadata.lookup(file.base_id);
         if (row.type < metadata.types.size()) ++counts[metadata.types[row.type]];
         if (is_sound(label(metadata.types, row.type), label(metadata.containers, row.container)))
             ++sounds;
         if (label(metadata.containers, row.container) == "MODL") ++model_count;
+        if (label(metadata.containers, row.container) == "PIMG") ++pimgs;
         if (names.contains(file.base_id)) ++named;
     }
     summary = serialize({{"archive", utf8(std::filesystem::path(archive).filename().wstring())},
                          {"bytes", dat.file_info.file_size}, {"named", named},
                          {"total", dat.mft_base_id_data_list.size()}, {"types", counts}, {"sounds", sounds},
-                         {"models", model_count}, {"containers", metadata.containers},
+                         {"models", model_count}, {"pimgs", pimgs}, {"containers", metadata.containers},
                          {"indexed", db::is_open()}});
 }
 
@@ -171,6 +172,8 @@ Response Browser::files(Query query) {
                     continue;
             } else if (type == "model") {
                 if (label(metadata.containers, row.container) != "MODL") continue;
+            } else if (type == "pimg") {
+                if (label(metadata.containers, row.container) != "PIMG") continue;
             } else if (!type.empty() && label(metadata.types, row.type) != type) continue;
             if (!container.empty() && label(metadata.containers, row.container) != container) continue;
             if (!text.empty() && by_id) {
@@ -219,6 +222,8 @@ Response Browser::entry(const std::string& path, uint32_t id, Query& query) {
     if (mft.size > max_bytes) return Response::error(413, "File exceeds the 256 MiB web limit");
     const auto& source = dat.file_info.file_path;
     try {
+        if (path == "/api/pimg" || path == "/api/pimg/tiles")
+            return pimg(id, path == "/api/pimg/tiles", query);
         const bool frame = path == "/api/model/frame";
         const bool model = frame || path == "/api/model";
         if (model && models.loaded(id)) return models.request(dat, id, frame, query);
@@ -322,7 +327,7 @@ Response Browser::handle(const std::string& path, Query query) {
     if (path == "/api/files") return files(std::move(query));
     if (path == "/api/entry" || path == "/api/download" || path == "/api/strings" || path == "/api/audio" ||
         path == "/api/texture" || path == "/api/image" || path == "/api/model" ||
-        path == "/api/model/frame") {
+        path == "/api/model/frame" || path == "/api/pimg" || path == "/api/pimg/tiles") {
         const auto id = number(query["id"]);
         if (!id) return Response::error(400, "Expected a positive base ID");
         return entry(path, id, query);

@@ -89,6 +89,41 @@ CM_TEST(pimg, viewport_shared_edges_and_rotation) {
     PimgTransform off(v.width(),v.height(),1001,701,10,100,100,0);CHECK_FALSE(off.visible(off.page(v,v.pages[0])));
     CHECK_EQ(pimg_page_target(19,512),32u);CHECK_EQ(pimg_page_target(4000,512),512u);
 }
+CM_TEST(pimg, world_registration_cropped_and_rotated) {
+    PimgImage image; CHECK(parse_pimg(fixture(false), image));
+    auto& view=image.views.front();
+    const uint32_t tyria[]={123,97460}, terrain[]={2687871};
+    CHECK_EQ(tyria_units(tyria, view), 2u);
+    CHECK_EQ(tyria_units(terrain, view), 0u);
+    CHECK_EQ(tyria_units(tyria, image.views[1]), 0u);
+    CHECK_EQ(tyria_units(tyria, image.views[2]), 0u);
+    for (int quarter=0;quarter<4;++quarter) {
+        PimgTransform tx(view.width(),view.height(),901,500,3.5,.3,-.24,quarter);
+        auto cell=tx.page(view,view.pages.front());
+        auto mark=tx.continent(view,2,{3.5f*1024,5.5f*1024});
+        CHECK(std::abs(mark.x0-(cell.x0+cell.x1)/2)<.001);
+        CHECK(std::abs(mark.y0-(cell.y0+cell.y1)/2)<.001);
+    }
+}
+CM_TEST(pimg, overlay_geometry_and_invalid_inputs) {
+    auto marks=parse_map_overlay(R"({"size":[81920,114688],"marks":[
+        {"kind":"heart","name":"Help out","level":4,"coord":[3,4],"bounds":[[0,0],[4,2],[2,8]]},
+        {"kind":"waypoint","name":"Travel","coord":[3,7]},
+        {"kind":"sector","name":"Forest","coord":[10,12]}]})");
+    CHECK_EQ(marks.size(),size_t(3));
+    CHECK(marks[0].kind==MapKind::Heart);
+    CHECK_EQ(marks[0].bounds.size(),size_t(3));
+    CHECK_EQ(marks[0].level,4u);
+    CHECK(marks[1].style().layer==MapLayer::Waypoints);
+    CHECK(marks[2].style().layer==MapLayer::Names);
+    auto invalid=parse_map_overlay(R"({"size":[81920,114688],"marks":[
+        {"kind":"heart","coord":[11,12],"bounds":[[10,11],[290,320],[10,11]]}]})");
+    CHECK_EQ(invalid.size(),size_t(1));
+    CHECK(invalid[0].bounds.empty());
+    CHECK(parse_map_overlay("not json").empty());
+    CHECK(parse_map_overlay(R"({"size":[81920,114688],"marks":[{"kind":"heart","coord":[-1,0]}]})").empty());
+    CHECK(parse_map_overlay(R"({"size":[81920,114688],"marks":[{"kind":"map","coord":[]}]})").empty());
+}
 CM_TEST(pimg, native_mip_selection_and_channel_resize) {
     TempPage tmp(mip_texture());
     auto high=decode_pimg_page(tmp.path.string(),tmp.entry,8);

@@ -83,6 +83,8 @@ if (CASTLEMIST_BUILD_TOOLS)
         endif()
         add_test(NAME cli_api_character
                  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/api_character.py")
+        add_test(NAME cli_map_overlays
+                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/map_overlays.py")
         add_test(NAME cli_decoder_options
                  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/decoder_options.py"
                          $<TARGET_FILE:gw2dat_cli>)

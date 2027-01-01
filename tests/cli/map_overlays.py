@@ -1,0 +1,38 @@
+"""Generate the public map snapshot offline from two sample floors."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+import gw2_api
+
+
+def floor(maps):
+    region = dict(id=4, name="Region", label_coord=[300, 400], maps=maps)
+    return dict(texture_dims=[81920, 114688], regions={"4": region})
+
+
+ring = [[101, 102], [180, 120], [107, 180], [101, 102]]
+area = dict(name="Zone", label_coord=[160, 160], continent_rect=[[100, 100], [200, 200]],
+            points_of_interest={"5": dict(type="waypoint", name="Travel", coord=[120, 120])},
+            tasks={"7": dict(objective="Help out", coord=[110, 120], bounds=ring, level=4)},
+            sectors={"9": dict(name="Sector", coord=[111, 121], bounds=ring)})
+instance = dict(area, name="Instance", tasks={}, points_of_interest={})
+other = dict(area, name="Desert", label_coord=[55, 55], continent_rect=[[0, 0], [99, 99]],
+             sectors={}, tasks={}, points_of_interest={"6": dict(type="waypoint", coord=[51, 56])})
+with tempfile.TemporaryDirectory() as folder:
+    samples = [floor({"1": instance, "2": area}), floor({"3": other, "4": area})]
+    with patch.object(gw2_api, "fetch", side_effect=samples) as fetch:
+        gw2_api.download_overlays(Path(folder), "de")
+        assert [call.args for call in fetch.call_args_list] == [
+            ("continents/1/floors/1", "de"), ("continents/1/floors/49", "de")]
+    data = json.loads((Path(folder) / "map_overlays.json").read_text(encoding="utf-8"))
+    assert data["size"] == [81920, 114688]
+    marks = data["marks"]
+    assert [m["name"] for m in marks if m["kind"] == "map"] == ["Zone", "Desert"]
+    assert [m["coord"] for m in marks if m["kind"] == "waypoint"] == [[120, 120], [51, 56]]
+    assert [m["bounds"] for m in marks if m["kind"] == "sector"] == [ring]
+    assert [m for m in marks if m["kind"] == "heart"] == [
+        dict(kind="heart", name="Help out", coord=[110, 120], bounds=ring, level=4)]

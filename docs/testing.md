@@ -198,11 +198,18 @@ Lighting and tone-mapping knobs (`GW2_LIGHT`, `GW2_POSTEXP`, `GW2_POSTGAMMA`,
 
 Open a PIMG from Gw2.dat. The interactive path parses metadata only, uses the
 already-loaded MFT, and streams separate page textures into the preview. The
-layer button lists each layer and, where present, raw/stripped/all-page views.
-The all-page view uses stripped page dimensions and stripped entries replace
-raw entries at duplicate coordinates, matching the reference browser's page
-order. Individual raw/stripped views remain available for inspection; page flags
-are retained, not interpreted as unknown game-specific blending instructions.
+layer button lists stripped and raw page tables separately. A page with bit
+zero set in its flags is a solid fill. Missing references otherwise leave a gap.
+
+* On desktop and web open `file:96106` with the public overlay snapshot.
+  Go to Queensdale and point at Scaver Waypoint. Check the heart polygons
+  and sector borders independently. Rotate on desktop, resize and pan. The
+  symbols should stay attached to the same features. Repeat on `file:97460`
+  at half the native resolution. Terrain control images such as the sample
+  base ID 284127 should show channels and layers without a map menu.
+* The `cli_web` test uses a local archive with a cropped PIMG, solid color,
+  texture reference and truncated table. It checks batch decoding, invalid
+  pages and the indexed atlas filter without an API or game installation.
 
 * File ID 96178 (MFT 498676 in the reported build): at Fit expect a 20x28 grid
   and 560 visible pages once ready, without the old every-other-column holes.

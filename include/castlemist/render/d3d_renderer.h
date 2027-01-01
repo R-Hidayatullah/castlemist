@@ -32,9 +32,13 @@ void clear_texture();
 
 // Metadata-only tiled preview. Exact page rows are copied from dat on the UI
 // thread, then decoded asynchronously. No atlas-sized texture is allocated.
-void set_pimg(Gw2Dat& dat,const castlemist::extract::PimgView& view);
+void set_pimg(Gw2Dat& dat,const castlemist::extract::PimgView& view, uint32_t base_id = 0);
 bool pimg_active();
 std::wstring pimg_status();
+unsigned pimg_map_units();
+unsigned pimg_layers();
+void set_pimg_layers(unsigned mask);
+void pimg_hover(int x, int y);
 // Called by the preview-window timer to trigger a paint while tiles stream in.
 inline constexpr UINT_PTR PIMG_TIMER=0x5049;
 

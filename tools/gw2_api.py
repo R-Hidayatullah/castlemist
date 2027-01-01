@@ -21,7 +21,7 @@ ENDPOINTS = (
 )
 
 
-def fetch(endpoint, lang, ids=None):
+def fetch(endpoint, lang, ids=None, expected=list):
     query = {"v": "latest", "lang": lang}
     if ids is not None:
         query["ids"] = ",".join(map(str, ids))
@@ -31,7 +31,7 @@ def fetch(endpoint, lang, ids=None):
         try:
             with urlopen(Request(url, headers={"User-Agent": "castlemist/1.0"}), timeout=45) as response:
                 result = json.load(response)
-                if not isinstance(result, list):
+                if not isinstance(result, expected):
                     raise ValueError(f"Unexpected response for {endpoint}")
                 return result
         except (URLError, TimeoutError) as exc:
@@ -43,6 +43,69 @@ def fetch(endpoint, lang, ids=None):
             if attempt == 5:
                 raise
             time.sleep(delay)
+
+
+def map_overlays(floors):
+    """Keep continent coordinates, including the original sector and task rings."""
+    regions, maps = {}, {}
+    for floor in floors:
+        if floor["texture_dims"] != [81920, 114688]:
+            raise ValueError("Unexpected Tyria reference size")
+        for region in floor["regions"].values():
+            regions.setdefault(region["id"], region)
+            for area in region["maps"].values():
+                # Story instances often reuse an entire open-world rectangle.
+                # Prefer the version with the most waypoints and objectives.
+                waypoints = sum(p["type"] == "waypoint" for p in area["points_of_interest"].values())
+                if not waypoints and not area["tasks"]:
+                    continue
+                key = tuple(map(tuple, area["continent_rect"]))
+                score = waypoints + len(area["tasks"])
+                if key not in maps or maps[key][0] < score:
+                    maps[key] = score, area
+
+    marks = []
+
+    def add(kind, item, name="", bounds=None):
+        coord = item.get("label_coord") or item.get("coord")
+        if not coord or coord == [0, 0]:
+            return
+        mark = dict(kind=kind, coord=coord, name=name or item.get("name", ""))
+        if bounds or item.get("bounds"):
+            mark["bounds"] = bounds or item["bounds"]
+        if item.get("level"):
+            mark["level"] = item["level"]
+        marks.append(mark)
+
+    for region in regions.values():
+        add("region", region)
+    for _, area in maps.values():
+        add("map", area, bounds=area["continent_rect"])
+        for sector in area["sectors"].values():
+            add("sector", sector)
+        for task in area["tasks"].values():
+            add("heart", task, task["objective"])
+        for poi in area["points_of_interest"].values():
+            if poi["type"] in ("waypoint", "landmark", "vista", "unlock"):
+                add(poi["type"], poi)
+        for key, kind in (("skill_challenges", "hero"), ("mastery_points", "mastery"),
+                          ("adventures", "adventure")):
+            for point in area.get(key, []):
+                add(kind, point)
+    if not maps:
+        raise ValueError("No world maps returned")
+    return dict(size=[81920, 114688], marks=marks)
+
+
+def download_overlays(folder, lang):
+    # Most Crystal Desert zones are only listed on floor 49.
+    data = map_overlays(fetch(f"continents/1/floors/{n}", lang, expected=dict) for n in (1, 49))
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "map_overlays.json"
+    temp = path.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+    temp.replace(path)
+    print(f"{len(data['marks'])} world map features saved to {path}")
 
 
 def download(folder, lang):
@@ -105,6 +168,7 @@ def main():
     parser.add_argument("--lang", default="en", choices=["en", "de", "fr", "es", "zh"])
     parser.add_argument("--refresh", action="store_true", help="download the supported public endpoints first")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--map-overlays", action="store_true", help="download only the public Tyria map overlays")
     mode.add_argument("--list-characters", action="store_true", help="list character names using a private API key")
     mode.add_argument("--character", metavar="NAME", help="export an equipped character using a private API key")
     parser.add_argument("--output", type=Path, default=ROOT / "dumps/character.json",
@@ -112,6 +176,9 @@ def main():
     parser.add_argument("--api-key", metavar="KEY",
                         help="GW2 API key (overrides GW2_API_KEY; may be visible in process arguments)")
     args = parser.parse_args()
+    if args.map_overlays:
+        download_overlays(args.dump, args.lang)
+        return 0
     if args.list_characters or args.character is not None:
         if args.refresh:
             parser.error("Run --refresh separately to import public data")

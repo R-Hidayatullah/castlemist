@@ -368,3 +368,32 @@ dialog:has(aside) { margin-left: auto; }
     .table td { font-size: 12px; }
     .id { font-size: 13px; gap: 4px; }
 }
+
+.pimg-options {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(96px, 35%);
+    gap: 6px;
+    padding: 8px;
+    border-top: var(--line);
+}
+.pimg-options select { font-size: 13px; text-overflow: ellipsis; padding-left: 7px; }
+.pimg-options details { font-size: 13px; align-self: center; }
+.pimg-options details[open] { grid-column: 1 / -1; }
+.pimg-options summary { color: var(--accent); padding: 6px 0; }
+.pimg-options label { display: inline-flex; gap: 6px; align-items: center; padding: 5px 12px 5px 0; }
+.pimg-note { display: block; padding: 0 10px 10px; min-height: 44px; }
+.pimg-dialog {
+    margin: auto;
+    width: min(96vw, 1800px);
+    height: fit-content;
+    max-height: 96dvh;
+    border-radius: 10px;
+}
+.pimg-dialog::backdrop { background: #030814e6; }
+.pimg-dialog canvas { height: max(160px, calc(94dvh - 170px)); }
+.pimg-dialog .pimg-options { grid-template-columns: minmax(0, 1fr) minmax(96px, 20%) minmax(0, 1fr) auto; }
+.pimg-dialog .pimg-options details[open] { grid-column: 1 / -1; }
+@media (max-width: 640px) {
+    .pimg-dialog .pimg-options { grid-template-columns: minmax(0, 1fr) minmax(96px, 35%); }
+    .pimg-dialog canvas { height: max(160px, calc(94dvh - 222px)); }
+}

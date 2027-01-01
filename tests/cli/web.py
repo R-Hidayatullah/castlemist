@@ -55,6 +55,20 @@ def server(exe, *args):
                 process.terminate()
 
 
+def pimg():
+    # One stripped layer starting at (2, 5). File 1005 points at the
+    # archive's tiny texture. Its neighbour is a BGRA solid.
+    data = bytearray(138)
+    struct.pack_into('<2sHHH4s4sIHHI', data, 0, b'PF', 1, 0, 12, b'PIMG', b'PGTB',
+                     len(data) - 20, 3, 16, 0)
+    struct.pack_into('<7I', data, 28, 1, 56 - 32, 0, 0, 2, 84 - 48, 0)
+    struct.pack_into('<7I', data, 56, 0, 0, 8, 8, 0, 0, 0)
+    struct.pack_into('<6I', data, 84, 0, 2, 5, 132 - 96, 0, 0)
+    struct.pack_into('<6I', data, 108, 0, 3, 5, 0, 1, 0x7f112233)
+    struct.pack_into('<3H', data, 132, 0x100 + 1004, 0x100, 0)
+    return bytes(data)
+
+
 def check(exe, indexer, folder):
     dat, db = folder / 'test archive.dat', folder / 'test.db'
     html = b'<!DOCTYPE html><script>untrusted()</script>'
@@ -78,11 +92,11 @@ def check(exe, indexer, folder):
     bank = pack[:8] + b'ABNK' + frame * 3 + bytes(4) + frame * 4
     entries = [b'unmapped', ids, html, pack, texture, b'OK', strings, wav,
                pack[:8] + b'ASND' + wav, bank, pack[:8] + b'AMSP',
-               b'asnd' + frame * 3, b'strs\0\0', pack + bytes(16)]
+               b'asnd' + frame * 3, b'strs\0\0', pack + bytes(16), pimg(), pimg()[:-1]]
     archive(dat, entries + [b'OK'] * (55 - len(entries)))
     with server(exe, dat) as get:
         assert b'bootstrap.min.css' in get('')
-        for asset in ('logo.png', 'browser.css', 'browser.js', 'model.js', 'bootstrap.min.css', 'icons.svg'):
+        for asset in ('logo.png', 'browser.css', 'browser.js', 'model.js', 'pimg.js', 'bootstrap.min.css', 'icons.svg'):
             assert get(asset)
         meta = get('api/archive')
         assert meta['total'] == 53 and not meta['indexed'] and meta['archive'] == dat.name
@@ -109,6 +123,19 @@ def check(exe, indexer, folder):
             get('api/model/frame?id=14&' + arg, 400)
         pixels = get('api/texture?id=5')
         assert struct.unpack_from('<II', pixels) == (8, 8) and len(pixels) == 8 + 8 * 8 * 4
+        info = get('api/pimg?id=15')
+        assert 'overlay' not in info
+        view = info['views'][0]
+        assert (view['w'], view['h'], view['ox'], view['oy']) == (16, 8, 16, 40)
+        assert view['pages'] == [[0, 0], [1, 0, 0x7f332211]]
+        route = 'api/pimg/tiles?id=15&view=0&size=8&pages='
+        assert get(route + '0,1') == pixels + bytes(8)
+        get('api/pimg?id=5', 415)
+        get('api/pimg?id=16', 422)
+        for suffix in ('', '0,', '2', '-1', '0,' * 48 + '0'):
+            get(route + suffix, 400)
+        get('api/pimg/tiles?id=15&view=1&size=8&pages=0', 400)
+        get('api/pimg/tiles?id=15&view=0&size=1025&pages=0', 400)
         records = get('api/strings?id=7')
         assert records['count'] == 30 and records['empty'] == records['locked'] == 1
         assert records['items'][0]['locked'] and not records['items'][0]['text']
@@ -156,6 +183,7 @@ def check(exe, indexer, folder):
         get('/api/archive', 404)  # need the per-run link
         assert get('api/archive')['indexed']
         assert get('api/archive')['models'] == 2
+        assert [row['id'] for row in get('api/files?type=pimg')['items']] == [15, 16]
         assert get('api/files?container=MODL')['total'] == 2
         assert [row['id'] for row in get('api/files?type=model')['items']] == [4, 14]
         get('/api/model/frame?id=4', 404)

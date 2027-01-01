@@ -128,7 +128,7 @@ target_link_libraries(castlemist_extract PRIVATE ext::tinyxml2)
 castlemist_add_layer(sim    DEPS castlemist::extract ext::glm)
 
 castlemist_add_layer(render DEPS castlemist::extract castlemist::sim
-                                 d3d11 dxgi d3dcompiler dxguid)
+                                 d3d11 dxgi d3dcompiler dxguid d2d1 dwrite)
 
 # The "Game 1:1" surface. PRIVATE: nothing above render needs bgfx headers --
 # gw2bgfx_view.h is plain C++ and the UI only ever calls available().

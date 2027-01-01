@@ -257,7 +257,15 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
             g_app->preview_drag_last = POINT{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
         }
         return 0;
+    case WM_MOUSELEAVE:
+        gfx::pimg_hover(-1, -1);
+        return 0;
     case WM_MOUSEMOVE:
+        if (gfx::pimg_map_units()) {
+            TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, 0};
+            TrackMouseEvent(&track);
+            gfx::pimg_hover(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam));
+        }
         if (g_app != nullptr && g_app->preview_dragging) {
             POINT cur{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
             RECT rc;

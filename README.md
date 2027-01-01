@@ -68,6 +68,10 @@ includes the Bootstrap styles and icons. It works offline with no Node runtime.
   search for a MODL by ID, for example `file:1875296`. Drag to orbit, pinch
   or scroll to zoom, and use **Expand preview** for a larger view. Select a
   clip to play it, then pause or drag the timeline to inspect a pose.
+- Choose **PIMG atlases** or search for `file:96106`. Expand the preview,
+  drag to pan and pinch or scroll to zoom. Select a layer and channel to
+  inspect the pixels. [Tyria maps](#tyria-map-overlays) also have an area
+  picker and overlay controls.
 - Choose **Sounds** and press play in the preview. Use the clip list for
   multi-clip banks or step through samples linked by an AMSP sound script.
   Playback and seeking use your browser's built-in audio controls. Supported
@@ -189,6 +193,32 @@ default material permutation or emitter list. Those columns and
 | **String tables** | **Content datastores** |
 | ![Decoded and locked records in a string table](docs/assets/screenshot-strs.png) | ![A skin record and its icon in the content browser](docs/assets/screenshot-content.png) |
 | Try `base:2930`. Plain UTF-16 records appear directly. Packed records stay locked until a matching key is available for the text ID. | Try `base:354147`. Pick a type, an entry and one of its assets to preview the model or icon. |
+
+### Tyria map overlays
+
+Open `file:96106` for the detailed Tyria layer or `file:97460` for the
+background. In the desktop preview choose **Map layers... > Go to area >
+Queensdale**. In the web preview choose **Expand atlas** and select
+**Queensdale**. Zoom in to see area names and symbols. Point to a symbol
+for its name or heart objective. On a touch screen, tap it.
+
+Use **Map layers...** on desktop or **Map overlays** on the web to turn
+features on and off. Gold polygons show the published renown heart areas.
+**Sector borders** draws the separate area boundaries. The overlays show
+static geography and do not reflect your character's progress.
+
+If the build has no map data, or to refresh it, run the following command
+from the project root. It uses the public GW2 API without an account key.
+
+```powershell
+python tools/gw2_api.py --map-overlays
+```
+
+Restart the app or server. Both use `dumps/gw2_data/map_overlays.json`
+offline. A copy beside the executable takes priority. Configuring CMake
+with the generated file in place embeds a fallback copy in the executable.
+See [world map research](docs/research/gw2-world-map.md) for coverage and
+coordinate details.
 
 ### Map previews
 

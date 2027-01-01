@@ -41,6 +41,13 @@ set(CM_MANIFEST_PATH "${_app}/castlemist.manifest")
 set(_rc  "${PROJECT_BINARY_DIR}/castlemist.rc")
 set(_obj "${PROJECT_BINARY_DIR}/castlemist_res.obj")
 
+set(_overlay "${PROJECT_SOURCE_DIR}/dumps/gw2_data/map_overlays.json")
+if (EXISTS "${_overlay}")
+    set(CM_MAP_RESOURCE "MAP_OVERLAYS RCDATA \"${_overlay}\"")
+else()
+    set(_overlay "")
+endif()
+
 configure_file("${_app}/castlemist.rc.in" "${_rc}" @ONLY)
 
 add_custom_command(
@@ -56,6 +63,8 @@ add_custom_command(
             "${_app}/web/browser.css"
             "${_app}/web/browser.js"
             "${_app}/web/model.js"
+            "${_app}/web/pimg.js"
+            ${_overlay}
             "${_app}/web/vendor/bootstrap.min.css"
             "${_app}/web/vendor/icons.svg"
     COMMENT "Compiling resources (icon, version, manifest)"

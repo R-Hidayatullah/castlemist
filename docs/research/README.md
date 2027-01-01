@@ -65,6 +65,7 @@ the CSV column definitions and outstanding visual checks.
 | note | what it settles |
 | ---- | --------------- |
 | [gw2-map-scene.md](gw2-map-scene.md) | Prop placement, camera controls and progressive Native map rendering |
+| [gw2-world-map.md](gw2-world-map.md) | 2D world map tiles, labels, waypoints and heart coverage |
 | [gw2-terrain-heightmap.md](gw2-terrain-heightmap.md) | 32- and 64-tile source blocks, PIMG blending, streaming and terrain detail levels |
 | [gw2-map-lighting.md](gw2-map-lighting.md) | the per-map env sun and fill rig, and the tone mapping that stopped props blowing out to white |
 | [homestead-layout.md](homestead-layout.md) | XML format, placement data, model resolution and preview limits |

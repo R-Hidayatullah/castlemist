@@ -6,6 +6,7 @@
 #include <map>
 #include "detail/pimg_stream.h"
 #include "detail/pimg_view.h"
+#include "detail/map_overlay.h"
 #include <cstring>
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -209,6 +210,7 @@ struct PageCache {
 };
 struct PimgState {
     extract::PimgView view;
+    detail::MapOverlay overlay;
     std::map<uint32_t,MftData> entries;
     std::shared_ptr<const std::string> path;
     // Keep independent resolution buckets, including the low-resolution fit tiles.
@@ -354,6 +356,10 @@ void render_pimg() {
     if(failed || missing) state.status+=L"; "+std::to_wstring(failed)+L" failed, "+std::to_wstring(missing)+L" missing";
     bool busy=g_pimg_stream->schedule(state.generation,wanted);
     if(busy) SetTimer(g_hwnd,PIMG_TIMER,30,nullptr); else KillTimer(g_hwnd,PIMG_TIMER);
+    if (state.overlay.units) {
+        g_context->OMSetRenderTargets(0, nullptr, nullptr);
+        state.overlay.draw(g_swapchain.Get(), view, transform);
+    }
 }
 
 void create_render_target() {
@@ -370,7 +376,7 @@ bool create_device_and_swapchain(HWND hwnd) {
     scd.BufferCount = 2;
     scd.BufferDesc.Width = static_cast<UINT>(g_client_width);
     scd.BufferDesc.Height = static_cast<UINT>(g_client_height);
-    scd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    scd.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     scd.BufferDesc.RefreshRate.Numerator = 60;
     scd.BufferDesc.RefreshRate.Denominator = 1;
     scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
@@ -383,13 +389,14 @@ bool create_device_and_swapchain(HWND hwnd) {
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
     D3D_FEATURE_LEVEL obtained{};
 
-    HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels,
+    constexpr UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels,
                                                 ARRAYSIZE(levels), D3D11_SDK_VERSION, &scd, &g_swapchain, &g_device,
                                                 &obtained, &g_context);
     if (FAILED(hr)) {
         // Fall back to the software rasterizer so the app still runs on a
         // machine without a usable GPU driver.
-        hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels, ARRAYSIZE(levels),
+        hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, levels, ARRAYSIZE(levels),
                                             D3D11_SDK_VERSION, &scd, &g_swapchain, &g_device, &obtained, &g_context);
     }
     return SUCCEEDED(hr);
@@ -520,6 +527,7 @@ void on_resize(int width, int height) {
     g_client_height = height;
 
     g_context->OMSetRenderTargets(0,nullptr,nullptr);
+    if (g_pimg) g_pimg->overlay.release_target();
     g_rtv.Reset();
     g_swapchain->ResizeBuffers(0, static_cast<UINT>(width), static_cast<UINT>(height), DXGI_FORMAT_UNKNOWN, 0);
     create_render_target();
@@ -577,13 +585,30 @@ void clear_texture() {
 
 bool pimg_active() { return bool(g_pimg); }
 bool star_chart_active() { return bool(g_stars.points); }
-std::wstring pimg_status() { return g_pimg ? g_pimg->status : L""; }
+std::wstring pimg_status() {
+    if (!g_pimg) return {};
+    return g_pimg->overlay.hint.empty() ? g_pimg->status : g_pimg->overlay.hint;
+}
+unsigned pimg_map_units() { return g_pimg ? g_pimg->overlay.units : 0; }
+unsigned pimg_layers() { return g_pimg ? g_pimg->overlay.layers : 0; }
+void set_pimg_layers(unsigned mask) {
+    if (g_pimg) {
+        g_pimg->overlay.layers = mask;
+        InvalidateRect(g_hwnd, nullptr, FALSE);
+    }
+}
+void pimg_hover(int x, int y) {
+    if (!pimg_map_units()) return;
+    g_pimg->overlay.cursor = {x, y};
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+}
 
-void set_pimg(Gw2Dat& dat,const extract::PimgView& view) {
+void set_pimg(Gw2Dat& dat,const extract::PimgView& view, uint32_t base_id) {
     clear_texture();
     if(!g_device || view.pages.empty()) return;
     auto state=std::make_unique<PimgState>();
     state->view=view;
+    state->overlay.units = extract::tyria_units(get_by_file_id(dat, base_id), view);
     state->generation=g_pimg_generation;
     state->path=std::make_shared<const std::string>(dat.file_info.file_path);
     for(const auto& pg:view.pages) {
