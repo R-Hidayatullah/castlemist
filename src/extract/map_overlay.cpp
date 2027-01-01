@@ -8,40 +8,20 @@
 
 namespace castlemist::extract {
 
-unsigned tyria_units(std::span<const uint32_t> ids, const PimgView& v) {
-    if (v.layer || v.tileW != 512 || v.tileH != 512 || v.pages.empty() || v.pages.front().raw) return 0;
-    // The explored layers are sparse. Their outermost occupied cell does
-    // not describe the size of the continent. Use the original file aliases.
-    for (auto id : ids) {
-        switch (id) {
-        case 96106: case 100139: case 100261: case 100271: return 1;
-        case 97460: case 94310: case 100083: case 100169: case 100270: return 2;
-        case 96435: case 93767: case 100071: case 100154: case 100269: return 4;
-        case 96178: case 93586: case 100062: case 100147: case 100268: return 8;
-        case 96113: case 93526: case 100054: case 100142: case 100267: return 32;
-        }
-    }
-    return 0;
-}
-
-bool tyria_detail(std::span<const uint32_t> ids, const PimgView& v) {
-    for (auto id : ids)
-        if (id == 97460 || id == 96435 || id == 96178 || id == 96113) return false;
-    return tyria_units(ids, v) != 0;
-}
-
-TyriaLayout compose_tyria(PimgView& detail, unsigned units, const PimgView& background,
+WorldLayout compose_world(World world, PimgView& detail, unsigned units, const PimgView& background,
                            std::span<const MapMark> marks) {
     if (!units || units > 32 || detail.tileW != 512 || detail.tileH != 512 ||
         background.pages.empty() || background.tileW != 512 || background.tileH != 512 ||
         background.minX || background.minY || !background.width() || !background.height()) return {};
+    const auto [width, height] = world_size(world);
     const unsigned edge = 512 * units;
-    const unsigned span = tyria_width / background.width() / units;
-    if (!span || background.width() * span * units != tyria_width ||
-        background.height() * span * units != tyria_height ||
+    const unsigned span = width / background.width() / units;
+    if (!span || background.width() * span * units != width ||
+        background.height() * span * units != height ||
         background.pages.size() != size_t(background.maxX + 1) * (background.maxY + 1)) return {};
 
-    TyriaLayout layout;
+    WorldLayout layout;
+    layout.units = units;
     layout.background_span = span;
     layout.background_count = background.pages.size();
     auto pages = background.pages;
@@ -57,9 +37,10 @@ TyriaLayout compose_tyria(PimgView& detail, unsigned units, const PimgView& back
         auto a = mark.bounds[0], b = mark.bounds[1];
         areas.push_back({a.x/edge, a.y/edge, b.x/edge, b.y/edge});
     }
-    if (areas.empty()) return {};
+    // With no snapshot we can still render the unambiguous painted background.
+    if (areas.empty() && !detail.pages.empty()) return {};
     for (const auto& page : detail.pages) {
-        if (page.x >= tyria_width/edge || page.y >= tyria_height/edge ||
+        if (page.x >= width/edge || page.y >= height/edge ||
             page.is_solid() || !page.fileId) continue;
         std::vector<MapClip> clips;
         for (const auto& area : areas) {
@@ -73,46 +54,99 @@ TyriaLayout compose_tyria(PimgView& detail, unsigned units, const PimgView& back
     }
     detail.pages = std::move(pages);
     detail.minX = detail.minY = 0;
-    detail.maxX = tyria_width/edge - 1;
-    detail.maxY = tyria_height/edge - 1;
-    detail.label = "Tyria world map";
+    detail.maxX = width/edge - 1;
+    detail.maxY = height/edge - 1;
+    detail.label = world == World::Tyria ? "Tyria" : "The Mists";
     return layout;
 }
 
-TyriaLayout prepare_tyria(Gw2Dat& dat, std::span<const uint32_t> ids, PimgView& view) {
-    if (!tyria_detail(ids, view) || map_overlay().empty()) return {};
-    const auto units = tyria_units(ids, view);
-    // The 20 x 28 painted atlas is inexpensive at fit and covers all gaps
-    // between maps. The smallest detail layer has its own 5 x 7 companion.
-    const auto base = get_by_base_id(dat, units == 32 ? 96113 : 96178);
+static PimgView read_view(Gw2Dat& dat, unsigned file) {
+    const auto base = get_by_base_id(dat, file);
     if (!base || base > dat.mft_data_list.size()) return {};
     const auto& entry = dat.mft_data_list[base - 1];
     constexpr size_t limit = 1u << 20;
     if (entry.size > limit) return {};
     try {
         auto bytes = read_entry_bytes(dat.file_info.file_path, entry);
+        if (cmp::inspect_archive_payload(bytes, entry.extra_bytes()).decoded_size > limit) return {};
         auto data = cmp::decode_archive_payload_with_policy(bytes, entry.extra_bytes(), limit);
-        PimgImage background;
-        if (parse_pimg(data, background))
-            return compose_tyria(view, units, background.views.front(), map_overlay());
-    } catch (const std::exception&) {
-        // The source atlas is still inspectable in a partial archive.
-    }
+        PimgImage image;
+        if (parse_pimg(data, image) && image.views.front().tileW == 512 &&
+            image.views.front().tileH == 512) return std::move(image.views.front());
+    } catch (const std::exception&) {} // Partial archive. Try the next available level.
     return {};
 }
 
-std::vector<MapMark> parse_map_overlay(std::string_view text) {
+size_t WorldMap::level(double scale) const {
+    size_t i = 0;
+    while (i + 1 < levels.size() && scale >= levels[i + 1].minimum) ++i;
+    return i;
+}
+
+WorldMap load_world(Gw2Dat& dat, World world) {
+    WorldMap result;
+    result.world = world;
+    const auto& marks = map_overlay(world);
+    // These are distinct paintings. In particular, Queensdale switches
+    // from the overview painting to top-down terrain at the last step.
+    struct Source { float minimum; unsigned units, background, detail; };
+    static constexpr Source tyria[] = {
+        {0, 8, 96178, 93586}, {.13f, 4, 96435, 93767},
+        {.26f, 2, 97460, 94310}, {.50f, 1, 97460, 96106}
+    };
+    static constexpr Source mists[] = {
+        {0, 8, 101892, 101318}, {.13f, 4, 101949, 101367},
+        {.26f, 2, 102158, 101499}, {.50f, 1, 102158, 101870}
+    };
+    const auto& sources = world == World::Mists ? mists : tyria;
+    PimgView background;
+    unsigned previous = 0;
+    for (const auto& source : sources) {
+        if (previous != source.background) {
+            background = read_view(dat, source.background);
+            previous = source.background;
+        }
+        if (background.pages.empty()) continue;
+        auto view = marks.empty() ? PimgView{} : read_view(dat, source.detail);
+        if (view.pages.empty()) {
+            if (!result.levels.empty()) continue;
+            view.tileW = view.tileH = 512;
+        }
+        auto layout = compose_world(world, view, source.units, background, marks);
+        if (!layout.background_count) continue;
+        layout.minimum = result.levels.empty() ? 0 : source.minimum;
+        result.image.views.push_back(std::move(view));
+        result.levels.push_back(std::move(layout));
+    }
+    if (result.levels.empty()) return result;
+    for (const auto& m : marks) {
+        const auto file = m.icon_file();
+        if (!file || result.icons.contains(file) || result.icons.size() >= 96) continue;
+        auto& icon = result.icons[file];
+        const auto base = get_by_base_id(dat, file);
+        if (!base || base > dat.mft_data_list.size()) continue;
+        const auto& entry = dat.mft_data_list[base - 1];
+        if (entry.size > 256 * 1024) continue;
+        try { icon = decode_pimg_page(dat.file_info.file_path, entry, 64); }
+        catch (const std::exception&) {} // Render the fallback glyph.
+    }
+    return result;
+}
+
+std::vector<MapMark> parse_map_overlay(std::string_view text, World world) {
     using nlohmann::json;
     std::vector<MapMark> marks;
     if (text.empty() || text.size() > 8u << 20) return {};
     try {
-        const auto data = json::parse(text);
+        const auto root = json::parse(text);
+        const auto& data = world == World::Mists ? root.at("mists") : root;
+        const auto [width, height] = world_size(world);
         const auto& rows = data.at("marks");
-        if (data.at("size") != json::array({81920, 114688}) || !rows.is_array() || rows.size() > 30000)
+        if (data.at("size") != json::array({width, height}) || !rows.is_array() || rows.size() > 30000)
             return {};
-        auto point = [](const json& value) {
+        auto point = [&](const json& value) {
             MapPoint p{value.at(0).get<float>(), value.at(1).get<float>()};
-            if (!(p.x >= 0 && p.y >= 0 && p.x <= 81920 && p.y <= 114688))
+            if (!(p.x >= 0 && p.y >= 0 && p.x <= width && p.y <= height))
                 throw std::out_of_range("Invalid continent coordinate");
             return p;
         };
@@ -126,6 +160,8 @@ std::vector<MapMark> parse_map_overlay(std::string_view text) {
             mark.coord = point(row.at("coord"));
             mark.name = row.value("name", "");
             mark.level = row.value("level", 0u);
+            mark.max_level = row.value("maxLevel", 0u);
+            mark.icon = row.value("icon", 0u);
             if (mark.name.size() > 1024) return {};
             if (row.contains("bounds")) {
                 const auto& bounds = row.at("bounds");
@@ -149,8 +185,8 @@ std::vector<MapMark> parse_map_overlay(std::string_view text) {
     return marks;
 }
 
-const std::vector<MapMark>& map_overlay() {
-    static const auto marks = [] {
+const std::vector<MapMark>& map_overlay(World world) {
+    auto load = [](World world) {
         namespace fs = std::filesystem;
         wchar_t path[32768]{};
         GetModuleFileNameW(nullptr, path, std::size(path));
@@ -162,18 +198,23 @@ const std::vector<MapMark>& map_overlay() {
             if (!input || input.tellg() <= 0 || input.tellg() > (8 << 20)) continue;
             std::string text(size_t(input.tellg()), '\0');
             if (input.seekg(0).read(text.data(), text.size())) {
-                auto parsed = parse_map_overlay(text);
+                auto parsed = parse_map_overlay(text, world);
                 if (!parsed.empty()) return parsed;
             }
         }
         // A portable build can include the local public snapshot.
         if (auto info = FindResourceW(nullptr, L"MAP_OVERLAYS", RT_RCDATA)) {
             auto bytes = static_cast<const char*>(LockResource(LoadResource(nullptr, info)));
-            if (bytes) return parse_map_overlay({bytes, SizeofResource(nullptr, info)});
+            if (bytes) return parse_map_overlay({bytes, SizeofResource(nullptr, info)}, world);
         }
         return std::vector<MapMark>{};
-    }();
-    return marks;
+    };
+    if (world == World::Mists) {
+        static const auto mists = load(World::Mists);
+        return mists;
+    }
+    static const auto tyria = load(World::Tyria);
+    return tyria;
 }
 
 } // namespace castlemist::extract

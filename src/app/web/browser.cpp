@@ -325,6 +325,25 @@ Response Browser::handle(const std::string& path, Query query) {
     std::lock_guard guard(lock);
     if (path == "/api/archive") return Response::text("application/json", summary);
     if (path == "/api/files") return files(std::move(query));
+    if (path == "/api/world" || path == "/api/world/tiles" || path == "/api/world/icons") {
+        const auto id = number(query["id"]);
+        if (id != 1 && id != 2) return Response::error(400, "Expected world 1 or 2");
+        auto& world = maps[id-1];
+        if (world.levels.empty()) world = extract::load_world(dat, extract::World(id));
+        if (world.levels.empty()) return Response::error(404, "Map tiles unavailable in this archive");
+        if (path == "/api/world/icons") {
+            std::vector<uint8_t> pixels;
+            for (const auto& [file, image] : world.icons) {
+                if (image.rgba.empty()) continue;
+                const uint32_t header[] = {file, image.width, image.height};
+                auto bytes = reinterpret_cast<const uint8_t*>(header);
+                pixels.insert(pixels.end(), bytes, bytes + sizeof header);
+                pixels.insert(pixels.end(), image.rgba.begin(), image.rgba.end());
+            }
+            return {"application/octet-stream", std::move(pixels)};
+        }
+        return pimg(id, path == "/api/world/tiles", query, &world);
+    }
     if (path == "/api/entry" || path == "/api/download" || path == "/api/strings" || path == "/api/audio" ||
         path == "/api/texture" || path == "/api/image" || path == "/api/model" ||
         path == "/api/model/frame" || path == "/api/pimg" || path == "/api/pimg/tiles") {

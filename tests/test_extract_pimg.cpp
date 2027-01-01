@@ -1,5 +1,6 @@
 #include "test_framework.h"
 #include "castlemist/extract/pimg.h"
+#include "castlemist/extract/map_blend.h"
 #include "castlemist/native/cmp_decompress_method0.hpp"
 #include "../src/render/detail/pimg_view.h"
 #include "../src/render/detail/pimg_stream.h"
@@ -92,15 +93,11 @@ CM_TEST(pimg, viewport_shared_edges_and_rotation) {
 CM_TEST(pimg, world_registration_cropped_and_rotated) {
     PimgImage image; CHECK(parse_pimg(fixture(false), image));
     auto& view=image.views.front();
-    const uint32_t tyria[]={123,97460}, terrain[]={2687871};
-    CHECK_EQ(tyria_units(tyria, view), 2u);
-    CHECK_EQ(tyria_units(terrain, view), 0u);
-    CHECK_EQ(tyria_units(tyria, image.views[1]), 0u);
-    CHECK_EQ(tyria_units(tyria, image.views[2]), 0u);
+    const uint32_t units = 2;
     for (int quarter=0;quarter<4;++quarter) {
         PimgTransform tx(view.width(),view.height(),901,500,3.5,.3,-.24,quarter);
         auto cell=tx.page(view,view.pages.front());
-        auto mark=tx.continent(view,2,{3.5f*1024,5.5f*1024});
+        auto mark=tx.continent(view,units,{3.5f*1024,5.5f*1024});
         CHECK(std::abs(mark.x0-(cell.x0+cell.x1)/2)<.001);
         CHECK(std::abs(mark.y0-(cell.y0+cell.y1)/2)<.001);
     }
@@ -120,10 +117,10 @@ CM_TEST(pimg, world_map_keeps_current_footprints_only) {
     mainland.bounds={{86*512+128,57*512+64},{87*512+256,58*512}};
     west.bounds={{7*512,118*512},{8*512,119*512}};
     const MapMark marks[]={mainland,west};
-    CHECK(!compose_tyria(detail,1,{},marks).background_count);
-    CHECK(!compose_tyria(detail,1,background,{}).background_count);
+    CHECK(!compose_world(World::Tyria,detail,1,{},marks).background_count);
+    CHECK(!compose_world(World::Tyria,detail,1,background,{}).background_count);
     CHECK_EQ(detail.pages.size(),size_t(4));
-    const auto layout=compose_tyria(detail,1,background,marks);
+    const auto layout=compose_world(World::Tyria,detail,1,background,marks);
     CHECK_EQ(detail.width(),81920u); CHECK_EQ(detail.height(),114688u);
     CHECK_EQ(layout.background_count,size_t(560)); CHECK_EQ(layout.background_span,8u);
     CHECK_EQ(detail.pages.size(),size_t(563)); CHECK_EQ(layout.clips.size(),size_t(3));
@@ -136,6 +133,51 @@ CM_TEST(pimg, world_map_keeps_current_footprints_only) {
     auto a=tx.page(detail,detail.pages[0],layout.background_span);
     auto b=tx.page(detail,detail.pages[1],layout.background_span);
     CHECK_EQ(a.y0,b.y1);
+}
+CM_TEST(pimg, world_blending_preserves_shared_edges_and_rgb) {
+    PimgPixels pixels{8,1,std::vector<uint8_t>(8*4,41)};
+    MapMark a,b;
+    a.kind=b.kind=MapKind::Map;
+    a.bounds={{512,256},{768,1280}};
+    b.bounds={{768,256},{1024,1280}};
+    const MapMark zones[]={a,b};
+    blend_map_edge(pixels,{1,1,10},1,zones);
+    CHECK(pixels.rgba[3]>0 && pixels.rgba[3]<pixels.rgba[7]);
+    CHECK_EQ(pixels.rgba[3],pixels.rgba[31]);
+    CHECK_EQ(int(pixels.rgba[15]),255);
+    CHECK_EQ(int(pixels.rgba[19]),255);
+    CHECK_EQ(int(pixels.rgba[0]),41);
+}
+CM_TEST(pimg, mists_coordinates_and_zoom_bands) {
+    auto data=R"({"mists":{"size":[16384,16384],"marks":[
+        {"kind":"objective","name":"Castle","coord":[10000,14000],"icon":102608}]}})";
+    auto marks=parse_map_overlay(data,World::Mists);
+    CHECK_EQ(marks.size(),size_t(1));
+    CHECK_EQ(marks[0].icon_file(),102608u);
+    CHECK(marks[0].style().layer==MapLayer::Objectives);
+    CHECK(parse_map_overlay(data,World::Tyria).empty());
+    PimgView detail,background;
+    detail.tileW=detail.tileH=background.tileW=background.tileH=512;
+    background.maxX=background.maxY=3;
+    for (unsigned y=0;y<4;y++) for (unsigned x=0;x<4;x++)
+        background.pages.push_back({x,y,1});
+    detail.pages={{2,3,123}};
+    MapMark map;
+    map.kind=MapKind::Map;
+    map.bounds={{8958,12798},{12030,15870}};
+    auto layout=compose_world(World::Mists,detail,8,background,{&map,1});
+    CHECK_EQ(layout.background_count,size_t(16));
+    CHECK_EQ(layout.clips.size(),size_t(1));
+    CHECK_EQ(detail.width()*layout.units,16384u);
+    CHECK_EQ(detail.height()*layout.units,16384u);
+    WorldMap atlas;
+    atlas.levels.resize(3);
+    atlas.levels[1].minimum=.25f; atlas.levels[2].minimum=.50f;
+    CHECK_EQ(atlas.level(.249),size_t(0));
+    CHECK_EQ(atlas.level(.25),size_t(1));
+    CHECK_EQ(atlas.level(.5),size_t(2));
+    CHECK_EQ(atlas.level(12),size_t(2));
+    CHECK(!(default_layers & layer_bit(MapLayer::Coverage)));
 }
 CM_TEST(pimg, overlay_geometry_and_invalid_inputs) {
     auto marks=parse_map_overlay(R"({"size":[81920,114688],"marks":[

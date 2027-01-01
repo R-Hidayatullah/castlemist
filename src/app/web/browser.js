@@ -168,6 +168,16 @@ async function start() {
         if (archive.models) category('Models', archive.models, 'box-seam', 'pack', 'model');
         if (archive.pimgs) category('PIMG atlases', archive.pimgs, 'images', 'picture', 'pimg');
         if (archive.sounds) category('Sounds', archive.sounds, 'music-note-beamed', 'sound', 'audio');
+        $('categories').append(node('h2', 'World maps'));
+        for (const [id, title] of [[1, 'Tyria'], [2, 'The Mists']]) {
+            const button = node('button');
+            button.append(icon('images'), title);
+            button.onclick = () => {
+                $('drawer').close();
+                openWorldMap(id);
+            };
+            $('categories').append(button);
+        }
         if (archive.indexed) {
             $('categories').append(node('h2', 'File types'));
             const groups = Object.entries(archive.types).sort((a, b) => b[1] - a[1]);

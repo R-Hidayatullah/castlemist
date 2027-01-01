@@ -1,14 +1,46 @@
 'use strict';
 
-// Keep the canvas viewport-sized, even for a 40,960 x 57,344 atlas.
-async function pimgPreview(panel, id, signal) {
+function openWorldMap(id) {
+    const dialog = node('dialog', null, 'pimg-dialog world-dialog');
+    dialog.setAttribute('aria-label', 'World maps');
+    const header = node('div', null, 'world-toolbar');
+    const close = node('button', null, 'btn icon');
+    close.setAttribute('aria-label', 'Close world map');
+    close.append(icon('x-lg'));
+    close.onclick = () => dialog.close();
+    const world = node('select', null, 'form-select');
+    world.setAttribute('aria-label', 'World map');
+    world.add(new Option('Tyria', 1));
+    world.add(new Option('The Mists', 2));
+    world.value = String(id);
+    const panel = node('div');
+    let controller;
+    world.onchange = () => {
+        controller?.abort();
+        controller = new AbortController();
+        panel.replaceChildren();
+        pimgPreview(panel, Number(world.value), controller.signal, true);
+    };
+    header.append(node('strong', 'World maps'), world, close);
+    dialog.append(header, panel);
+    dialog.onclose = () => { controller.abort(); dialog.remove(); };
+    dialog.onclick = e => { if (e.target === dialog) dialog.close(); };
+    document.body.append(dialog);
+    dialog.showModal();
+    world.onchange();
+}
+
+// Keep the canvas viewport-sized, even at full continent resolution.
+async function pimgPreview(panel, id, signal, world = false) {
+    const route = world ? 'api/world' : 'api/pimg';
     const host = node('div');
     const section = node('section', 'Reading page table…', 'model-preview pimg-preview');
     host.append(section);
-    panel.append(node('h2', 'PIMG atlas'), host);
+    if (!world) panel.append(node('h2', 'PIMG atlas'));
+    panel.append(host);
     let info;
     try {
-        info = await (await request('api/pimg?id=' + id, signal)).json();
+        info = await (await request(route + '?id=' + id, signal)).json();
     } catch (error) {
         if (!signal.aborted) section.textContent = error.message;
         return;
@@ -26,7 +58,8 @@ async function pimgPreview(panel, id, signal) {
     const summary = node('small');
     const dialog = node('dialog', null, 'pimg-dialog');
     dialog.setAttribute('aria-label', 'PIMG atlas · Base ID ' + id);
-    document.body.append(dialog);
+    if (!world) document.body.append(dialog);
+    const icons = new Map();
     const cache = new Map();
     const pointers = new Map();
     let view = views[0], zoom = 1, cx = view.w / 2, cy = view.h / 2;
@@ -73,7 +106,8 @@ async function pimgPreview(panel, id, signal) {
     channels.onchange = () => { discard(); redraw(); };
     const maps = overlay?.marks.filter(m => overlay.styles[m.kind].kind === 'map' && m.bounds.length === 2)
         .sort((a, b) => a.name.localeCompare(b.name)) || [];
-    const jump = picker('Go to area', ['All Tyria', ...maps.map(m => m.name)]);
+    viewPicker.hidden = channels.hidden = world;
+    const jump = picker('Go to area', [id === 2 ? 'All Mists' : 'All Tyria', ...maps.map(m => m.name)]);
     jump.onchange = () => {
         const map = maps[Number(jump.value) - 1];
         if (!map) return reset();
@@ -88,6 +122,8 @@ async function pimgPreview(panel, id, signal) {
     const filters = node('details');
     filters.append(node('summary', 'Map overlays'));
     for (const [i, label] of (overlay?.layers || []).entries()) {
+        if (id === 1 && i === overlay.objectives) continue;
+        if (id === 2 && (i === overlay.hearts || i === overlay.coverage)) continue;
         const row = node('label');
         const check = node('input');
         check.type = 'checkbox';
@@ -102,8 +138,7 @@ async function pimgPreview(panel, id, signal) {
     options.append(filters);
     function showOptions() {
         jump.hidden = filters.hidden = !view.units || !maps.length;
-        note.hidden = !view.units && !view.notice;
-        note.textContent = view.notice || '';
+        note.hidden = !world;
     }
     showOptions();
     viewPicker.onchange = () => {
@@ -132,17 +167,44 @@ async function pimgPreview(panel, id, signal) {
     tools.append(summary, button('Zoom out', 'zoom-out', () => magnify(.7)),
         button('Zoom in', 'zoom-in', () => magnify(1 / .7)),
         button('Fit atlas', 'arrow-counterclockwise', reset), expand);
-    stage.append(canvas);
-    section.replaceChildren(stage, tools, options, note);
-    host.append(node('small', 'Drag to pan · Pinch or scroll to zoom', 'model-hint'));
+    const tooltip = node('div', null, 'map-tooltip');
+    tooltip.hidden = true;
+    stage.append(canvas, tooltip);
+    expand.hidden = world;
+    if (world) {
+        const header = panel.parentElement.querySelector('.world-toolbar');
+        header.insertBefore(options, header.lastChild);
+        tools.insertBefore(note, summary.nextSibling);
+        section.replaceChildren(stage, tools);
+        signal.addEventListener('abort', () => options.remove(), {once: true});
+    } else section.replaceChildren(stage, tools, options, note);
+    if (!world) host.append(node('small', 'Drag to pan · Pinch or scroll to zoom', 'model-hint'));
     const observer = new ResizeObserver(redraw);
     observer.observe(canvas);
     signal.addEventListener('abort', () => {
         observer.disconnect();
         cancelAnimationFrame(frame);
         discard();
+        for (const icon of icons.values()) icon.close();
         dialog.remove();
     }, {once: true});
+
+    async function loadIcons() {
+        const data = await (await request(route + '/icons?id=' + id, signal)).arrayBuffer();
+        const reader = new DataView(data);
+        for (let pos = 0; pos < data.byteLength;) {
+            const file = reader.getUint32(pos, true);
+            const w = reader.getUint32(pos + 4, true), h = reader.getUint32(pos + 8, true);
+            pos += 12;
+            const pixels = new Uint8ClampedArray(data, pos, w*h*4);
+            pos += pixels.length;
+            const image = await createImageBitmap(new ImageData(pixels, w, h));
+            if (signal.aborted) { image.close(); return; }
+            icons.set(file, image);
+        }
+        redraw();
+    }
+    if (world) loadIcons().catch(() => redraw()); // Glyphs remain available on an incomplete archive.
 
     function fit() { return Math.min(canvas.clientWidth / view.w, canvas.clientHeight / view.h); }
     function magnify(factor, x = 0, y = 0) {
@@ -209,7 +271,7 @@ async function pimgPreview(panel, id, signal) {
     // after each batch instead of queuing a whole continent on first paint.
     async function fetchTiles(indices, edge, mode) {
         const batch = loading = new AbortController();
-        const url = 'api/pimg/tiles?id=' + id + '&view=' + viewPicker.value +
+        const url = route + '/tiles?id=' + id + '&view=' + views.indexOf(view) +
             '&size=' + edge + '&pages=' + indices.join(',');
         try {
             const data = await (await request(url, batch.signal)).arrayBuffer();
@@ -222,7 +284,7 @@ async function pimgPreview(panel, id, signal) {
                 let bitmap;
                 if (length) {
                     const pixels = new Uint8ClampedArray(data, offset, length);
-                    channelsFor(pixels, mode);
+                    if (!world || i < view.backgroundCount) channelsFor(pixels, mode);
                     bitmap = await createImageBitmap(new ImageData(pixels, w, h));
                     offset += length;
                 }
@@ -257,6 +319,18 @@ async function pimgPreview(panel, id, signal) {
         if (canvas.height !== Math.round(h * ratio)) canvas.height = Math.round(h * ratio);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (world) {
+            const units = fit() * zoom / view.units;
+            let next = views[0];
+            for (const level of views) if (units >= level.minimum) next = level;
+            if (next !== view) {
+                // Keep the same continent point under the cursor across art changes.
+                cx *= view.units / next.units;
+                cy *= view.units / next.units;
+                discard();
+                view = next;
+            }
+        }
         const scale = fit() * zoom, mode = Number(channels.value);
         const left = w / 2 - cx * scale, top = h / 2 - cy * scale;
         const tw = view.tw * scale, th = view.th * scale;
@@ -330,8 +404,11 @@ async function pimgPreview(panel, id, signal) {
             const batch = missing.filter(p => wanted(p.i) === edge).sort((a, b) => a.distance - b.distance);
             fetchTiles(batch.slice(0, count).map(p => p.i), edge, mode);
         }
-        summary.textContent = failed ? 'Load failed · Fit to retry' : Math.round(zoom * 100) + '% · ' +
-            (missing.length ? (visible.length - missing.length) + '/' + visible.length : view.w + ' × ' + view.h) +
+        const layer = overview ? 'Overview' : ({8:'Regions', 4:'Areas', 2:'Local', 1:'Terrain'})[view.units];
+        const progress = missing.length ? (visible.length - missing.length) + '/' + visible.length : '';
+        const info = world ? layer + ' · ' + zoom.toFixed(1) + '×' + (progress ? ' · ' + progress : '')
+            : Math.round(zoom * 100) + '% · ' + (progress || view.w + ' × ' + view.h);
+        summary.textContent = failed ? 'Load failed · Fit to retry' : info +
             (bad ? ' · ' + bad + ' missing' : '');
         if (view.units) {
             ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -352,18 +429,20 @@ async function pimgPreview(panel, id, signal) {
             const x = x0 + m.x * scale, y = y0 + m.y * scale;
             const heart = style.kind === 'heart';
             const polygon = heart ? overlay.coverage : style.kind === 'sector' ? overlay.borders : -1;
-            if (polygon >= 0 && (layers & (1 << polygon)) && m.bounds.length >= 3) {
+            const nearHeart = heart && hover && (layers & (1 << style.layer)) &&
+                Math.hypot(hover.x - x, hover.y - y) < 15;
+            if (polygon >= 0 && (nearHeart || (layers & (1 << polygon))) && m.bounds.length >= 3) {
                 ctx.beginPath();
                 for (const [a, b] of m.bounds) ctx.lineTo(x0 + a * scale, y0 + b * scale);
                 ctx.closePath();
-                ctx.lineWidth = 1.5;
+                ctx.lineWidth = nearHeart ? 2.5 : 1.5;
                 if (heart) {
                     const inside = hover && ctx.isPointInPath(hover.x * canvas.width / w, hover.y * canvas.height / h);
                     if (inside) coverage = {m, style};
-                    ctx.fillStyle = inside ? '#ffbf3361' : '#ffbf332e';
+                    ctx.fillStyle = nearHeart || inside ? '#ffe82752' : '#ffbf3324';
                     ctx.fill();
                 }
-                ctx.strokeStyle = heart ? '#ffcf65dc' : '#f8f5e9a0';
+                ctx.strokeStyle = nearHeart ? '#ffec31' : heart ? '#ffcf65dc' : '#f8f5e9a0';
                 ctx.stroke();
             }
             if (!(layers & (1 << style.layer)) || x < -120 || x > w + 120 || y < -18 || y > h + 18) continue;
@@ -386,20 +465,38 @@ async function pimgPreview(panel, id, signal) {
             ctx.fillText(text, x, y);
         }
         for (const {m, x, y, style} of labels) {
-            ctx.font = style.kind === 'sector' ? 'bold 14px Georgia' : 'bold 17px Georgia';
+            ctx.font = style.kind === 'sector' ? 'italic 14px Georgia' : 'bold 17px Georgia';
             const half = ctx.measureText(m.name).width / 2;
             if (occupied.some(([a, b, r]) => Math.abs(a - x) < r + half + 5 && Math.abs(b - y) < 20)) continue;
             occupied.push([x, y, half]);
             textAt(m.name, x, y, style.color);
+            if (style.kind === 'map' && m.level) {
+                ctx.font = 'italic 14px Georgia';
+                const range = m.maxLevel > m.level ? m.level + '–' + m.maxLevel : String(m.level);
+                textAt(range, x, y + 16, 0xfff8e9);
+                occupied.push([x, y + 16, 24]);
+            }
         }
         for (const entry of symbols) {
             const {x, y, style} = entry;
+            const image = icons.get(entry.m.icon);
+            if (image) {
+                const side = style.pixels * (hit === entry ? 1.25 : 1);
+                ctx.drawImage(image, Math.round(x - side/2), Math.round(y - side/2), side, side);
+                continue;
+            }
             const size = hit === entry ? 26 : style.kind === 'landmark' ? 13 : 19;
             ctx.font = size + 'px "Segoe UI Symbol", sans-serif';
             textAt(String.fromCodePoint(style.symbol), x, y, style.color);
         }
         hit ??= coverage;
+        tooltip.hidden = !hit;
+        if (hit) {
+            tooltip.textContent = hit.m.name || hit.style.label;
+            tooltip.style.left = Math.max(4, Math.min(hover.x + 22, w - tooltip.offsetWidth - 6)) + 'px';
+            tooltip.style.top = Math.max(4, Math.min(hover.y + 16, h - tooltip.offsetHeight - 6)) + 'px';
+        }
         note.textContent = hit ? [hit.m.name || hit.style.label, hit.m.level ? 'Level ' + hit.m.level : '']
-            .filter(Boolean).join(' · ') : 'Choose an area or zoom in to see markers. Point or tap for details.';
+            .filter(Boolean).join(' · ') : 'Drag to pan. Scroll or pinch to zoom. Point or tap for details.';
     }
 }

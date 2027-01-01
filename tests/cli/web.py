@@ -200,8 +200,7 @@ def check(exe, indexer, folder):
         result = subprocess.run([exe, '--web', dat, *args], capture_output=True, timeout=10)
         assert result.returncode != 0 and not result.stdout
 
-    # A partial archive has the sparse world layer but no painted background.
-    # It must still open, without projecting labels onto the stored layout.
+    # A registered world PIMG is always shown as stored, even in partial archives.
     partial = folder / 'partial.dat'
     detail = bytearray(pimg())
     struct.pack_into('<II', detail, 64, 512, 512)
@@ -210,7 +209,33 @@ def check(exe, indexer, folder):
         info = get('api/pimg?id=3')
         assert 'overlay' not in info and len(info['views']) == 1
         view = info['views'][0]
-        assert view['units'] == 0 and view['name'].startswith('Stored PIMG') and view['notice']
+        assert view['units'] == 0 and (view['w'], view['h']) == (1024, 512)
+        assert 'backgroundCount' not in view
+        get('api/world?id=0', 400)
+        get('api/world?id=3', 400)
+        get('api/world?id=1', 404)
+        get('api/world/icons?id=2', 404)
+        get('api/world/tiles?id=2', 404)
+
+    # Supply just the lowest Mists background. Accessing its raw table
+    # between world requests must leave the world tile indices intact.
+    grid = detail[:84]
+    struct.pack_into('<I', grid, 44, 16)
+    for i in range(16):
+        grid.extend(struct.pack('<6I', 0, i % 4, i // 4, 0, 1, 0xFF112233))
+    struct.pack_into('<I', grid, 16, len(grid) - 20)
+    background = folder / 'mists.dat'
+    archive(background, [b'unmapped', struct.pack('<II', 101892, 3), bytes(grid)])
+    with server(exe, background) as get:
+        info = get('api/world?id=2')
+        assert 'overlay' in info and len(info['views']) == 1
+        view = info['views'][0]
+        assert (view['units'], view['w'], view['h']) == (8, 2048, 2048)
+        assert view['backgroundCount'] == 16 and view['backgroundSpan'] == 1
+        assert view['pages'][-1] == [3, 3, 0xFF332211]
+        assert 'overlay' not in get('api/pimg?id=3')
+        assert get('api/world/tiles?id=2&view=0&size=32&pages=15') == bytes(8)
+        get('api/world/tiles?id=2&view=1&size=32&pages=0', 400)
 
 
 def check_model(exe, dat):

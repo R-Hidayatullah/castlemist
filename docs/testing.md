@@ -201,17 +201,17 @@ already-loaded MFT, and streams separate page textures into the preview. The
 layer button lists stripped and raw page tables separately. A page with bit
 zero set in its flags is a solid fill. Missing references otherwise leave a gap.
 
-* On desktop and web open `file:96106` with the public overlay snapshot.
-  At Fit the painted continent should appear once, with Crystal Desert
-  over the mainland. Zoom in to Crystal Oasis and Amnytas. Detail should
-  line up with the markers in both areas. Select **Stored PIMG** to check
-  the repeated tiles are still inspectable with no labels. Switch back
-  to **Tyria world map**.
-  Go to Queensdale and point at Scaver Waypoint. Check the heart polygons
-  and sector borders independently. Rotate on desktop, resize and pan. The
-  symbols should stay attached to the same features. Repeat on `file:97460`
-  at half the native resolution. Terrain control images such as the sample
-  base ID 284127 should show channels and layers without a map menu.
+* In the desktop **Tools > World maps** menu or web **World maps** sidebar,
+  open Tyria. At Fit the painted continent should appear once with Crystal
+  Desert over the mainland. Go to Queensdale and zoom over Scaver Waypoint.
+  The artwork should change while the waypoint stays anchored. Hover or tap
+  Lexi Price's heart to highlight just its task area. Test **All heart areas**
+  and **Sector borders** independently. Rotate on desktop, resize and pan.
+  Switch to The Mists and go to Eternal Battlegrounds. Verify the objective
+  at Stonemist Castle and toggle **WvW objectives**.
+* Select `file:96106` directly. It should show only the stored page table,
+  including the repeated areas, with no map picker or labels. Repeat for
+  `file:97460` and a terrain control image such as base ID 284127.
 * The `cli_web` test uses a local archive with a cropped PIMG, solid color,
   texture reference and truncated table. It checks batch decoding, invalid
   pages and the indexed atlas filter without an API or game installation.

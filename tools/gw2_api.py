@@ -45,19 +45,20 @@ def fetch(endpoint, lang, ids=None, expected=list):
             time.sleep(delay)
 
 
-def map_overlays(floors):
+def map_overlays(floors, *, mists=False, objectives=()):
     """Keep continent coordinates, including the original sector and task rings."""
+    size = [16384, 16384] if mists else [81920, 114688]
     regions, maps = {}, {}
     for floor in floors:
-        if floor["texture_dims"] != [81920, 114688]:
-            raise ValueError("Unexpected Tyria reference size")
+        if floor["texture_dims"] != size:
+            raise ValueError("Unexpected continent reference size")
         for region in floor["regions"].values():
             selected = set()
             for area in region["maps"].values():
                 # Story instances often reuse an entire open-world rectangle.
                 # Prefer the version with the most waypoints and objectives.
                 waypoints = sum(p["type"] == "waypoint" for p in area["points_of_interest"].values())
-                if not waypoints and not area["tasks"]:
+                if not mists and not waypoints and not area["tasks"]:
                     continue
                 key = tuple(map(tuple, area["continent_rect"]))
                 selected.add(key)
@@ -74,13 +75,21 @@ def map_overlays(floors):
 
     def add(kind, item, name="", bounds=None):
         coord = item.get("label_coord") or item.get("coord")
-        if not coord or coord == [0, 0]:
+        if not coord or coord == [0, 0] or any(not 0 <= x <= limit for x, limit in zip(coord, size)):
             return
         mark = dict(kind=kind, coord=coord, name=name or item.get("name", ""))
         if bounds or item.get("bounds"):
             mark["bounds"] = bounds or item["bounds"]
         if item.get("level"):
             mark["level"] = item["level"]
+        icon = item.get("icon") or item.get("marker")
+        if icon:
+            file_id = icon.rsplit("/", 1)[-1].split(".")[0]
+            if file_id.isdecimal():
+                mark["icon"] = int(file_id)
+        if kind == "map" and item.get("min_level"):
+            mark["level"] = item["min_level"]
+            mark["maxLevel"] = item["max_level"]
         marks.append(mark)
 
     def contains(rect, coord):
@@ -103,7 +112,10 @@ def map_overlays(floors):
         rect = area["continent_rect"]
         if not contains(rect, area.get("label_coord")):
             area = dict(area, label_coord=center(rect))
-        add("map", area, bounds=rect)
+        name = area["name"].strip()
+        if mists and area["id"] in (95, 96):
+            name += " (West)" if area["id"] == 95 else " (East)"
+        add("map", area, name, bounds=rect)
         for sector in area["sectors"].values():
             add("sector", sector)
         for task in area["tasks"].values():
@@ -115,20 +127,28 @@ def map_overlays(floors):
                           ("adventures", "adventure")):
             for point in area.get(key, []):
                 add(kind, point)
+    if mists:
+        # Discard alternate matchup copies that are absent from the active floor.
+        active = {area["id"] for _, area in maps.values()}
+        for obj in objectives:
+            if obj.get("map_id") in active and obj.get("coord") and obj.get("marker"):
+                add("objective", dict(obj, coord=obj["coord"][:2], label_coord=None))
     if not maps:
         raise ValueError("No world maps returned")
-    return dict(size=[81920, 114688], marks=marks)
+    return dict(size=size, marks=marks)
 
 
 def download_overlays(folder, lang):
     # Most Crystal Desert zones are only listed on floor 49.
     data = map_overlays(fetch(f"continents/1/floors/{n}", lang, expected=dict) for n in (1, 49))
+    floor = fetch("continents/2/floors/1", lang, expected=dict)
+    data["mists"] = map_overlays([floor], mists=True, objectives=fetch("wvw/objectives", lang, ["all"]))
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "map_overlays.json"
     temp = path.with_suffix(".json.tmp")
     temp.write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
     temp.replace(path)
-    print(f"{len(data['marks'])} world map features saved to {path}")
+    print(f"{len(data['marks'])} Tyria and {len(data['mists']['marks'])} Mists features saved to {path}")
 
 
 def download(folder, lang):
@@ -191,7 +211,7 @@ def main():
     parser.add_argument("--lang", default="en", choices=["en", "de", "fr", "es", "zh"])
     parser.add_argument("--refresh", action="store_true", help="download the supported public endpoints first")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--map-overlays", action="store_true", help="download only the public Tyria map overlays")
+    mode.add_argument("--map-overlays", action="store_true", help="download only the public Tyria and Mists map overlays")
     mode.add_argument("--list-characters", action="store_true", help="list character names using a private API key")
     mode.add_argument("--character", metavar="NAME", help="export an equipped character using a private API key")
     parser.add_argument("--output", type=Path, default=ROOT / "dumps/character.json",

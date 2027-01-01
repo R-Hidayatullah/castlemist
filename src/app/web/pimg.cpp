@@ -1,5 +1,5 @@
 #include "browser.h"
-#include "castlemist/extract/map_overlay.h"
+#include "castlemist/extract/map_blend.h"
 #include "castlemist/native/cmp_decompress_method0.hpp"
 
 #include <charconv>
@@ -9,20 +9,21 @@ namespace castlemist::web {
 namespace {
 using nlohmann::json;
 
-json overlay() {
+json overlay(extract::World world) {
     json styles = json::array(), marks = json::array();
     for (const auto& style : extract::map_styles) {
         styles.push_back({{"kind", style.kind}, {"label", style.label}, {"layer", style.layer},
-                          {"symbol", style.symbol}, {"color", style.color},
+                          {"symbol", style.symbol}, {"pixels", style.pixels}, {"color", style.color},
                           {"min", style.minimum}, {"max", style.maximum}});
     }
-    for (const auto& mark : extract::map_overlay()) {
+    for (const auto& mark : extract::map_overlay(world)) {
         json bounds = json::array();
         for (auto p : mark.bounds) bounds.push_back({p.x, p.y});
         marks.push_back({{"kind", mark.kind}, {"name", mark.name}, {"level", mark.level},
-                         {"x", mark.coord.x}, {"y", mark.coord.y}, {"bounds", std::move(bounds)}});
+                         {"icon", mark.icon_file()}, {"maxLevel", mark.max_level}, {"x", mark.coord.x}, {"y", mark.coord.y}, {"bounds", std::move(bounds)}});
     }
     return {{"layers", extract::map_layers}, {"defaults", extract::default_layers},
+            {"objectives", extract::MapLayer::Objectives}, {"hearts", extract::MapLayer::Hearts},
             {"coverage", extract::MapLayer::Coverage}, {"borders", extract::MapLayer::Borders},
             {"styles", std::move(styles)}, {"marks", std::move(marks)}};
 }
@@ -34,9 +35,9 @@ bool index_value(std::string_view value, uint32_t& index) {
 }
 } // namespace
 
-Response Browser::pimg(uint32_t id, bool tiles, Query& query) {
+Response Browser::pimg(uint32_t id, bool tiles, Query& query, extract::WorldMap* world) {
     const auto& source = dat.file_info.file_path;
-    if (id != atlas_id) {
+    if (!world && id != atlas_id) {
         const auto& entry = dat.mft_data_list.at(id - 1);
         constexpr size_t limit = 32u << 20;
         if (entry.size > limit) return Response::error(413, "PIMG table exceeds 32 MiB");
@@ -48,30 +49,17 @@ Response Browser::pimg(uint32_t id, bool tiles, Query& query) {
             return Response::error(415, "Expected a PIMG packfile");
         extract::PimgImage image;
         if (!extract::parse_pimg(data, image)) return Response::error(422, "Invalid PIMG page table");
-        const auto ids = get_by_file_id(dat, id);
-        extract::TyriaLayout next;
-        if (extract::tyria_detail(ids, image.views.front())) {
-            auto world = image.views.front();
-            next = extract::prepare_tyria(dat, ids, world);
-            image.views.front().label = "Stored PIMG - " + image.views.front().label;
-            if (next.background_count) image.views.insert(image.views.begin(), std::move(world));
-        }
-        layout = std::move(next);
         atlas = std::move(image);
         atlas_id = id;
     }
+    const auto& image = world ? world->image : atlas;
     if (!tiles) {
-        const auto ids = get_by_file_id(dat, id);
         json views = json::array();
-        bool world = false;
         size_t total = 0;
-        for (const auto& v : atlas.views) {
+        for (const auto& v : image.views) {
             total += v.pages.size();
             if (total > 100000) return Response::error(413, "PIMG exceeds 100,000 pages");
-            const bool detail = extract::tyria_detail(ids, v);
-            const bool composed = layout.background_count && views.empty();
-            const auto units = detail && !composed ? 0 : extract::tyria_units(ids, v);
-            world |= units != 0;
+            const auto units = world ? world->levels[views.size()].units : 0;
             // Cell coordinates are relative to the cropped image. Preserve
             // the absolute pixel origin separately for continent projections.
             auto pages = json::array();
@@ -84,28 +72,26 @@ Response Browser::pimg(uint32_t id, bool tiles, Query& query) {
                              {"tw", v.tileW}, {"th", v.tileH}, {"units", units},
                              {"ox", uint64_t(v.minX) * v.tileW}, {"oy", uint64_t(v.minY) * v.tileH},
                              {"pages", std::move(pages)}});
-            if (composed) {
+            if (world) {
+                const auto& layout = world->levels[views.size()-1];
                 auto& map = views.back();
+                map["minimum"] = layout.minimum;
                 map["backgroundCount"] = layout.background_count;
                 map["backgroundSpan"] = layout.background_span;
                 map["clips"] = layout.clips;
                 map["detailScale"] = extract::map_styles[unsigned(extract::MapKind::Map)].minimum;
-            } else if (detail && !layout.background_count) {
-                views.back()["notice"] = extract::map_overlay().empty()
-                    ? "Stored PIMG. Run tools/gw2_api.py --map-overlays and restart to load the world map."
-                    : "Stored PIMG. The Tyria background or map boundaries are unavailable.";
             }
         }
         json info = {{"views", std::move(views)}};
-        if (world) info["overlay"] = overlay();
+        if (world) info["overlay"] = overlay(world->world);
         return Response::text("application/json", info.dump());
     }
 
     uint32_t layer, edge;
-    if (!index_value(query["view"], layer) || layer >= atlas.views.size() ||
+    if (!index_value(query["view"], layer) || layer >= image.views.size() ||
         !index_value(query["size"], edge) || !edge || edge > 1024)
         return Response::error(400, "Invalid view or tile size");
-    const auto& view = atlas.views[layer];
+    const auto& view = image.views[layer];
     std::vector<uint32_t> indices;
     std::string_view list = query["pages"];
     for (;;) {
@@ -132,6 +118,8 @@ Response Browser::pimg(uint32_t id, bool tiles, Query& query) {
                 } catch (const std::exception&) {}
             }
         }
+        if (world && i >= world->levels[layer].background_count)
+            extract::blend_map_edge(tile, page, world->levels[layer].units, extract::map_overlay(world->world));
         auto offset = pixels.size();
         pixels.resize(offset + 8);
         std::memcpy(pixels.data() + offset, &tile.width, 4);

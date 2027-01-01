@@ -92,7 +92,7 @@ void layout_children(int client_w, int client_h) {
     const bool movie = show_preview && ek == PreviewKind::Cinematic && castlemist::vid::is_open();
     bool show_video = show_preview && ((movie && !g_app->scene_timeline) ||
         (ek == PreviewKind::Video && castlemist::vid::is_open()));
-    bool show_image = show_preview && (ek == PreviewKind::Image || show_video);
+    bool show_image = show_preview && !character && (ek == PreviewKind::Image || show_video || gfx::pimg_map_units());
     bool map_entry = show_preview && !content_mode && ek == PreviewKind::Map &&
                      g_app->current_entry.map != nullptr;
     // A loaded map now outlives the entry that loaded it -- previewing a model no
@@ -152,9 +152,10 @@ void layout_children(int client_w, int client_h) {
     ShowWindow(g_app->hwnd_zoom_out, show_still ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_rotate, show_still ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_fit, show_still ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_app->hwnd_alpha, show_still ? SW_SHOW : SW_HIDE);
+    const bool world = show_still && gfx::pimg_map_units();
+    ShowWindow(g_app->hwnd_alpha, show_still && !world ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_image_background, show_still ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_app->hwnd_pimg_layer, (show_still && se.pimg) ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app->hwnd_pimg_layer, (show_still && (se.pimg || world)) ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_video_play, show_video ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_video_stop, show_video ? SW_SHOW : SW_HIDE);
     ShowWindow(g_app->hwnd_video_loop, show_video ? SW_SHOW : SW_HIDE);
@@ -384,10 +385,10 @@ void layout_children(int client_w, int client_h) {
                     {g_app->hwnd_zoom_out, kButtonW, kButtonH, 0},
                     {g_app->hwnd_rotate, kButtonW, kButtonH, 0},
                     {g_app->hwnd_fit, kButtonW, kButtonH, 0},
-                    {g_app->hwnd_alpha, 124, 120, 0},
                     {g_app->hwnd_image_background, 116, kButtonH, 0}
                 };
-                if(se.pimg) image_tb.push_back({g_app->hwnd_pimg_layer,150,kButtonH,0});
+                if (!world) image_tb.insert(image_tb.end()-1, TB{g_app->hwnd_alpha,124,120,0});
+                if(se.pimg || world) image_tb.push_back({g_app->hwnd_pimg_layer,150,kButtonH,0});
                 const int toolbar_h=layout_toolbar(image_tb);
                 surface_y = content_y + toolbar_h;
                 surface_h = std::max(0, content_h - toolbar_h);

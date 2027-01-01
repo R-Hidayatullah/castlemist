@@ -7,6 +7,8 @@
 #include "castlemist/extract/pimg.h"
 #include "castlemist/extract/star_field.h"
 
+namespace castlemist::extract { struct WorldMap; enum class World; }
+
 namespace castlemist::gfx {
 
 /// Creates the D3D11 device/swapchain bound to this child window's client
@@ -32,7 +34,9 @@ void clear_texture();
 
 // Metadata-only tiled preview. Exact page rows are copied from dat on the UI
 // thread, then decoded asynchronously. No atlas-sized texture is allocated.
-void set_pimg(Gw2Dat& dat,const castlemist::extract::PimgView& view, uint32_t base_id = 0);
+void set_pimg(Gw2Dat& dat,const castlemist::extract::PimgView& view);
+void set_world_map(Gw2Dat& dat, extract::WorldMap&& world);
+extract::World current_world();
 bool pimg_active();
 std::wstring pimg_status();
 unsigned pimg_map_units();

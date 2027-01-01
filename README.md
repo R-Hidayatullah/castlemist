@@ -70,8 +70,8 @@ includes the Bootstrap styles and icons. It works offline with no Node runtime.
   clip to play it, then pause or drag the timeline to inspect a pose.
 - Choose **PIMG atlases** or search for `file:96106`. Expand the preview,
   drag to pan and pinch or scroll to zoom. Select a layer and channel to
-  inspect the pixels. [Tyria maps](#tyria-map-overlays) also have an area
-  picker and overlay controls.
+  inspect the pixels. Choose [World maps](#world-maps) in the sidebar for
+  the interactive Tyria and Mists maps.
 - Choose **Sounds** and press play in the preview. Use the clip list for
   multi-clip banks or step through samples linked by an AMSP sound script.
   Playback and seeking use your browser's built-in audio controls. Supported
@@ -194,27 +194,28 @@ default material permutation or emitter list. Those columns and
 | ![Decoded and locked records in a string table](docs/assets/screenshot-strs.png) | ![A skin record and its icon in the content browser](docs/assets/screenshot-content.png) |
 | Try `base:2930`. Plain UTF-16 records appear directly. Packed records stay locked until a matching key is available for the text ID. | Try `base:354147`. Pick a type, an entry and one of its assets to preview the model or icon. |
 
-### Tyria map overlays
+### World maps
 
-Open `file:96106` for **Tyria world map**. The overview shows the painted
-continent. Zoom in for detailed tiles inside each map's boundaries. To see
-the original page grid, including repeated areas, choose **Stored PIMG**
-in the desktop layer menu or the web layer picker. The stored view has
-no geographic labels. Open `file:97460` for the higher-resolution background.
+Open **Tools > World maps** on desktop or **World maps** in the web sidebar.
+Choose **Tyria** or **The Mists**. Both use the open archive for artwork.
+The map switches between four resolutions as you zoom. The region overview
+gives way to map names and levels, then markers and close-up sector names.
 
-In the desktop preview choose **Map layers... > Go to area >
-Queensdale**. In the web preview choose **Expand atlas** and select
-**Queensdale**. Zoom in to see area names and symbols. Point to a symbol
-for its name or heart objective. On a touch screen, tap it.
+On desktop, open the **Layers...** menu, then **Go to area**. On the web,
+use the area picker. Try **Queensdale**, **Seitung Province** or **Eternal
+Battlegrounds**. Pan by dragging and zoom with the wheel or a pinch.
+Point at a marker or tap it on the web to see its name. A heart shows its
+published task area when available. Turn on **All heart areas** to keep
+them visible. **Sector borders** and **WvW objectives** are separate
+controls. These maps show static geography without character progress or
+live WvW ownership.
 
-Use **Map layers...** on desktop or **Map overlays** on the web to turn
-features on and off. Gold polygons show the published renown heart areas.
-**Sector borders** draws the separate area boundaries. The overlays show
-static geography and do not reflect your character's progress.
+Selecting a PIMG file directly always shows the stored layers and channels.
+Repeated terrain and empty spaces in files such as `file:96106` are part of
+the stored image.
 
-If the build has no map data or an older snapshot places Crystal Desert
-over Istan, run the following command from the project root. It uses the
-public GW2 API without an account key.
+For a build with no map data, or an older Tyria-only snapshot, refresh
+the local data from the project root. The public API needs no account key.
 
 ```powershell
 python tools/gw2_api.py --map-overlays

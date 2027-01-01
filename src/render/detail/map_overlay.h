@@ -14,6 +14,8 @@ class MapOverlay {
     Ptr<IDWriteFactory> fonts;
     Ptr<IDWriteTextFormat> large, small, icon, dot;
     Ptr<ID2D1RenderTarget> target;
+    std::map<unsigned, Ptr<ID2D1Bitmap>> bitmaps;
+    ID2D1Bitmap* bitmap(unsigned file, const extract::WorldMap& atlas);
     Ptr<ID2D1SolidColorBrush> brush;
     bool initialize(IDXGISwapChain* swapchain);
 public:
@@ -21,7 +23,7 @@ public:
     unsigned units = 0;
     POINT cursor{-1,-1};
     std::wstring hint;
-    void release_target() { brush.Reset(); target.Reset(); }
-    void draw(IDXGISwapChain* swapchain, const extract::PimgView& view, const PimgTransform& tx);
+    void release_target() { bitmaps.clear(); brush.Reset(); target.Reset(); }
+    void draw(IDXGISwapChain* swapchain, const extract::PimgView& view, const PimgTransform& tx, const extract::WorldMap& atlas);
 };
 } // namespace castlemist::gfx::detail

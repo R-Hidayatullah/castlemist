@@ -79,17 +79,9 @@ void search_preview(bool open_file) {
     SetWindowTextW(g_app->hwnd_status_label, L"Match selected in preview.");
 }
 
-static uint32_t atlas_base_id() {
-    const auto index = g_app->current_entry.kind == PreviewKind::Content ?
-        g_app->content_sub_mft_index : g_app->current_mft_index;
-    return index + 1;
-}
-
-static void select_atlas_view(const extract::PimgView& view, bool stored=false) {
-    gfx::set_pimg(g_app->data_gw2, view, stored ? 0 : atlas_base_id());
-    auto label = gfx::pimg_map_units() ? L"Map layers..." : core::from_ascii(view.label);
-    if (stored) label = L"Stored PIMG...";
-    SetWindowTextW(g_app->hwnd_pimg_layer, label.c_str());
+static void select_atlas_view(const extract::PimgView& view) {
+    gfx::set_pimg(g_app->data_gw2, view);
+    SetWindowTextW(g_app->hwnd_pimg_layer, core::from_ascii(view.label).c_str());
 }
 
 void show_pimg_preview(const ExtractedEntry& entry) {
@@ -113,9 +105,10 @@ static void focus_area(const extract::MapMark& area) {
     GetClientRect(g_app->hwnd_preview, &r);
     const float w = std::max<LONG>(1, r.right), h = std::max<LONG>(1, r.bottom);
     // Fit and pan refer to the composed continent, including its margins.
-    const float fit = std::min(w / extract::tyria_width, h / extract::tyria_height);
-    g_app->preview_pan_x = (a.x + b.x - extract::tyria_width) * .5f * fit / w;
-    g_app->preview_pan_y = (a.y + b.y - extract::tyria_height) * .5f * fit / h;
+    const auto [width, height] = extract::world_size(gfx::current_world());
+    const float fit = std::min(w / width, h / height);
+    g_app->preview_pan_x = (a.x + b.x - width) * .5f * fit / w;
+    g_app->preview_pan_y = (a.y + b.y - height) * .5f * fit / h;
     g_app->preview_rotation_quarters = 0;
     gfx::set_rotation(0);
     g_app->preview_zoom = 1;
@@ -124,26 +117,25 @@ static void focus_area(const extract::MapMark& area) {
 
 void choose_pimg_layer(HWND hwnd) {
     const auto& e=g_app->current_entry.kind==PreviewKind::Content ? g_app->content_sub : g_app->current_entry;
-    if(!e.pimg || e.pimg->views.empty()) return;
+    const bool world = gfx::pimg_map_units() != 0;
+    if(!world && (!e.pimg || e.pimg->views.empty())) return;
     auto atlas=e.pimg;
     HMENU menu=CreatePopupMenu();
     if(!menu) return;
-    constexpr UINT world = 199, toggle = 200, jump = 300;
-    const auto ids = get_by_file_id(g_app->data_gw2, atlas_base_id());
-    const bool detail = extract::tyria_detail(ids, atlas->views.front());
-    if (detail)
-        AppendMenuW(menu, gfx::pimg_map_units() ? MF_CHECKED : MF_STRING, world, L"Tyria world map");
-    for(size_t i=0;i<atlas->views.size();++i) {
+    constexpr UINT toggle = 200, jump = 300;
+    if (!world) for(size_t i=0;i<atlas->views.size();++i) {
         const auto& v=atlas->views[i];
         std::wstring label(v.label.begin(),v.label.end());
-        if (detail) label = L"Stored PIMG - " + label;
         label+=L" - "+std::to_wstring(v.width())+L" x "+std::to_wstring(v.height());
         AppendMenuW(menu,MF_STRING,UINT_PTR(i+1),label.c_str());
     }
     std::vector<std::pair<std::wstring, const extract::MapMark*>> areas;
-    if (gfx::pimg_map_units()) {
+    if (world) {
+        const auto continent = gfx::current_world();
+        AppendMenuW(menu, continent == extract::World::Tyria ? MF_CHECKED : MF_STRING, ID_TOOLS_TYRIA, L"Tyria");
+        AppendMenuW(menu, continent == extract::World::Mists ? MF_CHECKED : MF_STRING, ID_TOOLS_MISTS, L"The Mists");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        for (const auto& m : extract::map_overlay()) {
+        for (const auto& m : extract::map_overlay(continent)) {
             if (m.kind == extract::MapKind::Map && m.bounds.size() == 2)
                 areas.emplace_back(core::bytes_to_wide({m.name.begin(), m.name.end()}), &m);
         }
@@ -157,6 +149,10 @@ void choose_pimg_layer(HWND hwnd) {
                             jump+i, areas[i].first.c_str());
             AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(maps), L"Go to area");
             for (unsigned i=0; i<extract::map_layers.size(); ++i) {
+                const auto layer = extract::MapLayer(i);
+                if (continent == extract::World::Tyria && layer == extract::MapLayer::Objectives) continue;
+                if (continent == extract::World::Mists &&
+                    (layer == extract::MapLayer::Coverage || layer == extract::MapLayer::Hearts)) continue;
                 const auto label = core::from_ascii(extract::map_layers[i]);
                 AppendMenuW(menu, gfx::pimg_layers() & (1u << i) ? MF_CHECKED : MF_STRING,
                             toggle+i, label.c_str());
@@ -167,6 +163,18 @@ void choose_pimg_layer(HWND hwnd) {
     UINT choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,r.left,r.bottom,0,hwnd,nullptr);
     DestroyMenu(menu);
     if(!choice || e.pimg!=atlas) return;
+    if (!world) {
+        if (choice <= atlas->views.size()) {
+            select_atlas_view(atlas->views[choice - 1]);
+            g_app->preview_rotation_quarters = 0;
+            fit_view();
+        }
+        return;
+    }
+    if (choice == ID_TOOLS_TYRIA || choice == ID_TOOLS_MISTS) {
+        open_world_map(hwnd, choice == ID_TOOLS_MISTS);
+        return;
+    }
     if (choice >= jump && choice-jump < areas.size()) {
         focus_area(*areas[choice-jump].second);
         return;
@@ -175,10 +183,6 @@ void choose_pimg_layer(HWND hwnd) {
         gfx::set_pimg_layers(gfx::pimg_layers() ^ (1u << (choice-toggle)));
         return;
     }
-    if (choice != world && choice > atlas->views.size()) return;
-    const auto& view=atlas->views[choice == world ? 0 : choice-1];
-    select_atlas_view(view, detail && choice != world);
-    g_app->preview_rotation_quarters=0; fit_view();
 }
 
 void update_preview_texture() {
@@ -615,7 +619,7 @@ static void clear_entry_preview() {
     InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
 }
 
-void show_manifest_note(const std::wstring& text) {
+static void clear_selection() {
     ++g_app->request_generation;
     g_app->current_mft_index = UINT32_MAX;
     clear_entry_preview();
@@ -623,8 +627,32 @@ void show_manifest_note(const std::wstring& text) {
     KillTimer(g_app->hwnd_main, TIMER_AUDIO);
     show_loading(false, 0);
     if (g_app->dat_loaded) info::show_dat_info(g_app->hwnd_info, g_app->data_gw2);
-    SetWindowTextW(g_app->hwnd_text_preview, text.c_str());
     TabCtrl_SetCurSel(g_app->hwnd_tab, int(MiddleTab::Preview));
+}
+
+void open_world_map(HWND hwnd, bool mists) {
+    if (!g_app->dat_loaded) {
+        MessageBoxW(hwnd, L"Open Gw2.dat to explore the world maps.", L"World maps", MB_ICONINFORMATION);
+        return;
+    }
+    auto world = extract::load_world(g_app->data_gw2, mists ? extract::World::Mists : extract::World::Tyria);
+    if (world.levels.empty() || !ensure_preview_device(PreviewKind::Image)) {
+        MessageBoxW(hwnd, L"Could not open this map. Check the archive and graphics device.", L"World maps", MB_ICONWARNING);
+        return;
+    }
+    clear_selection();
+    render::set_scene_shown(false);
+    SendMessageW(g_app->hwnd_show_map, BM_SETCHECK, BST_UNCHECKED, 0);
+    gfx::set_world_map(g_app->data_gw2, std::move(world));
+    SetWindowTextW(g_app->hwnd_pimg_layer, mists ? L"The Mists - Layers..." : L"Tyria - Layers...");
+    g_app->preview_rotation_quarters = 0;
+    fit_view();
+    relayout();
+}
+
+void show_manifest_note(const std::wstring& text) {
+    clear_selection();
+    SetWindowTextW(g_app->hwnd_text_preview, text.c_str());
     relayout();
 }
 

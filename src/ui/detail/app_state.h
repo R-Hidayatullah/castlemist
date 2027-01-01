@@ -87,6 +87,8 @@ constexpr UINT_PTR ID_DECODER_COMPARE = 1021;
 constexpr UINT_PTR ID_DECODER_VERIFY_CRC = 1022;
 constexpr UINT_PTR ID_TOOLS_UPDATE_TRACKER = 1030;
 constexpr UINT_PTR ID_TOOLS_NPC_BROWSER = 1031;
+constexpr UINT_PTR ID_TOOLS_TYRIA = 1034;
+constexpr UINT_PTR ID_TOOLS_MISTS = 1035;
 // Chat-link decoder popup controls.
 constexpr int ID_CL_INPUT = 2070;
 constexpr UINT_PTR ID_CL_DECODE = 2071;
@@ -683,6 +685,7 @@ void content_sort_click(int list, HWND lv, int col);
 void update_preview_texture();
 void show_pimg_preview(const ExtractedEntry& entry);
 void choose_pimg_layer(HWND hwnd);
+void open_world_map(HWND hwnd, bool mists);
 void populate_struct_tree();
 // Runs populate_struct_tree() only if the Structure tab is the one currently
 // showing and its content is stale (g_app->struct_tree_dirty); a no-op

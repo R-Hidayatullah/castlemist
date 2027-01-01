@@ -23,8 +23,8 @@ private:
     ModelRenderer models;
     uint32_t atlas_id = 0;
     extract::PimgImage atlas;
-    extract::TyriaLayout layout;
-    Response pimg(uint32_t id, bool tiles, Query& query);
+    extract::WorldMap maps[2];
+    Response pimg(uint32_t id, bool tiles, Query& query, extract::WorldMap* world = nullptr);
 
     // Cache the most recent result order independently of the active GPU model.
     std::mutex lock;

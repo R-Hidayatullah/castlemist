@@ -7,6 +7,7 @@
 #include "detail/pimg_stream.h"
 #include "detail/pimg_view.h"
 #include "detail/map_overlay.h"
+#include "castlemist/extract/map_blend.h"
 #include <cstring>
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -105,6 +106,7 @@ float4 PSMain(VSOut input) : SV_TARGET {
         return float4(bg, 1.0);
     float4 texel = tileMode == 4.0 ? float4(5.0/255, 10.0/255, 24.0/255, 1.0)
                  : tileMode == 3.0 ? solidColor : tex0.SampleLevel(samp0, input.uv, 0);
+    if (tileMode == 5.0) return texel;
     if (alphaMode < 0.5)
         return float4(texel.rgb, 1.0);
     // Show the stored opacity directly. Keep the output opaque even at alpha zero.
@@ -212,8 +214,8 @@ struct PageCache {
     uint64_t lastUse=0,bytes=0;
 };
 struct PimgState {
-    extract::PimgView view;
-    extract::TyriaLayout layout;
+    extract::WorldMap atlas;
+    ComPtr<ID3D11BlendState> blend;
     detail::MapOverlay overlay;
     std::map<uint32_t,MftData> entries;
     std::shared_ptr<const std::string> path;
@@ -270,10 +272,20 @@ void draw_page(const detail::PimgRect& r,ID3D11ShaderResourceView* srv,float mod
 void render_pimg() {
     auto& state=*g_pimg;
     ++state.frame;
-    auto& view=state.view;
+    const auto& atlas = state.atlas;
+    const bool world = !atlas.levels.empty();
+    size_t level = 0;
+    if (world) {
+        const auto [w, h] = extract::world_size(atlas.world);
+        auto tx = detail::PimgTransform(w,h,g_client_width,g_client_height,g_zoom,g_pan_x,g_pan_y,g_rotation_quarters);
+        level = atlas.level(tx.scale);
+        state.overlay.units = atlas.levels[level].units;
+    }
+    const auto& view = atlas.image.views[level];
     detail::PimgTransform transform(view.width(),view.height(),g_client_width,g_client_height,
                                    g_zoom,g_pan_x,g_pan_y,g_rotation_quarters);
-    const auto& layout = state.layout;
+    static const extract::WorldLayout raw;
+    const auto& layout = world ? atlas.levels[level] : raw;
     const auto backgrounds = layout.background_count;
     const auto detail_scale = extract::map_styles[unsigned(extract::MapKind::Map)].minimum;
     const bool overview = backgrounds && transform.scale / state.overlay.units < detail_scale;
@@ -307,6 +319,12 @@ void render_pimg() {
             continue;
         }
         if(c.srv) continue;
+        if (world) {
+            const auto l = r.id % atlas.levels.size(), i = r.id / atlas.levels.size();
+            if (i >= atlas.levels[l].background_count)
+                extract::blend_map_edge(r.pixels, atlas.image.views[l].pages[i], atlas.levels[l].units,
+                                        extract::map_overlay(atlas.world));
+        }
         auto srv=page_srv(r.pixels.width,r.pixels.height,r.pixels.rgba.data());
         if(!srv) { c.failed=true; continue; }
         state.bytes-=c.bytes;
@@ -321,6 +339,7 @@ void render_pimg() {
     std::sort(middle,visible.end(),nearest);
     std::vector<PimgStream::Job> wanted;
     size_t ready=0,failed=0,missing=0;
+    if (state.blend) g_context->OMSetBlendState(state.blend.Get(), nullptr, UINT32_MAX);
     for(const auto& v:visible) {
         const auto& pg=view.pages[v.index];
         const auto target=v.index<backgrounds ? background_target : detail_target;
@@ -335,7 +354,10 @@ void render_pimg() {
             ++ready; continue;
         }
         if(!pg.fileId) { ++missing; continue; }
-        auto key=std::make_pair(pg.fileId,target);
+        // A world tile's opacity depends on its placement. Include the
+        // level and page in the job ID even when the source file is shared.
+        const uint32_t id = world ? uint32_t(v.index * atlas.levels.size() + level) : pg.fileId;
+        auto key=std::make_pair(id,target);
         auto exact=state.cache.find(key);
         if(exact!=state.cache.end() && exact->second.srv) {
             exact->second.lastUse=state.frame;
@@ -345,8 +367,8 @@ void render_pimg() {
         // Prefer a cached sharper image or the largest available coarser
         // mip while this zoom's exact bucket is being loaded.
         auto best=state.cache.end();
-        for(auto it=state.cache.lower_bound({pg.fileId,0});
-            it!=state.cache.end() && it->first.first==pg.fileId;++it) {
+        for(auto it=state.cache.lower_bound({id,0});
+            it!=state.cache.end() && it->first.first==id;++it) {
             if(!it->second.srv) continue;
             best=it;
             if(it->first.second>=target) break;
@@ -360,9 +382,10 @@ void render_pimg() {
             ++failed; continue;
         }
         auto entry=state.entries.find(pg.fileId);
-        if(entry!=state.entries.end()) wanted.push_back({state.generation,pg.fileId,target,entry->second,state.path});
+        if(entry!=state.entries.end()) wanted.push_back({state.generation,id,target,entry->second,state.path});
         else ++missing;
     }
+    if (state.blend) g_context->OMSetBlendState(nullptr, nullptr, UINT32_MAX);
     // Evict old off-screen pages first. Loaded pages are never discarded merely
     // because their sequential page index exceeds an arbitrary threshold.
     if(state.bytes>kPimgBudget || state.cache.size()>kPimgCacheCount) {
@@ -386,7 +409,7 @@ void render_pimg() {
     if(busy) SetTimer(g_hwnd,PIMG_TIMER,30,nullptr); else KillTimer(g_hwnd,PIMG_TIMER);
     if (state.overlay.units) {
         g_context->OMSetRenderTargets(0, nullptr, nullptr);
-        state.overlay.draw(g_swapchain.Get(), view, transform);
+        state.overlay.draw(g_swapchain.Get(), view, transform, atlas);
     }
 }
 
@@ -631,23 +654,38 @@ void pimg_hover(int x, int y) {
     InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 
-void set_pimg(Gw2Dat& dat,const extract::PimgView& view, uint32_t base_id) {
+void set_pimg(Gw2Dat& dat, const extract::PimgView& view) {
+    extract::WorldMap raw;
+    raw.image.views.push_back(view);
+    set_world_map(dat, std::move(raw));
+}
+
+extract::World current_world() {
+    return g_pimg ? g_pimg->atlas.world : extract::World::Tyria;
+}
+
+void set_world_map(Gw2Dat& dat, extract::WorldMap&& world) {
     clear_texture();
-    if(!g_device || view.pages.empty()) return;
-    auto state=std::make_unique<PimgState>();
-    state->view=view;
-    const auto ids = get_by_file_id(dat, base_id);
-    state->overlay.units = extract::tyria_units(ids, view);
-    state->layout = extract::prepare_tyria(dat, ids, state->view);
-    if (extract::tyria_detail(ids, view) && !state->layout.background_count) {
-        state->overlay.units = 0;
-        state->overlay.hint = extract::map_overlay().empty()
-            ? L"Stored PIMG. Run tools/gw2_api.py --map-overlays and restart to load the world map."
-            : L"Stored PIMG. The Tyria background or map boundaries are unavailable.";
+    if (!g_device || world.image.views.empty()) return;
+    auto state = std::make_unique<PimgState>();
+    state->atlas = std::move(world);
+    if (!state->atlas.levels.empty()) {
+        D3D11_BLEND_DESC desc{};
+        auto& target = desc.RenderTarget[0];
+        target.BlendEnable = TRUE;
+        target.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+        target.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+        target.SrcBlendAlpha = D3D11_BLEND_ZERO;
+        target.DestBlendAlpha = D3D11_BLEND_ONE;
+        target.BlendOp = target.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        target.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        g_device->CreateBlendState(&desc, &state->blend);
+        state->overlay.units = state->atlas.levels.front().units;
+        g_image_view = ImageView::RGB;
     }
     state->generation=g_pimg_generation;
     state->path=std::make_shared<const std::string>(dat.file_info.file_path);
-    for(const auto& pg:state->view.pages) {
+    for (const auto& view : state->atlas.image.views) for(const auto& pg:view.pages) {
         if(pg.is_solid() || !pg.fileId || state->entries.count(pg.fileId)) continue;
         uint32_t base=get_by_base_id(dat,pg.fileId);
         if(base && base<=dat.mft_data_list.size()) state->entries.emplace(pg.fileId,dat.mft_data_list[base-1]);
@@ -655,7 +693,8 @@ void set_pimg(Gw2Dat& dat,const extract::PimgView& view, uint32_t base_id) {
     if(!g_pimg_stream) g_pimg_stream=std::make_unique<PimgStream>();
     g_pimg_stream->reset(state->generation);
     g_pimg=std::move(state);
-    g_tex_width=g_pimg->view.width(); g_tex_height=g_pimg->view.height();
+    const auto& view = g_pimg->atlas.image.views.front();
+    g_tex_width=view.width(); g_tex_height=view.height();
     g_rotation_quarters=0; reset_view();
 }
 

@@ -89,6 +89,10 @@ HMENU build_menu() {
     EnableMenuItem(g_file_menu, ID_FILE_EXPORT_DECOMPRESSED, MF_GRAYED | MF_DISABLED);
 
     HMENU tools_menu = CreatePopupMenu();
+    HMENU worlds = CreatePopupMenu();
+    AppendMenuW(worlds, MF_STRING, ID_TOOLS_TYRIA, L"&Tyria");
+    AppendMenuW(worlds, MF_STRING, ID_TOOLS_MISTS, L"The &Mists");
+    AppendMenuW(tools_menu, MF_POPUP, reinterpret_cast<UINT_PTR>(worlds), L"&World maps");
     if (castlemist::gw2bgfxview::available()) {
         AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_MODEL_RENDERER, L"Model &Renderer...");
         AppendMenuW(tools_menu, MF_STRING, ID_TOOLS_CHARACTER, L"&Character Creation...");
@@ -1470,6 +1474,10 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             return 0;
         case ID_TOOLS_DECODE_LINK:
             open_chat_link_decoder(hwnd);
+            return 0;
+        case ID_TOOLS_TYRIA:
+        case ID_TOOLS_MISTS:
+            open_world_map(hwnd, LOWORD(wparam) == ID_TOOLS_MISTS);
             return 0;
         case ID_TOOLS_NPC_BROWSER:
             open_npc_browser(hwnd);

@@ -6,38 +6,40 @@
 
 namespace castlemist::extract {
 
-// Continent coordinates per PIMG pixel. Zero for terrain weights, local
-// interiors and any other image without a known world-space registration.
-unsigned tyria_units(std::span<const uint32_t> file_ids, const PimgView& view);
-inline constexpr unsigned tyria_width = 81920, tyria_height = 114688;
-bool tyria_detail(std::span<const uint32_t> file_ids, const PimgView& view);
+enum class World { Tyria = 1, Mists = 2 };
+struct WorldSize { unsigned width, height; };
+constexpr WorldSize world_size(World world) {
+    return world == World::Mists ? WorldSize{16384, 16384} : WorldSize{81920, 114688};
+}
 
-enum class MapKind { Region, Map, Sector, Waypoint, Heart, Landmark, Vista, Hero, Mastery, Unlock, Adventure };
-enum class MapLayer { Names, Waypoints, Hearts, Interests, Challenges, Coverage, Borders, Count };
+enum class MapKind { Region, Map, Sector, Waypoint, Heart, Landmark, Vista, Hero, Mastery, Unlock, Adventure, Objective };
+enum class MapLayer { Names, Waypoints, Hearts, Interests, Challenges, Objectives, Coverage, Borders, Count };
 inline constexpr std::array map_layers = {"Area names", "Waypoints", "Hearts", "Points of interest & vistas",
-                                          "Challenges & adventures", "Heart coverage", "Sector borders"};
+                                          "Challenges & adventures", "WvW objectives", "All heart areas", "Sector borders"};
 constexpr unsigned layer_bit(MapLayer layer) { return 1u << unsigned(layer); }
-inline constexpr unsigned default_layers = layer_bit(MapLayer::Borders) - 1;
+inline constexpr unsigned default_layers = layer_bit(MapLayer::Coverage) - 1;
 
 struct MapStyle {
     const char *kind, *label;
     MapLayer layer;
     unsigned symbol, color;
     float minimum, maximum; // screen pixels per continent unit
+    unsigned file = 0, pixels = 32;
 };
 // Both viewers use the same zoom bands and screen-sized symbols.
 inline constexpr MapStyle map_styles[] = {
     {"region", "Region", MapLayer::Names, 0, 0xffefbc, 0, .033f},
-    {"map", "Map", MapLayer::Names, 0, 0xfff4d4, .033f, .15f},
-    {"sector", "Area", MapLayer::Names, 0, 0xfff8e9, .15f, 10000},
-    {"waypoint", "Waypoint", MapLayer::Waypoints, 0x25c8, 0x66ebff, .045f, 10000},
-    {"heart", "Renown heart", MapLayer::Hearts, 0x2665, 0xffcb45, .07f, 10000},
-    {"landmark", "Point of interest", MapLayer::Interests, 0x25a0, 0xffab60, .12f, 10000},
-    {"vista", "Vista", MapLayer::Interests, 0x25b2, 0xff696b, .10f, 10000},
-    {"hero", "Hero challenge", MapLayer::Challenges, 0x2726, 0xffed76, .10f, 10000},
-    {"mastery", "Mastery insight", MapLayer::Challenges, 0x2605, 0xaef795, .10f, 10000},
-    {"unlock", "Unlock", MapLayer::Interests, 0x25cf, 0xc6b3ff, .10f, 10000},
-    {"adventure", "Adventure", MapLayer::Challenges, 0x2691, 0xffad74, .10f, 10000},
+    {"map", "Map", MapLayer::Names, 0, 0xffe6a2, .033f, .17f},
+    {"sector", "Area", MapLayer::Names, 0, 0xfff8e9, .50f, 10000},
+    {"waypoint", "Waypoint", MapLayer::Waypoints, 0x25c8, 0x66ebff, .17f, 10000, 157353},
+    {"heart", "Renown heart", MapLayer::Hearts, 0x2665, 0xffcb45, .17f, 10000, 102439},
+    {"landmark", "Point of interest", MapLayer::Interests, 0x25a0, 0xffab60, .23f, 10000, 97461},
+    {"vista", "Vista", MapLayer::Interests, 0x25b2, 0xff696b, .22f, 10000, 358415},
+    {"hero", "Hero challenge", MapLayer::Challenges, 0x2726, 0xffed76, .22f, 10000, 156626},
+    {"mastery", "Mastery insight", MapLayer::Challenges, 0x2605, 0xaef795, .22f, 10000, 961390},
+    {"unlock", "Entrance", MapLayer::Interests, 0x25cf, 0xc6b3ff, .22f, 10000, 102478},
+    {"adventure", "Adventure", MapLayer::Challenges, 0x2691, 0xffad74, .22f, 10000, 961368},
+    {"objective", "WvW objective", MapLayer::Objectives, 0x25c6, 0xffefbc, .10f, 10000},
 };
 
 struct MapPoint { float x, y; };
@@ -45,24 +47,34 @@ struct MapMark {
     MapKind kind{};
     MapPoint coord{};
     std::string name;
-    unsigned level = 0;
+    unsigned level = 0, max_level = 0, icon = 0;
     std::vector<MapPoint> bounds; // NW/SE for maps, polygon vertices for hearts and sectors
+    unsigned icon_file() const { return icon ? icon : style().file; }
     const MapStyle& style() const { return map_styles[unsigned(kind)]; }
 };
 
-std::vector<MapMark> parse_map_overlay(std::string_view text);
-const std::vector<MapMark>& map_overlay();
+std::vector<MapMark> parse_map_overlay(std::string_view text, World world = World::Tyria);
+const std::vector<MapMark>& map_overlay(World world = World::Tyria);
 
 // The detail atlas contains two placements of older zones. Use one
 // continent-sized background, then only the current map footprints.
 using MapClip = std::array<float, 4>; // left, top, right, bottom in local tile UV
-struct TyriaLayout {
+struct WorldLayout {
+    unsigned units = 1; // continent units per pixel
+    float minimum = 0; // screen pixels per continent unit
     size_t background_count = 0;
     unsigned background_span = 1; // in detail cells
     std::vector<std::vector<MapClip>> clips; // one list per detail page
 };
-TyriaLayout compose_tyria(PimgView& detail, unsigned units, const PimgView& background,
+WorldLayout compose_world(World world, PimgView& detail, unsigned units, const PimgView& background,
                            std::span<const MapMark> marks);
-TyriaLayout prepare_tyria(Gw2Dat& dat, std::span<const uint32_t> ids, PimgView& view);
+struct WorldMap {
+    World world = World::Tyria;
+    PimgImage image;
+    std::vector<WorldLayout> levels; // same order as image.views
+    std::map<unsigned, PimgPixels> icons;
+    size_t level(double scale) const;
+};
+WorldMap load_world(Gw2Dat& dat, World world);
 
 } // namespace castlemist::extract
