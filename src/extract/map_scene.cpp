@@ -2,6 +2,7 @@
 /// @brief mapc/area packfile to a coordinated MapScene (props, terrain, collision, zones).
 
 #include "internal.h"
+#include "map_placements.h"
 #include "prop_texture_cache.h"
 
 #include <algorithm>
@@ -62,10 +63,14 @@ std::shared_ptr<ModelPreview> build_collision_model(const castlemist::model::Ext
 
 // The orbit and fly views share the geometry. Choose a smaller native
 // texture mip for large prop sets to limit peak CPU and GPU memory.
+static int prop_texture_edge(size_t count) {
+    return count > 1024 ? 128 : count > 128 ? 256 : 512;
+}
+
 static std::vector<std::shared_ptr<ModelPreview>> load_static_props(
         const std::vector<uint32_t>& ids, Gw2Dat& dat, const nlohmann::json& tpl) {
     std::vector<std::shared_ptr<ModelPreview>> loaded(ids.size());
-    PropTextureCache cache(ids.size()>128 ? 256 : 512);
+    PropTextureCache cache(prop_texture_edge(ids.size()));
     parallel_for(ids.size(), [&](size_t i) {
         try {
             auto bytes = load_modl_bytes_by_fileid(dat, ids[i]);
@@ -78,9 +83,32 @@ static std::vector<std::shared_ptr<ModelPreview>> load_static_props(
     return loaded;
 }
 
-// Builds a coordinated map scene from a mapc/area packfile: parse the prop
-// placement (prp2), load each unique prop model (deduped by fileId, capped), and
-// record one instance per placement with its world transform.
+// Resolve every distinct file once, including models shared by props and zones.
+// Compact failed reads without shifting any other instance's model index.
+static void load_placements(MapScene& scene, Gw2Dat& dat, const nlohmann::json& tpl) {
+    std::vector<uint32_t> ids;
+    std::unordered_map<uint32_t, int> models;
+    for (const auto& p : scene.nativePlacements)
+        if (models.emplace(p.fileId,-1).second) ids.push_back(p.fileId);
+    auto loaded = load_static_props(ids, dat, tpl);
+    scene.models.reserve(ids.size());
+    scene.modelFileIds.reserve(ids.size());
+    for (size_t i = 0; i < ids.size(); ++i) {
+        if (!loaded[i] || !loaded[i]->totalTris) continue;
+        models.at(ids[i]) = int(scene.models.size());
+        scene.models.push_back(std::move(*loaded[i]));
+        scene.modelFileIds.push_back(ids[i]);
+    }
+    scene.loadedModels = uint32_t(scene.models.size());
+    scene.instances.reserve(scene.nativePlacements.size());
+    for (const auto& p : scene.nativePlacements) {
+        const int model = models.at(p.fileId);
+        if (model < 0) continue;
+        auto& instance = scene.instances.emplace_back(p.instance);
+        instance.model = model;
+    }
+}
+
 std::shared_ptr<MapScene> build_map_scene(const std::vector<uint8_t>& map_bytes, const std::string& dat_path,
                                           const nlohmann::json& tpl, bool deferModels) {
     std::vector<castlemist::model::Extractor::MapProp> props;
@@ -96,7 +124,6 @@ std::shared_ptr<MapScene> build_map_scene(const std::vector<uint8_t>& map_bytes,
     } catch (const std::exception&) {
         return nullptr;
     }
-    if (props.empty() && !terr.present) return nullptr;
 
     Gw2Dat dat;
     try {
@@ -115,61 +142,7 @@ std::shared_ptr<MapScene> build_map_scene(const std::vector<uint8_t>& map_bytes,
     }
 
     scene->deferredNativeModels = deferModels;
-    scene->nativePlacements.reserve(props.size());
-    for (const auto& p : props) {
-        MapFilePlacement n;
-        n.fileId = p.fileId;
-        std::copy_n(p.pos, 3, n.instance.pos);
-        std::copy_n(p.rot, 3, n.instance.rot);
-        n.instance.scale = p.scale;
-        if (n.fileId) scene->nativePlacements.push_back(n);
-    }
-
-    if (!deferModels) {
-    // 1) De-duplicate the prop models -> a list of unique fileIds to load (capped).
-    constexpr size_t kMaxModels = 600;
-    std::vector<uint32_t> uniqueIds;
-    std::unordered_map<uint32_t, int> idSlot; // fileId -> index into uniqueIds (-1 = over cap)
-    for (const auto& p : props) {
-        if (idSlot.count(p.fileId)) continue;
-        if (uniqueIds.size() < kMaxModels) { idSlot[p.fileId] = static_cast<int>(uniqueIds.size()); uniqueIds.push_back(p.fileId); }
-        else idSlot[p.fileId] = -1;
-    }
-
-    // 2) Load the unique models IN PARALLEL. Each task reads its MODL bytes off a
-    //    shared read-only archive (read_entry_bytes uses its own file handle) and
-    //    decodes geometry+textures via build_model_preview, reusing the single
-    //    already-parsed `dat` (its file handle is already closed by load_dat_file,
-    //    so concurrent read-only lookups against it are safe) instead of each
-    //    model re-parsing the whole MFT table from scratch -- that redundant
-    //    reparse (times up to kMaxModels) used to be the actual "loading lambat"
-    //    cost, not a lack of threads.
-    auto loaded = load_static_props(uniqueIds, dat, tpl);
-
-    // 3) Compact the successful loads into scene->models and map slot -> index.
-    std::vector<int> slotToModel(uniqueIds.size(), -1);
-    for (size_t i = 0; i < uniqueIds.size(); ++i) {
-        if (!loaded[i]) continue;
-        slotToModel[i] = static_cast<int>(scene->models.size());
-        scene->models.push_back(std::move(*loaded[i]));
-        scene->modelFileIds.push_back(uniqueIds[i]); // for lazy game-shader re-extraction
-    }
-    scene->loadedModels = static_cast<uint32_t>(scene->models.size());
-
-    // 4) One instance per placed prop that resolved to a loaded model.
-    for (const auto& p : props) {
-        auto it = idSlot.find(p.fileId);
-        if (it == idSlot.end() || it->second < 0) continue;
-        int mi = slotToModel[it->second];
-        if (mi < 0) continue;
-        MapInstance in;
-        in.model = mi;
-        for (int k = 0; k < 3; ++k) { in.pos[k] = p.pos[k]; in.rot[k] = p.rot[k]; }
-        in.scale = p.scale;
-        scene->instances.push_back(in);
-    }
-
-    }
+    append_props(scene->nativePlacements, props);
 
     // Terrain has its own GPU grid. Never flatten it into prop geometry or bake
     // a second copy for the free camera.
@@ -180,23 +153,11 @@ std::shared_ptr<MapScene> build_map_scene(const std::vector<uint8_t>& map_bytes,
         grid.waterZ = grid.hasWater ? coll.waterZ : 0;
         if (!deferModels) bind_terrain_materials(grid, map_bytes, dat);
     }
-    // Native scene planning does not load zone meshes or textures. The layer
-    // starts hidden, so its models are only requested when enabled.
     try {
-        auto zones = castlemist::model::Extractor(map_bytes, tpl).parseMapZones();
-        for (auto& z : zones) {
-            MapFilePlacement n;
-            n.fileId = z.fileId;
-            std::copy_n(z.pos, 3, n.instance.pos);
-            n.instance.scale = z.scale;
-            n.instance.layer = 3;
-            if (scene->terrain) {
-                float h = 0;
-                if (sample_terrain_height(*scene->terrain, z.pos[0], z.pos[1], h)) n.instance.pos[2] = h;
-            }
-            if (n.fileId) scene->nativePlacements.push_back(n);
-        }
+        auto zones = model::Extractor(map_bytes, tpl).parseMapZones();
+        append_zones(scene->nativePlacements, zones, scene->terrain.get());
     } catch (const std::exception&) { /* optional zones */ }
+    if (!deferModels) load_placements(*scene, dat, tpl);
     if (!deferModels) if (auto cm = build_collision_model(coll)) {
         MapInstance in;
         in.model = static_cast<int>(scene->models.size());
@@ -233,41 +194,11 @@ std::shared_ptr<MapScene> build_map_zone_layer(const std::vector<uint8_t>& map_b
         return nullptr;
     }
     if (zones.empty()) return nullptr;
-    if (grid)
-        for (auto& z : zones) {
-            float h = 0;
-            if (sample_terrain_height(*grid, z.pos[0], z.pos[1], h)) z.pos[2] = h;
-        }
-
     Gw2Dat dat;
     try { load_dat_file(dat, dat_path); } catch (const std::exception&) { return nullptr; }
-
     auto scene = std::make_shared<MapScene>();
-    constexpr size_t kMaxModels = 600;
-    std::vector<uint32_t> uniqueIds;
-    std::unordered_map<uint32_t, int> idSlot;
-    for (const auto& z : zones) {
-        if (idSlot.count(z.fileId)) continue;
-        if (uniqueIds.size() < kMaxModels) { idSlot[z.fileId] = static_cast<int>(uniqueIds.size()); uniqueIds.push_back(z.fileId); }
-        else idSlot[z.fileId] = -1;
-    }
-    auto loaded = load_static_props(uniqueIds, dat, tpl);
-    std::vector<int> slotToModel(uniqueIds.size(), -1);
-    for (size_t i = 0; i < uniqueIds.size(); ++i)
-        if (loaded[i]) { slotToModel[i] = static_cast<int>(scene->models.size()); scene->models.push_back(std::move(*loaded[i])); }
-    for (const auto& z : zones) {
-        auto it = idSlot.find(z.fileId);
-        if (it == idSlot.end() || it->second < 0) continue;
-        int mi = slotToModel[it->second];
-        if (mi < 0) continue;
-        MapInstance in;
-        in.model = mi;
-        for (int k = 0; k < 3; ++k) in.pos[k] = z.pos[k];
-        in.scale = z.scale;
-        in.layer = 3;
-        scene->instances.push_back(in);
-    }
-    scene->loadedModels = static_cast<uint32_t>(scene->models.size());
+    append_zones(scene->nativePlacements, zones, grid.get());
+    load_placements(*scene, dat, tpl);
     if (scene->instances.empty()) return nullptr;
     return scene;
 }
@@ -307,7 +238,7 @@ void castlemist::extract::append_homestead_preview(MapScene& scene, const std::s
         append_homestead_instances(scene, preview);
         return;
     }
-    // Independent of the normal static-map cap; use the same model/material path.
+    // Use the same model/material path for additional decorations.
     auto loaded = load_static_props(newIds, dat, *tpl);
     for (size_t i = 0; i < newIds.size(); ++i) {
         if (!loaded[i] || loaded[i]->meshes.empty()) continue;
@@ -329,7 +260,7 @@ bool augment_map_scene_game(MapScene& scene, const std::string& dat_path) {
     Gw2Dat dat;
     try { load_dat_file(dat, dat_path); } catch (const std::exception&) { return false; }
 
-    PropTextureCache cache(scene.loadedModels>128 ? 256 : 512);
+    PropTextureCache cache(prop_texture_edge(scene.loadedModels));
     std::atomic<bool> any{false};
     parallel_for(scene.models.size(), [&](size_t i) {
         if (!scene.models[i].gameMaterials.empty()) { any.store(true); return; } // already have

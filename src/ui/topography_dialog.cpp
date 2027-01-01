@@ -19,7 +19,7 @@ namespace fs = std::filesystem;
 namespace topo = extract::topography;
 
 enum { Source = 101, Input, Browse, Resolution, Layers, Gap, Lower, Upper, Interval,
-       Folder, ChooseFolder, Status, Product = 120 };
+       Folder, ChooseFolder, Status, Meshes, Product = 120 };
 constexpr uint32_t sizes[]{0, 256, 512, 1024, 2048, 4096, 8192};
 constexpr const wchar_t* labels[]{
     L"Height (16-bit PNG)", L"Color relief + contours", L"Contour lines",
@@ -86,11 +86,12 @@ void setup(HWND dlg) {
     label(L"Surfaces at each point",108,50,179);
     label(L"Min. gap",298,50,52);
     combo(Resolution,10,63,92,{L"Native grid",L"256 px",L"512 px",L"1024 px",L"2048 px",L"4096 px",L"8192 px"});
-    combo(Layers,108,63,184,{L"Terrain only",L"Highest (terrain + collision)",L"Up to 2, highest first",
+    combo(Layers,108,63,184,{L"Terrain only",L"Highest surface",L"Up to 2, highest first",
         L"Up to 3, highest first",L"Up to 4, highest first",L"Up to 5, highest first",
         L"Up to 6, highest first",L"Up to 7, highest first",L"Up to 8, highest first"});
     edit(Gap,L"64",298,63,52);
-    label(L"Stacked surfaces can include roofs and rocks. Their order can change across the map.",10,84,340);
+    control(Meshes,L"BUTTON",L"Include prop and foliage meshes (requires open .dat and data pack)",
+            WS_TABSTOP|BS_AUTOCHECKBOX,10,82,340,14);
     label(L"Min. elevation",10,101,90);
     label(L"Max. elevation",108,101,92);
     label(L"Contour interval (0 = auto)",206,101,144);
@@ -107,7 +108,7 @@ void setup(HWND dlg) {
     label(L"Save in a new subfolder under",10,194,340);
     edit(Folder,L"",10,207,282);
     control(ChooseFolder,L"BUTTON",L"Browse...",WS_TABSTOP,298,206,52,16);
-    control(Status,L"STATIC",L"Each export includes topography.json with coordinates and elevation scale.",
+    control(Status,L"STATIC",L"Surfaces include terrain and collision. Meshes add decorative objects and tree canopies. Layer order can change across the map.",
             SS_LEFT|SS_NOPREFIX,10,231,340,30);
     control(IDOK,L"BUTTON",L"Export",WS_TABSTOP|BS_DEFPUSHBUTTON,226,264,60,17);
     control(IDCANCEL,L"BUTTON",L"Close",WS_TABSTOP,292,264,58,17);
@@ -121,6 +122,10 @@ Job start(HWND dlg) {
         throw std::runtime_error("Choose a resolution.");
     o.resolution = sizes[preset];
     o.layers = selection(dlg,Layers);
+    if (IsDlgButtonChecked(dlg,Meshes) == BST_CHECKED) {
+        if (!g_app->dat_loaded) throw std::runtime_error("Open Gw2.dat to resolve prop and foliage meshes.");
+        o.modelArchive = g_app->data_gw2.file_info.file_path;
+    }
     auto number = [&](int id, auto& dest) {
         const auto text = core::to_ansi(value(dlg,id));
         const auto end = text.data()+text.size();
@@ -196,10 +201,17 @@ INT_PTR CALLBACK dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (msg != WM_COMMAND || job->valid()) return FALSE;
         switch (LOWORD(wp)) {
+        case Meshes:
+            if (IsDlgButtonChecked(dlg,Meshes) == BST_CHECKED && selection(dlg,Layers) == 0)
+                SendDlgItemMessageW(dlg,Layers,CB_SETCURSEL,1,0);
+            refresh(dlg);
+            return TRUE;
         case Source:
         case Layers:
             if (HIWORD(wp) == CBN_SELCHANGE) {
                 if (LOWORD(wp) == Source) SetDlgItemTextW(dlg,Input,L"");
+                if (LOWORD(wp) == Layers && selection(dlg,Layers) == 0)
+                    CheckDlgButton(dlg,Meshes,BST_UNCHECKED);
                 refresh(dlg);
             }
             return TRUE;

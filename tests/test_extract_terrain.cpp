@@ -1,9 +1,112 @@
 #include "test_framework.h"
 #include "internal.h"
+#include "topography_models.h"
 
 #include <limits>
 
 using namespace castlemist;
+
+CM_TEST(terrain, zone_grid_decodes_dense_cells_runs_variants_and_collision_transforms) {
+    const auto schema = nlohmann::json::parse(R"({
+        "fileTypes":{"mapc":{"parm":{"0":"Bounds"},"zon2":{"22":"Zones"},"havk":{"16":"Collision"}}},
+        "types":{
+            "Bounds":{"fields":[{"name":"rect","kind":"float4"}]},
+            "Zones":{"fields":[{"name":"zoneDefArray","kind":"array_ptr","element":{"struct":"Def"}},
+                               {"name":"zoneArray","kind":"array_ptr","element":{"struct":"Zone"}}]},
+            "Def":{"fields":[{"name":"token","kind":"dword"},
+                             {"name":"layerDefArray","kind":"array_ptr","element":{"struct":"Layer"}}]},
+            "Layer":{"fields":[{"name":"modelArray","kind":"array_ptr","element":{"struct":"Model"}}]},
+            "Model":{"fields":[{"name":"filename","kind":"filename"}]},
+            "Zone":{"fields":[{"name":"vertRect","kind":"dword4"},{"name":"defToken","kind":"dword"},
+                              {"name":"flags","kind":"array_ptr"},{"name":"encodeData","kind":"array_ptr"}]},
+            "Collision":{"fields":[{"name":"zoneModels","kind":"array_ptr","element":{"struct":"Transform"}}]},
+            "Transform":{"fields":[{"name":"scale","kind":"float"},{"name":"translate","kind":"float3"},
+                                   {"name":"rotate","kind":"float3"}]}
+        }})");
+    std::vector<uint8_t> b(260);
+    auto put = [&](size_t offset, uint32_t v) { std::memcpy(b.data()+offset,&v,4); };
+    auto array = [&](size_t at, uint32_t count, uint32_t dest) {
+        put(at,count);
+        put(at+4,dest-at-4);
+    };
+    auto chunk = [&](size_t at, const char* name, unsigned version, size_t end) {
+        std::memcpy(b.data()+at,name,4);
+        put(at+4,end-at-8);
+        put(at+8,version | (16u<<16));
+    };
+    std::memcpy(b.data(),"PF",2);
+    b[2]=1; b[6]=12;
+    std::memcpy(b.data()+8,"mapc",4);
+    chunk(12,"parm",0,44);
+    chunk(44,"zon2",22,208);
+    array(60,1,76); array(68,2,120);
+    put(76,123); array(80,1,88); array(88,2,96);
+    put(96,8); put(100,12);
+    put(104,0x01000100); put(112,0x01000101); // file IDs 1 and 2
+    put(128,3); put(132,1); put(136,123); array(140,3,192);
+    put(160,1); put(164,5); put(168,2); put(172,123);
+    array(176,6,196); array(184,1,204);
+    const uint8_t flags[] = {0x11,0,0x13,0, 2,0x13,1,0,2,0x11};
+    std::memcpy(b.data()+192,flags,sizeof(flags));
+    chunk(208,"havk",16,260);
+    array(224,1,232);
+    const float transform[] = {1.5f,8,-3,-80,0,0,1.25f};
+    std::memcpy(b.data()+232,transform,sizeof(transform));
+
+    const auto zones = model::Extractor(b,schema).parseMapZones();
+    CHECK_EQ(zones.size(),6u);
+    CHECK(zones[0].hasTransform);
+    CHECK_EQ(zones[0].fileId,1u);
+    CHECK_EQ(zones[0].pos[2],-80.f);
+    CHECK_EQ(zones[0].rot[2],1.25f);
+    CHECK_EQ(zones[0].scale,1.5f);
+    CHECK_EQ(zones[1].fileId,2u);
+    CHECK_EQ(zones[1].pos[0],96.f);
+    CHECK_EQ(zones[2].pos[0],0.f);
+    CHECK_EQ(zones[3].fileId,2u);
+    CHECK_EQ(zones[3].pos[0],48.f);
+    CHECK_EQ(zones[4].pos[0],144.f);
+    CHECK_EQ(zones[5].fileId,1u);
+    CHECK_EQ(zones[5].pos[1],48.f);
+    // A second zone at the same cell makes a collision association ambiguous.
+    put(160,0); put(168,1);
+    const auto overlap = model::Extractor(b,schema).parseMapZones();
+    CHECK_EQ(overlap.size(),6u);
+    CHECK_FALSE(overlap[0].hasTransform);
+    CHECK_FALSE(overlap[2].hasTransform);
+}
+
+CM_TEST(terrain, visual_topography_respects_placement_winding_and_height_order) {
+    using namespace extract::topography;
+    VisualModels meshes;
+    auto& model = meshes.models.emplace_back();
+    // Two overlapping triangles with opposite winding, like a double-sided canopy.
+    model.vertices = {{0,0,-1},{2,0,-1},{0,2,-1}, {0,0,-5},{2,0,-5},{0,2,-5}};
+    model.indices = {0,1,2, 3,5,4};
+    auto& in = model.instances.emplace_back();
+    in.pos[0] = 12;
+    in.pos[1] = 22;
+    in.pos[2] = -100;
+    in.scale = 2;
+    in.layer = 3;
+
+    Options options;
+    options.gap = 8;
+    const std::vector<float> empty(16,std::numeric_limits<float>::quiet_NaN());
+    Surface top{4,4,10,20,2,2,options,nullptr,empty};
+    meshes.sample(top);
+    CHECK(std::isnan(top.samples[0]));
+    CHECK_EQ(top.samples[5],110);
+    CHECK_EQ(top.samples[10],110);
+    CHECK(std::isnan(top.samples[15]));
+    Surface below{4,4,10,20,2,2,options,&top.samples,empty};
+    meshes.sample(below);
+    CHECK_EQ(below.samples[5],102);
+    options.gap = 9;
+    below.samples = empty;
+    meshes.sample(below);
+    CHECK(std::isnan(below.samples[5]));
+}
 
 CM_TEST(terrain, shared_grid_border_and_zone_sampling) {
     model::Extractor::MapTerrain t;
@@ -25,9 +128,9 @@ CM_TEST(terrain, shared_grid_border_and_zone_sampling) {
     CHECK_EQ(g->chunks[1].minZ,9600.f);
     float h=0;
     CHECK(extract::sample_terrain_height(*g,315,15,h));
-    CHECK_NEAR(h,9451.5f,.01f);
+    CHECK_NEAR(h,9480.5f,.01f);
     CHECK(extract::sample_terrain_height(*g,640,320,h));
-    CHECK_EQ(h,19232.f);
+    CHECK_EQ(h,19200.f);
     CHECK_FALSE(extract::sample_terrain_height(*g,641,320,h));
     CHECK_FALSE(extract::sample_terrain_height(*g,std::numeric_limits<float>::quiet_NaN(),0,h));
     t.heights.pop_back();
@@ -58,9 +161,34 @@ CM_TEST(terrain, comosus_64_tile_native_blocks_keep_32_tile_gpu_patches) {
             CHECK_EQ(g->heights[size_t(y)*g->width+x],float(x+1000*y));
     float h=0;
     CHECK(extract::sample_terrain_height(*g,-18432+63.5f*48,-15360+64.5f*48,h));
-    CHECK_EQ(h,64563.5f);
+    CHECK_EQ(h,639563.5f);
     t.heights.pop_back();
     CHECK_FALSE(extract::build_terrain_grid(t));
+}
+
+CM_TEST(terrain, declared_block_sizes_are_independent_of_draw_patches) {
+    for (uint32_t side : {16u, 48u, 96u, 128u}) {
+        model::Extractor::MapTerrain t;
+        t.present = t.hasRect = true;
+        t.vertsPerChunkSide = side;
+        t.rect[2] = float(t.dimX = side*2);
+        t.rect[3] = float(t.dimY = side);
+        for (int block = 0; block < 2; ++block)
+            for (int y = -1; y <= int(side)+1; ++y)
+                for (int x = -1; x <= int(side)+1; ++x)
+                    t.heights.push_back(float(block*int(side)+x+1000*y));
+        auto grid = extract::build_terrain_grid(t);
+        CHECK(grid);
+        CHECK_EQ(grid->sourceChunkTiles, side);
+        CHECK_EQ(grid->width, 2*side+1);
+        CHECK_EQ(grid->height, side+1);
+        CHECK_EQ(grid->chunks.size(), size_t((2*side+31)/32)*((side+31)/32));
+        for (uint32_t y = 0; y <= side; ++y)
+            for (uint32_t x = 0; x <= 2*side; ++x)
+                CHECK_EQ(grid->heights[y*grid->width+x], float(x+1000*y));
+        t.heights.pop_back();
+        CHECK_FALSE(extract::build_terrain_grid(t));
+    }
 }
 
 CM_TEST(terrain, native_control_page_subdivision) {

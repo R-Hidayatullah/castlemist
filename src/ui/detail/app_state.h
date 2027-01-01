@@ -509,7 +509,6 @@ struct AppState {
     HWND hwnd_frame_homestead = nullptr;
     HWND hwnd_map_preview = nullptr; // map: toggle the picked-prop inset preview
     HWND hwnd_show_map = nullptr;    // "Map": surface shows the map, not the model
-    bool map_zone_loaded = false; // whether the zone layer has been lazily loaded
 
     // --- fly view (RenderMode::MapFly) ---
     HWND hwnd_mode_fly = nullptr;

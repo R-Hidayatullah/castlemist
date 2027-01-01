@@ -20,6 +20,7 @@ struct Options {
     std::optional<float> lower, upper; // Inclusive elevation window, elevation = -world Z.
     std::vector<std::string> types = {"height", "topo", "raw"};
     uint32_t baseId = 0;     // Optional source identifier for the manifest.
+    std::string modelArchive; // Optional Gw2.dat for texture-free prop and foliage meshes.
 };
 
 /// Export a decompressed mapc/area directly to a new directory. Returns the

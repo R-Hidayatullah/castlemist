@@ -25,6 +25,9 @@ struct CollisionStats {
     uint64_t triangles = 0;
 };
 
+struct Point { double x, y, h; };
+void sample_triangle(Surface& grid, Point a, Point b, Point c, uint64_t& budget);
+
 CollisionStats add_collision(const std::vector<uint8_t>& bytes, Surface& surface);
 
 void write_product(const std::filesystem::path& path, const std::string& type,

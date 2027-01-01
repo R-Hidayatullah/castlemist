@@ -177,8 +177,10 @@ struct Terrain {
         if (grid.width<2 || grid.height<2 || grid.width>16384 || grid.height>16384 ||
             grid.heights.size()!=size_t(grid.width)*grid.height || grid.chunks.empty() ||
             grid.chunks.size()>65536 || !pipeline()) return false;
-        constants.x0=grid.x0; constants.y0=grid.y0;
-        constants.dx=grid.dx; constants.dy=grid.dy;
+        // TRN and its material pages start at max Y. Preserve their indexing
+        // and send a signed step for world positions and normal derivatives.
+        constants.x0=grid.x0; constants.y0=grid.y0+(grid.height-1)*grid.dy;
+        constants.dx=grid.dx; constants.dy=-grid.dy;
         constants.lastX=grid.width-1; constants.lastY=grid.height-1;
         constants.waterZ=grid.waterZ;
         water=grid.hasWater;
@@ -204,7 +206,7 @@ struct Terrain {
             const float minZ=water ? std::min(c.minZ,grid.waterZ) : c.minZ;
             Vec3 half{std::min(grid.width-1-c.x,grid.tiles)*grid.dx*.5f,
                       std::min(grid.height-1-c.y,grid.tiles)*grid.dy*.5f,(c.maxZ-minZ)*.5f};
-            patches.push_back({c,{grid.x0+c.x*grid.dx+half.x,grid.y0+c.y*grid.dy+half.y,minZ+half.z},half});
+            patches.push_back({c,{grid.x0+c.x*grid.dx+half.x,constants.y0+c.y*constants.dy-half.y,minZ+half.z},half});
         }
         if (textures[0].create(grid.details,false) && textures[1].create(grid.pages,true)) {
             path=std::make_shared<const std::string>(grid.path);

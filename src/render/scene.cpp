@@ -18,6 +18,16 @@ static void cull_scene(const Mat4& vp) {
     for (auto& in : g_scene_insts) {
         in.visible = g_layer_visible[in.layer];
         if (!in.visible) continue;
+        // Zone scatter can contain hundreds of thousands of grass clumps.
+        // Match Fly's subpixel rejection before issuing individual draw calls.
+        if (in.layer == LAYER_ZONE) {
+            const auto& c = in.center;
+            const float depth = c.x*vp.m[3] + c.y*vp.m[7] + c.z*vp.m[11] + vp.m[15];
+            if (depth-in.radius > g_h*in.radius/std::tan(0.45f)) {
+                in.visible = false;
+                continue;
+            }
+        }
         for (const auto& p : planes) {
             if (p[0]*in.center.x+p[1]*in.center.y+p[2]*in.center.z+p[3] < -in.radius) {
                 in.visible = false;

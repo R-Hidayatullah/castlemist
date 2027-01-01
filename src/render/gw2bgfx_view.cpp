@@ -1830,7 +1830,8 @@ bool buildMapGround(NativeMap& m,std::string& error) {
     const uint32_t w=(t.width-1+step-1)/step+1,h=(t.height-1+step-1)/step+1;
     struct Vertex { float pos[3],normal[3],uv[2]; uint8_t indices[4]; float weights[4]; };
     std::vector<Vertex> vertices; vertices.reserve(size_t(w)*h);
-    auto height=[&](uint32_t x,uint32_t y){return t.heights[size_t(y)*t.width+x];};
+    // Build in increasing world Y while reading TRN from its last row.
+    auto height=[&](uint32_t x,uint32_t y){return t.heights[size_t(t.height-1-y)*t.width+x];};
     for(uint32_t y=0;y<h;++y) for(uint32_t x=0;x<w;++x) {
         uint32_t sx=std::min(x*step,t.width-1),sy=std::min(y*step,t.height-1);
         uint32_t x0=sx?sx-1:sx,x1=std::min(sx+1,t.width-1),y0=sy?sy-1:sy,y1=std::min(sy+1,t.height-1);

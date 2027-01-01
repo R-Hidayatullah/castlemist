@@ -1726,31 +1726,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             return 0;
         case ID_LAYER_ZONE: {
             bool on = SendMessageW(g_app->hwnd_layer_zone, BM_GETCHECK, 0, 0) == BST_CHECKED;
-            if(gw2bgfxview::has_map()) {
-                gw2bgfxview::set_map_layer(3,on);
-                castlemist::render::set_layer_visible(castlemist::render::LAYER_ZONE,on);
-                return 0;
-            }
-            // Lazily load the zone models the first time zones are enabled (keeps
-            // the initial map load prop-only and fast).
-            if (on && !g_app->map_zone_loaded && g_app->current_entry.map) {
-                HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-                auto zl = build_map_zone_layer(g_app->current_entry.decompressed,
-                                               g_app->data_gw2.file_info.file_path);
-                if (zl && !zl->instances.empty()) {
-                    std::vector<castlemist::render::SceneInstance> insts;
-                    for (const MapInstance& mi : zl->instances) {
-                        castlemist::render::SceneInstance si;
-                        si.model = mi.model;
-                        for (int k = 0; k < 3; ++k) { si.pos[k] = mi.pos[k]; si.rot[k] = mi.rot[k]; }
-                        si.scale = mi.scale; si.layer = mi.layer;
-                        insts.push_back(si);
-                    }
-                    castlemist::render::add_scene_models(zl->models, insts);
-                }
-                g_app->map_zone_loaded = true;
-                SetCursor(old);
-            }
+            if (gw2bgfxview::has_map()) gw2bgfxview::set_map_layer(3,on);
             castlemist::render::set_layer_visible(castlemist::render::LAYER_ZONE, on);
             InvalidateRect(g_app->hwnd_model, nullptr, FALSE);
             return 0;

@@ -82,7 +82,8 @@ std::shared_ptr<ModelPreview> build_model_preview(const std::vector<uint8_t>& mo
                                                    PropTextureCache* props) {
     castlemist::model::Model model;
     try {
-        model = castlemist::model::Extractor(modl_bytes, tpl).extract();
+        castlemist::model::Extractor extractor(modl_bytes, tpl);
+        model = props ? extractor.extractStatic(true) : extractor.extract();
     } catch (const std::exception&) {
         return nullptr;
     }

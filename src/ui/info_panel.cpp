@@ -376,10 +376,26 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
     if (entry.kind == PreviewKind::Map && entry.map) {
         const auto& map=*entry.map;
         text += L"\r\n--- Map preview diagnostics ---\r\n";
+        if (!map.deferredNativeModels) {
+            const auto zones = std::count_if(map.nativePlacements.begin(),map.nativePlacements.end(),
+                [](const auto& p){return p.instance.layer == render::LAYER_ZONE;});
+            const auto props = render::scene_layer_count(render::LAYER_PROP);
+            text += L"Props uploaded: " + std::to_wstring(props) +
+                    L"/" + std::to_wstring(map.totalProps) + L"\r\n";
+            text += L"Zone foliage and objects uploaded: " +
+                    std::to_wstring(render::scene_layer_count(render::LAYER_ZONE)) +
+                    L"/" + std::to_wstring(zones) + L"\r\n";
+            if (props < map.totalProps)
+                text += L"Only static meshes are uploaded. Some props are effects.\r\n";
+        }
         text += L"Terrain CPU: " + std::wstring(map.terrain ? L"built" : L"missing") + L"\r\n";
         text += L"Terrain GPU: " + std::wstring(render::terrain_uploaded() ? L"uploaded" : L"missing") + L"\r\n";
         if (map.terrain) {
-            text += L"Native height block: " + std::to_wstring(map.terrain->sourceChunkTiles) + L" tiles\r\n";
+            text += L"Terrain size: " + std::to_wstring(map.terrain->width-1) + L" x " +
+                    std::to_wstring(map.terrain->height-1) + L" tiles\r\n";
+            if (map.terrain->sourceChunkTiles)
+                text += L"Source block size: " + std::to_wstring(map.terrain->sourceChunkTiles) +
+                        L" tiles per side\r\n";
             text += L"GPU terrain patches: " + std::to_wstring(map.terrain->chunks.size()) + L"\r\n";
             const auto materialCount=std::count_if(map.terrain->chunks.begin(),map.terrain->chunks.end(),
                 [](const auto& c){return c.material!=0;});
@@ -480,7 +496,7 @@ void show_entry_info(HWND panel, const Gw2Dat& data_gw2, uint32_t mft_index, con
         text += L"\r\n--- Map scene ---\r\n";
         if (entry.map) {
             wchar_t mb[256];
-            swprintf(mb, 256, L"Placed props: %u\r\nUnique models loaded: %u\r\nInstances rendered: %zu\r\n",
+            swprintf(mb, 256, L"Placed props: %u\r\nUnique models loaded: %u\r\nInstances loaded: %zu\r\n",
                      entry.map->totalProps, entry.map->loadedModels, entry.map->instances.size());
             text += mb;
             if (entry.map->homesteadPreview) {

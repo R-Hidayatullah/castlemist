@@ -19,23 +19,40 @@ The orbit camera frames the prop bounds when available. Fly uses the combined bo
 
 **Code:**
 - `gw2model.hpp`: `Extractor::parseMapProps()` → `vector<MapProp{fileId,pos[3],rot[3],scale,bounds[4]}}`. CLI **`gw2dat_cli map --index N --template ...`** dumps propCount/uniqueModels/bounds/sample. Validated on idx 179282 = **14 props / 11 unique models**.
-- `src/extract/map_scene.cpp` resolves up to 600 unique prop models per layer. The static preview shares decoded textures, prefers reduced mips and skips external animation banks. The terrain has a separate heightfield in `MapScene`.
+- `src/extract/map_scene.cpp` resolves every distinct prop and zone file ID together. The static preview shares decoded textures, prefers reduced mips and skips external animation banks. The terrain has a separate heightfield in `MapScene`.
 - `src/render/geometry.cpp` uploads the models and terrain. Orbit rendering shares visibility across the depth, opaque and translucent passes. `clear_scene()` releases the map, including its texture workers.
 - `src/ui/preview.cpp` hands the map to `set_scene()` and selects Fly. The info panel reports the prop count, terrain dimensions, chunk count and PIMG file ID.
 
 ## Static and progressive rendering
 
-**Fly**, **Full** and **Map shaders** use the Direct3D scene. The initial
-prop and zone lists each admit up to 600 unique models. **Map shaders**
-loads DXBC materials for supported props. The terrain stays reconstructed.
+**Fly**, **Full** and **Map shaders** use the Direct3D scene. Props and
+zones start visible. The static preview loads each unique model once and
+uses a maximum texture edge of 128 pixels above 1,024 unique models.
+**Map shaders** loads DXBC materials for supported props. The terrain stays
+reconstructed.
 
-**Native map** uses the bgfx surface. The extractor saves placements before
-limiting the static model lists. The [load plan](../../src/render/detail/native_map_plan.h)
+**Native map** uses the bgfx surface and shares the static preview's placement
+list. The [load plan](../../src/render/detail/native_map_plan.h)
 groups placements by file ID across layers and prioritizes nearby models
 in enabled layers. Zone jobs follow the other layers. Disabling a layer
 prevents scheduling pending jobs that only appear there.
 
-The preview budgets 384 MiB for textures and 192 MiB for geometry, with
+On Queensdale (base ID 137059), the archive contains 11,687 prop placements
+using 2,181 different file IDs. The old first-600 cutoff excluded models
+before the camera could see them. Of the 248 `zon2` grids, 243 use
+`(length, flag)` pairs and five store one byte per cell. Every nonzero run
+fills its full length. Expanding both formats yields 247,804 placements.
+The high nibble identifies the one-based layer. Bits 1–3 select the
+zero-based model within that layer, matching layers with one to eight variants.
+
+The 4,381 `havk.zoneModels` positions round to occupied cells on the
+48-unit grid. Of these, 4,370 match exactly one zone instance. The preview
+and mesh export use the stored translation, rotation and scale for these
+instances. Ambiguous and unpaired instances use the cell centre, terrain
+height, zero rotation and unit scale. These approximations can affect the
+outline of a canopy.
+
+The Native map preview budgets 384 MiB for textures and 192 MiB for geometry, with
 texture edges capped at 256 pixels. Other limits apply to programs, draws
 and buffers. Check the viewport counters for resources skipped during a
 load. These are preview limits. The [Homestead overlay](homestead-layout.md)
@@ -47,7 +64,7 @@ has its own layer and can be framed independently.
 
 **Terrain.** See [the heightfield and PIMG notes](gw2-terrain-heightmap.md) for the trn v14/v15 layout and the terrain pass shared by Fly, Full and Map shaders.
 
-**Map loading.** Workers share a read-only archive index and open independent file handles for asset bytes. A cache per load uses one initialization per texture file ID. Each prop keeps only the diffuse and normal maps it uses. Selecting Shader rebuilds the materials with all referenced samplers, using the same cache policy. Textures are limited to 256 pixels on the long side for sets over 128 models and 512 otherwise. The render thread shares GPU texture views by baseId within each upload batch.
+**Map loading.** Workers share a read-only archive index and open independent file handles for asset bytes. A cache per load uses one initialization per texture file ID. Each prop keeps only the diffuse and normal maps it uses. Selecting Shader rebuilds the materials with all referenced samplers, using the same cache policy. Texture edges are limited to 512 pixels for up to 128 models, 256 through 1,024 models, and 128 for larger sets. The render thread shares GPU texture views by baseId within each upload batch.
 
 **Fly detail.** The renderer batches visible props by model and detail level. At small projected sizes it uses simplified index buffers built from the authored mesh. This reduces distant vertex processing at the cost of some silhouette detail and extra draw calls when multiple levels of a model are visible.
 

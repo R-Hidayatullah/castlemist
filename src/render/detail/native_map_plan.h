@@ -21,7 +21,7 @@ struct NativeMapJob {
 struct NativeMapPlan {
     std::vector<MapFilePlacement> placements;
     std::map<uint32_t, NativeMapJob> jobs;
-    std::array<bool, 5> layers{true, true, false, false, true};
+    std::array<bool, 5> layers{true, true, false, true, true};
 
     void add(const MapFilePlacement& p) {
         const auto& i = p.instance;

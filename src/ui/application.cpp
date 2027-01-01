@@ -591,20 +591,11 @@ int run(HINSTANCE hInstance, int cmd_show) {
                 float z = (float)atof(zm); if (z > 0.01f) castlemist::render::zoom(z);
             }
             if (isMap) {
+                castlemist::render::set_layer_visible(castlemist::render::LAYER_ZONE, false);
                 castlemist::render::save_screenshot(dump_path("shot_map.bmp").c_str());
                 castlemist::render::set_layer_visible(castlemist::render::LAYER_COLLISION, true);
                 castlemist::render::save_screenshot(dump_path("shot_map_coll.bmp").c_str());
                 castlemist::render::set_layer_visible(castlemist::render::LAYER_COLLISION, false);
-                auto zl = build_map_zone_layer(g_app->current_entry.decompressed, g_app->data_gw2.file_info.file_path);
-                if (zl && !zl->instances.empty()) {
-                    std::vector<castlemist::render::SceneInstance> zi;
-                    for (const MapInstance& mi : zl->instances) {
-                        castlemist::render::SceneInstance si; si.model = mi.model;
-                        for (int k = 0; k < 3; ++k) { si.pos[k] = mi.pos[k]; si.rot[k] = mi.rot[k]; }
-                        si.scale = mi.scale; si.layer = mi.layer; zi.push_back(si);
-                    }
-                    castlemist::render::add_scene_models(zl->models, zi);
-                }
                 castlemist::render::set_layer_visible(castlemist::render::LAYER_ZONE, true);
                 castlemist::render::save_screenshot(dump_path("shot_map_zone.bmp").c_str());
             } else {

@@ -326,29 +326,35 @@ void fly_add_models(const std::vector<ModelPreview>& models, size_t base) {
     if (!g_dev || models.empty()) return;
     if (g_fly_models.size() < base + models.size()) g_fly_models.resize(base + models.size());
 
-    std::vector<Prepared> prep(models.size());
-    parallel_for(models.size(), [&](size_t i) {
-        flatten(models[i], prep[i].verts, prep[i].indices, prep[i].lodRanges);
-        // Collision is a hidden diagnostic overlay. Its world-sized mesh
-        // gains little from model-space occlusion and can dominate load time.
-        const auto& mats = models[i].materials;
-        auto& p = prep[i];
-        p.authoredLods = int(p.lodRanges.size());
-        if (mats.size()==1 && mats.front().kind==3) return;
-        // Bake only the original triangles. Each LOD describes the same surface.
-        if (p.lodRanges.empty()) return;
-        bake_ao(p.verts, std::span(p.indices).first(p.lodRanges.front().second));
-        auto [first,count] = p.lodRanges.back();
-        if (count<480) return;
-        for (int cells : {10,5}) {
-            auto proxy = cluster_prop(p.verts,std::span(p.indices).subspan(first,count),cells);
-            if (proxy.size()<12 || proxy.size()*4 >= p.lodRanges.back().second*3) continue;
-            p.lodRanges.emplace_back(uint32_t(p.indices.size()),uint32_t(proxy.size()));
-            p.indices.insert(p.indices.end(),proxy.begin(),proxy.end());
-        }
-    });
-    for (size_t i = 0; i < models.size(); ++i)
-        create_model_buffers(prep[i], models[i], g_fly_models[base + i]);
+    // Release staging geometry in batches instead of keeping an additional
+    // flattened copy of every prop and every LOD until the last model is ready.
+    constexpr size_t batch = 64;
+    for (size_t start = 0; start < models.size(); start += batch) {
+        std::vector<Prepared> prep(std::min(batch, models.size()-start));
+        parallel_for(prep.size(), [&](size_t j) {
+            const auto& model = models[start+j];
+            auto& p = prep[j];
+            flatten(model, p.verts, p.indices, p.lodRanges);
+            // Collision is a hidden diagnostic overlay. Its world-sized mesh
+            // gains little from model-space occlusion and can dominate load time.
+            const auto& mats = model.materials;
+            p.authoredLods = int(p.lodRanges.size());
+            if (mats.size()==1 && mats.front().kind==3) return;
+            // Bake only the original triangles. Each LOD describes the same surface.
+            if (p.lodRanges.empty()) return;
+            bake_ao(p.verts, std::span(p.indices).first(p.lodRanges.front().second));
+            auto [first,count] = p.lodRanges.back();
+            if (count<480) return;
+            for (int cells : {10,5}) {
+                auto proxy = cluster_prop(p.verts,std::span(p.indices).subspan(first,count),cells);
+                if (proxy.size()<12 || proxy.size()*4 >= p.lodRanges.back().second*3) continue;
+                p.lodRanges.emplace_back(uint32_t(p.indices.size()),uint32_t(proxy.size()));
+                p.indices.insert(p.indices.end(),proxy.begin(),proxy.end());
+            }
+        });
+        for (size_t j = 0; j < prep.size(); ++j)
+            create_model_buffers(prep[j], models[start+j], g_fly_models[base+start+j]);
+    }
 }
 
 void fly_add_instance(int model, const Mat4& world, float radius, int layer) {

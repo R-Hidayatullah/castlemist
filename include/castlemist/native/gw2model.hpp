@@ -21,6 +21,8 @@
 #include "packfile_schema.hpp"
 #include "packfile_wire.hpp"
 
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -862,11 +864,18 @@ public:
         container_ = c;
     }
 
-    Model extract() {
+    // Static map placements need no skeleton, animations, cloth or effects.
+    // Topography can also skip the entire material table.
+    Model extractStatic(bool materials) {
         Model m;
-        size_t geom = findChunk("GEOM"), modl = findChunk("MODL");
-        if (modl) parseMaterials(modl, m);
-        if (geom) parseGeometry(geom, m);
+        if (materials) if (auto modl = findChunk("MODL")) parseMaterials(modl, m);
+        if (auto geom = findChunk("GEOM")) parseGeometry(geom, m);
+        return m;
+    }
+
+    Model extract() {
+        Model m = extractStatic(true);
+        size_t modl = findChunk("MODL");
         try { if (modl) parseCloth(modl, m); } catch (const std::exception&) { /* cloth is optional */ }
         try { parseSkeleton(m); } catch (const std::exception&) { /* skeleton is optional */ }
         try { parseAnim(m); }     catch (const std::exception&) { /* animation is optional */ }
@@ -875,37 +884,17 @@ public:
         return m;
     }
 
-    // One scattered zone instance: which model, and where it lands.
-    //
-    // `pos[2]` is the zone's own `zPos`; the caller replaces it with the sampled
-    // terrain height when it has a heightfield (which is what the game does --
-    // zone foliage sits ON the ground, not on a per-zone plane).
     struct MapZoneInst {
         uint32_t fileId = 0;
         float pos[3] = {0, 0, 0};
         float scale = 1.0f;
+        float rot[3] = {0, 0, 0};
+        bool hasTransform = false; // otherwise sample ground at the cell centre
     };
 
-    /// @brief `zon2` -> the map's scattered zone models (foliage, rocks, ground clutter).
-    ///
-    /// GW2 does not store a zone's instances as a list of transforms. A zone owns a
-    /// RECTANGLE of cells on a fixed 48-unit grid (`vertRect`, in cell coordinates
-    /// relative to the map rect), and `flags[]` is a **run-length encoded walk over
-    /// those cells**: byte pairs of (cells to skip, flag). A non-zero flag plants
-    /// one instance in the cell the walk has reached, and `flag >> 4` selects which
-    /// of the zone def's `layerDefArray[]` entries (1-based) supplies the model.
-    ///
-    /// This replaces an approximation that placed a SINGLE model per zone at the
-    /// polygon centroid, and took its fileId from the zone def's own `defFilename`
-    /// -- which is the zone definition, not a renderable model, so it had no GEOM
-    /// chunk and every zone silently loaded nothing. That is why the Zones toggle
-    /// appeared to do nothing at all.
-    ///
-    /// Ported from Tyria3D's ZoneRenderer, which places zones correctly. Kept
-    /// faithful to it, which means the per-layer scatter jitter the game applies
-    /// (`scaleRange`, `rotRange`, `instanceScaleJitter`, `probability`, `noise`)
-    /// is NOT yet reproduced: every instance lands centred on its cell, unrotated,
-    /// at scale 1, using `modelArray[0]`.
+    /// Decode the 48-unit zon2 grid. The high nibble selects a one-based
+    /// layer and bits 1..3 select a zero-based model variant in that layer.
+    /// Some zone objects also have a world transform in havk.
     std::vector<MapZoneInst> parseMapZones() {
         std::vector<MapZoneInst> out;
         std::string root; uint16_t ver = 0;
@@ -926,10 +915,11 @@ public:
 
         // World units per zone cell. 48 = 32 + 16, the constant Tyria3D uses.
         constexpr float kCell = 48.0f;
-        constexpr size_t kMaxPlacements = 400000; // a busy map is tens of thousands
-
-        // zoneDefArray: token -> (its layer defs' first model fileId, 1-based).
-        std::unordered_map<uint32_t, std::vector<uint32_t>> layerModels;
+        // Bound cumulative flag traversal by source bytes, including on files
+        // with aliasing or corrupt counts. Never silently truncate a busy map.
+        size_t flagBudget = n_;
+        using Variants = std::array<uint32_t, 8>;
+        std::unordered_map<uint32_t, std::vector<Variants>> layerModels;
         if (fieldOffset(root, "zoneDefArray", off, f)) {
             std::string dt = f["element"].value("struct", std::string());
             int ds = typeSize(dt);
@@ -939,22 +929,23 @@ public:
                 size_t o; json ff;
                 uint32_t tok = fieldOffset(dt, "token", o, ff) ? rd32(e + o) : 0;
                 if (!tok) continue;
-                std::vector<uint32_t> models;
+                std::vector<Variants> models;
                 if (fieldOffset(dt, "layerDefArray", o, ff)) {
                     std::string lt = ff["element"].value("struct", std::string());
                     int ls = typeSize(lt);
                     uint32_t ln = 0; size_t lb = arrayAt(e + o, ln);
                     for (uint32_t k = 0; lb && ls > 0 && k < ln; ++k) {
                         size_t le = lb + (size_t)k * ls;
-                        uint32_t fid = 0;
+                        Variants variants{};
                         size_t mo; json mf;
                         if (fieldOffset(lt, "modelArray", mo, mf)) {
                             std::string mt = mf["element"].value("struct", std::string());
                             int ms = typeSize(mt);
                             uint32_t mn = 0; size_t mb = arrayAt(le + mo, mn);
-                            if (mb && ms > 0 && mn > 0) fid = decodeFilename(mt, mb); // modelArray[0]
+                            for (size_t j = 0; mb && ms > 0 && j < mn && j < variants.size(); ++j)
+                                variants[j] = decodeFilename(mt, mb + j*ms);
                         }
-                        models.push_back(fid);
+                        models.push_back(variants);
                     }
                 }
                 layerModels[tok] = std::move(models);
@@ -972,40 +963,53 @@ public:
             uint32_t tok = fieldOffset(zt, "defToken", o, ff) ? rd32(e + o) : 0;
             auto it = layerModels.find(tok);
             if (it == layerModels.end() || it->second.empty()) continue;
-            const std::vector<uint32_t>& models = it->second;
+            const auto& models = it->second;
 
             int32_t vr[4] = {0, 0, 0, 0};
             if (!fieldOffset(zt, "vertRect", o, ff)) continue;
             for (int k = 0; k < 4; ++k) vr[k] = (int32_t)rd32(e + o + 4u * k);
-            int32_t cols = vr[2] - vr[0];   // zone width in cells
-            if (cols <= 0) continue;
-
-            float zpos = fieldOffset(zt, "zPos", o, ff) ? rdf(e + o) : 0;
-
+            const int64_t cols = int64_t(vr[2]) - vr[0], rows = int64_t(vr[3]) - vr[1];
+            if (cols <= 0 || rows <= 0) continue;
+            const uint64_t cells = uint64_t(cols)*rows;
+            const float zpos = fieldOffset(zt, "zPos", o, ff) ? rdf(e + o) : 0;
+            const bool indexed = fieldOffset(zt, "encodeData", o, ff) && rd32(e + o);
             if (!fieldOffset(zt, "flags", o, ff)) continue;
             uint32_t fn = 0; size_t fb = arrayAt(e + o, fn);
-            if (!fb || fn < 2) continue;
+            if (!fb || !fn) continue;
+            if (fn > flagBudget || fb > n_ || fn > n_-fb)
+                throw std::runtime_error("Invalid zone flags array");
+            flagBudget -= fn;
 
-            // Run-length walk: (skip, flag) byte pairs over the zone's cell grid.
-            uint32_t linearPos = 0;
-            for (uint32_t k = 0; k + 1 < fn; k += 2) {
-                linearPos += rd8(fb + k);
-                uint32_t flag = rd8(fb + k + 1);
-                if (!flag) continue;
-                uint32_t layerIdx = flag >> 4;           // 1-based into layerDefArray
-                if (layerIdx == 0 || layerIdx > models.size()) continue;
-                uint32_t fid = models[layerIdx - 1];
+            // Uncompressed grids store one byte per cell. Indexed grids
+            // store (run length, flag) pairs, including runs of occupied cells.
+            const bool dense = !indexed && fn == cells;
+            if (!dense) {
+                if (fn % 2) continue;
+                uint64_t total = 0;
+                for (size_t k = 0; k < fn; k += 2) total += rd8(fb + k);
+                if (total != cells) continue;
+            }
+            int64_t next = 0;
+            for (size_t k = 0; k < fn; ) {
+                const int64_t first = next;
+                next += dense ? 1 : rd8(fb + k++);
+                const uint32_t flag = rd8(fb + k++);
+                const uint32_t layer = flag >> 4;
+                if (!layer || layer > models.size()) continue;
+                const auto& variants = models[layer - 1];
+                uint32_t fid = variants[(flag >> 1) & 7];
+                if (!fid) fid = variants[0];
                 if (!fid) continue;
-
-                MapZoneInst mz;
-                mz.fileId = fid;
-                mz.pos[0] = rectX0 + (float)(vr[0] + (int32_t)(linearPos % (uint32_t)cols)) * kCell;
-                mz.pos[1] = rectY0 + (float)(vr[1] + (int32_t)(linearPos / (uint32_t)cols)) * kCell;
-                mz.pos[2] = zpos;
-                out.push_back(mz);
-                if (out.size() >= kMaxPlacements) return out;
+                for (auto cell = first; cell < next; ++cell) {
+                    auto& mz = out.emplace_back();
+                    mz.fileId = fid;
+                    mz.pos[0] = rectX0 + float(vr[0] + cell % cols) * kCell;
+                    mz.pos[1] = rectY0 + float(vr[1] + cell / cols) * kCell;
+                    mz.pos[2] = zpos;
+                }
             }
         }
+        if (!out.empty()) alignZoneTransforms(out, rectX0, rectY0, kCell);
         return out;
     }
 
@@ -1510,6 +1514,59 @@ public:
     }
 
 private:
+    // A havk zone model's jittered position falls within half a cell of
+    // its zon2 location. Only transfer transforms for one-to-one matches.
+    // Overlapping zones or repeated collision records keep the grid fallback.
+    void alignZoneTransforms(std::vector<MapZoneInst>& zones, float x0, float y0, float cell) const {
+        std::string root;
+        const size_t h = findChunk("havk", &root);
+        size_t off; json f;
+        if (!h || root.empty() || !fieldOffset(root,"zoneModels",off,f)) return;
+        uint32_t count = 0;
+        const size_t base = arrayAt(h+off,count);
+        const auto type = f["element"].value("struct", std::string());
+        const int stride = typeSize(type);
+        size_t pos, rot, scale;
+        if (!base || !count || stride <= 0 || base > n_ || count > (n_-base)/stride ||
+            !fieldOffset(type,"translate",pos,f) || !fieldOffset(type,"rotate",rot,f) ||
+            !fieldOffset(type,"scale",scale,f)) return;
+
+        auto key = [&](float x, float y) {
+            const double u = std::round((x-x0)/cell), v = std::round((y-y0)/cell);
+            if (!(std::abs(u) < 1e8 && std::abs(v) < 1e8)) return UINT64_MAX;
+            return (uint64_t(uint32_t(int32_t(u))) << 32) | uint32_t(int32_t(v));
+        };
+        struct Match { size_t record; MapZoneInst* zone = nullptr; };
+        std::unordered_map<uint64_t,Match> matches;
+        for (size_t i = 0; i < count; ++i) {
+            const size_t m = base + i*stride;
+            const auto id = key(rdf(m+pos), rdf(m+pos+4));
+            if (id == UINT64_MAX) continue;
+            auto [it, inserted] = matches.emplace(id, Match{m});
+            if (!inserted) it->second.record = 0;
+        }
+        for (auto& z : zones) {
+            auto it = matches.find(key(z.pos[0],z.pos[1]));
+            if (it == matches.end()) continue;
+            if (it->second.zone) it->second.record = 0;
+            it->second.zone = &z;
+        }
+        for (const auto& [id, match] : matches) {
+            const size_t m = match.record;
+            if (!m || !match.zone) continue;
+            auto z = *match.zone;
+            z.scale = rdf(m+scale);
+            if (!(z.scale > 0 && std::isfinite(z.scale))) continue;
+            z.hasTransform = true;
+            for (int i = 0; i < 3; ++i) {
+                z.pos[i] = rdf(m+pos+4*i);
+                z.rot[i] = rdf(m+rot+4*i);
+                if (!(std::isfinite(z.pos[i]) && std::isfinite(z.rot[i]))) z.hasTransform = false;
+            }
+            if (z.hasTransform) *match.zone = z;
+        }
+    }
+
     // Reads one ModelMeshIndexDataV* into a 16-bit index vector.
     std::vector<uint16_t> readIndexData(const std::string& idxType, size_t s) {
         std::vector<uint16_t> idx;

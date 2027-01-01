@@ -15,7 +15,7 @@
 //   texture  --dat <path> (--index N | --file-id N) --out <png> [--mip L]
 //   topo     (--dat <path> --base-id N | --data <mapc>) --out <new folder>
 //            [--resolution native|N] [--types all|height,topo,contours,hillshade,slope,raw]
-//            [--layers N] [--gap H] [--min H] [--max H] [--interval H]
+//            [--layers N] [--gap H] [--min H] [--max H] [--interval H] [--models [--template <json>]]
 //   parse    (--dat <path> (--index N | --file-id N) | --data <bin>) --template <json>
 //                                            [--max-depth D] [--max-nodes N] [--out <json>]
 //   sniff    (--dat <path> (--index N | --file-id N) | --data <bin>)
@@ -55,6 +55,7 @@
 #include "castlemist/native/gw2model.hpp"
 #include "castlemist/native/granny_anim.hpp"
 #include "castlemist/format/template_generator.h"
+#include "castlemist/format/struct_template.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
@@ -1203,7 +1204,7 @@ std::vector<std::array<float,3>> composePose(const castlemist::model::Skeleton& 
 
 void cmd_topo(const Args& a) {
     using namespace castlemist::extract::topography;
-    if (has(a, "dat") == has(a, "data")) fail("topo needs either --dat or --data");
+    if (has(a, "dat") == has(a, "data") && !has(a,"models")) fail("topo needs either --dat or --data");
     const auto dir = need(a, "out");
     if (dir.empty() || dir == "true") fail("--out needs a new folder name");
     Options options;
@@ -1219,6 +1220,15 @@ void cmd_topo(const Args& a) {
         if (!options.resolution) fail("Use --resolution native or 2 to 8192 pixels");
     }
     if (has(a,"layers")) number("layers",options.layers);
+    if (has(a,"models")) {
+        if (!has(a,"dat")) fail("--models needs --dat <Gw2.dat> for the referenced model files");
+        options.modelArchive = need(a,"dat");
+        if (!has(a,"layers")) options.layers = 1;
+        if (has(a,"template")) {
+            std::string error;
+            if (!castlemist::tpl::load_from_file(need(a,"template"),error)) fail(error);
+        }
+    }
     if (has(a,"gap")) number("gap",options.gap);
     if (has(a,"interval")) number("interval",options.interval);
     if (has(a,"min")) number("min",options.lower.emplace());
@@ -1320,10 +1330,15 @@ void cmd_map(const Args& a) {
         auto zones = ex.parseMapZones();
         std::unordered_map<uint32_t,int> zu;
         json zs2 = json::array();
-        for (const auto& z : zones) zu[z.fileId]++;
+        size_t transforms = 0;
+        for (const auto& z : zones) {
+            zu[z.fileId]++;
+            if (z.hasTransform) ++transforms;
+        }
         for (size_t i = 0; i < zones.size() && i < 5; ++i)
             zs2.push_back({{"fileId",zones[i].fileId},{"pos",{zones[i].pos[0],zones[i].pos[1],zones[i].pos[2]}}});
-        j["zones"] = {{"placements", zones.size()}, {"uniqueModels", zu.size()}, {"sample", zs2}};
+        j["zones"] = {{"placements", zones.size()}, {"uniqueModels", zu.size()},
+                      {"collisionTransforms", transforms}, {"sample", zs2}};
     }
     emit(j);
 }

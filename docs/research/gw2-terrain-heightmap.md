@@ -17,11 +17,24 @@ and 135797 uses 64-bit pointers. The v15 root has one additional trailing
 field. The dimensions count tiles. The `parm` rectangle covers XY and
 negative Z points toward the sky.
 
+TRN row zero is the **maximum world Y** edge. The height and material
+arrays retain their file order. The D3D terrain steps toward decreasing
+world Y. CPU sampling, bgfx and the topography exporter reverse the row
+lookup so that objects and ground agree. Exported images and float grids
+start at the minimum XY corner and their row numbers increase with Y.
+
+This orientation was checked against `havk.zoneModels` translations.
+Using the last TRN row at minimum Y reduced the median absolute height
+error on Queensdale from 687 to 0.44 world units. The same check on
+base IDs 135797 and 355223 gave 0.14 and 0.82 units respectively.
+
 The height array stores row-major chunks. The original 32-tile maps use
 35 by 35 blocks; Comosus Isle (fileId 3718508 / baseId 215852) reports
 832 x 704 tiles, verticesPerChunkSide=64 and 641927 heights, exactly
-13 x 11 x 67 x 67. Decode 32- and 64-tile source blocks using their declared
-size and exact sample count. Three rows or columns repeat between neighbours.
+13 x 11 x 67 x 67. Decode source blocks using the declared tile count,
+divisibility of map dimensions and exact sample count. A block with N tiles
+uses N+1 to N+3 samples per axis. The two observed layouts repeat three
+rows or columns between neighbours.
 The preview treats one sample on each side as padding and retains the 33 or
 65 vertices per axis that cover the source chunk. Both layouts feed the same
 32-tile GPU LOD patches. Adjacent patches
@@ -100,7 +113,7 @@ prop and water draws. They do not predict hardware frame rates.
 With props enabled at the initial Fly camera on 355223, adding the distant
 prop meshes reduced submitted triangles from 23.51 million to 4.19 million.
 The separate detail groups increased draws from 608 to 674. Both runs used
-chunked terrain, reduced texture mips and the 600-model limit. Sharing
+chunked terrain, reduced texture mips and the former 600-model limit. Sharing
 decoded images and dropping unused masks reduced retained RGBA data for
 those props from 916 MiB to 175 MiB. This measures the images in the
 initial preview, excluding the GPU copies and temporary decoding buffers.
@@ -147,3 +160,11 @@ slope or a contour may mark that change. A band restricted to the relevant
 elevations can help distinguish it from a cliff. Geometry that uses a
 material to cut a hole, invisible barriers, animation states and small
 features between sample points can all disagree with in-game traversal.
+
+The optional `--models` pass uses the same [zone placements](gw2-map-scene.md#static-and-progressive-rendering)
+and prop transforms as the static preview.
+It reads each referenced GEOM once and retains positions and triangle
+indices for reuse across ranks. Both windings count so thin foliage cards
+can contribute. Neither texture alpha nor runtime animation is applied.
+For analysis of possible walking surfaces, export the collision layers
+separately for comparison.

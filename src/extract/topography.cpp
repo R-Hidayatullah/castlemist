@@ -1,5 +1,6 @@
 /// Direct map export. Only the packfile's geometry is needed.
 #include "topography_grid.h"
+#include "topography_models.h"
 #include "internal.h"
 #include "castlemist/core/packfile.h"
 
@@ -18,6 +19,8 @@ void validate(const Options& o) {
         throw std::invalid_argument("Use native resolution or a long edge of 2 to 8192 pixels.");
     if (o.layers > 8 || !std::isfinite(o.gap) || o.gap <= 0)
         throw std::invalid_argument("Choose 0 to 8 layers and a positive separation.");
+    if (!o.modelArchive.empty() && !o.layers)
+        throw std::invalid_argument("Choose at least one surface to include model meshes.");
     if (!std::isfinite(o.interval) || o.interval < 0)
         throw std::invalid_argument("Use a positive contour interval or 0 for automatic.");
     if ((o.lower && !std::isfinite(*o.lower)) || (o.upper && !std::isfinite(*o.upper)) ||
@@ -78,7 +81,8 @@ model::Extractor::MapTerrain read_terrain(const std::vector<uint8_t>& bytes) {
 
 void sample_ground(const MapTerrainSurface& g, Surface& grid) {
     for (uint32_t row = 0; row < grid.height; ++row) {
-        const double y = double(row)*(g.height-1)/(grid.height-1);
+        // Output rows increase in world Y, opposite the TRN sample rows.
+        const double y = double(grid.height-1-row)*(g.height-1)/(grid.height-1);
         const uint32_t j = uint32_t(y);
         for (uint32_t col = 0; col < grid.width; ++col) {
             const double x = double(col)*(g.width-1)/(grid.width-1);
@@ -125,6 +129,8 @@ json export_map(const std::vector<uint8_t>& bytes, const Options& o, const fs::p
         throw std::runtime_error("Over 128 Mi samples. Reduce the resolution or layer count.");
 
     const double dx = spanX/(width-1), dy = spanY/(height-1);
+    VisualModels models;
+    if (!o.modelArchive.empty()) models.load(bytes, o.modelArchive, ground.get());
     std::vector<Surface> layers;
     layers.reserve(ranks);
     CollisionStats stats;
@@ -136,6 +142,7 @@ json export_map(const std::vector<uint8_t>& bytes, const Options& o, const fs::p
                         std::vector<float>(size, std::numeric_limits<float>::quiet_NaN())};
         if (ground) sample_ground(*ground, surface);
         if (o.layers) stats = add_collision(bytes, surface);
+        if (!o.modelArchive.empty()) models.sample(surface);
         size_t count = 0;
         for (double h : surface.samples) {
             if (!std::isfinite(h)) continue;
@@ -147,7 +154,7 @@ json export_map(const std::vector<uint8_t>& bytes, const Options& o, const fs::p
         records.push_back({{"name", o.layers ? "surface-"+std::to_string(rank+1) : "terrain"},
                            {"validSamples", count}, {"files", json::object()}});
         layers.push_back(std::move(surface));
-        if (!stats.triangles) break;
+        if (!stats.triangles && o.modelArchive.empty()) break;
     }
     if (layers.empty()) throw std::runtime_error("No surfaces in the selected elevation window.");
     const double interval = o.interval ? o.interval : auto_interval(high-low);
@@ -171,7 +178,13 @@ json export_map(const std::vector<uint8_t>& bytes, const Options& o, const fs::p
         manifest["minimumGap"] = o.gap;
         manifest["collision"] = {{"placements",stats.placements}, {"triangles",stats.triangles},
                                  {"sequenceFallbacks",stats.sequenceFallbacks}};
-        if (!stats.triangles) manifest["warning"] = "No placed collision triangles. Terrain only.";
+        if (!o.modelArchive.empty()) {
+            manifest["sampling"] = "terrain, collision and visual meshes, highest first per pixel";
+            manifest["models"] = models.report();
+            if (!models.missing.empty())
+                manifest["warning"] = std::to_string(models.missing.size()) +
+                    " model files had no usable geometry. See topography.json.";
+        } else if (!stats.triangles) manifest["warning"] = "No placed collision triangles. Terrain only.";
     }
 
     if (!fs::create_directories(directory))

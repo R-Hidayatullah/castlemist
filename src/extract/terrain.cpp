@@ -15,18 +15,18 @@ std::shared_ptr<MapTerrainSurface> build_terrain_grid(const model::Extractor::Ma
     if (!t.present || n < 4 || n > 16u*1024*1024) return {};
     auto grid = std::make_shared<MapTerrainSurface>();
     auto& g = *grid;
-    // TRN source chunks can be 32 or 64 tiles (Comosus Isle uses 64).
-    // Keep the existing 32-tile GPU LOD grid, regardless of archive chunk size.
+    // Source blocks are independent of the 32-tile GPU LOD grid. Validate
+    // their declared dimensions and padded sample count instead of a whitelist.
     const uint32_t native = t.vertsPerChunkSide ? t.vertsPerChunkSide : side;
     const uint32_t cols = t.dimX / native, rows = t.dimY / native;
     const uint64_t blocks = uint64_t(cols) * rows;
     const uint32_t pitch = blocks ? uint32_t(std::sqrt(double(n / blocks))) : 0;
-    if ((native == 32 || native == 64) && blocks && !(t.dimX % native) && !(t.dimY % native) && pitch >= native+1 &&
-        pitch <= native+3 && blocks*pitch*pitch == n) {
+    if (blocks && !(t.dimX % native) && !(t.dimY % native) && pitch > native &&
+        pitch-native <= 3 && blocks*pitch*pitch == n) {
         if (t.dimX >= 16384 || t.dimY >= 16384) return {};
         g.sourceChunkTiles = native;
-        // 35x35 or 67x67 stores one neighbour sample on either side of
-        // the 33 or 65 vertices. Take shared edges once, exactly as before.
+        // Fully padded blocks store one neighbour on either side of the
+        // shared vertices. Take shared edges once.
         const unsigned border = (pitch - native - 1) / 2;
         g.width = t.dimX+1;
         g.height = t.dimY+1;
@@ -73,6 +73,8 @@ std::shared_ptr<MapTerrainSurface> build_terrain_grid(const model::Extractor::Ma
 bool sample_terrain_height(const MapTerrainSurface& g, float wx, float wy, float& out) {
     float x=(wx-g.x0)/g.dx, y=(wy-g.y0)/g.dy;
     if (!(x>=0 && y>=0 && x<=g.width-1 && y<=g.height-1)) return false;
+    // TRN stores row zero at max world Y. Keep source order for PIMG pages.
+    y = float(g.height-1)-y;
     auto i=uint32_t(x), j=uint32_t(y);
     auto row = [&](unsigned r) {
         const float* p=g.heights.data()+r*g.width;
@@ -163,12 +165,12 @@ void bind_terrain_materials(MapTerrainSurface& g,const std::vector<uint8_t>& byt
         uint32_t count=array(m+ptr+2*arr,stride,records);
         if (!nt || !count) return;
         // Older maps have one material per 32-tile patch. A larger native
-        // block may instead share one material across its four GPU patches.
+        // block may instead share one material across its GPU patches.
         // Do not guess a layout when neither count matches.
         const uint32_t native = g.sourceChunkTiles;
-        if (!native || native % MapTerrainSurface::tiles) return;
+        if (!native) return;
         const uint32_t cols=(g.width-1)/native, rows=(g.height-1)/native;
-        const bool perNative = count!=g.chunks.size() &&
+        const bool perNative = count!=g.chunks.size() && native%MapTerrainSurface::tiles==0 &&
             !( (g.width-1)%native || (g.height-1)%native ) &&
             uint64_t(cols)*rows==count;
         if (count!=g.chunks.size() && !perNative) return;

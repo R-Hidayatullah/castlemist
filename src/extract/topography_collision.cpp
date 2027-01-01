@@ -8,9 +8,6 @@
 #include <stdexcept>
 
 namespace castlemist::extract::topography {
-namespace {
-
-struct Point { double x, y, h; };
 
 void sample_triangle(Surface& grid, Point a, Point b, Point c, uint64_t& budget) {
     const double ux = b.x-a.x, uy = b.y-a.y, vx = c.x-a.x, vy = c.y-a.y;
@@ -34,6 +31,7 @@ void sample_triangle(Surface& grid, Point a, Point b, Point c, uint64_t& budget)
     }
 }
 
+namespace {
 struct Array {
     size_t base, stride;
     uint32_t count;

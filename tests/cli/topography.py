@@ -12,7 +12,7 @@ def chunk(tag, version, data):
     return struct.pack('<4sIHHI', tag, len(data) + 8, version, 16, 0) + data
 
 
-def fixture(wide, bad_hull=False):
+def fixture(wide, bad_hull=False, side=32):
     ptr = 8 if wide else 4
     arr = ptr + 4
 
@@ -24,12 +24,12 @@ def fixture(wide, bad_hull=False):
 
     pf = struct.pack('<2sHHH4s', b'PF', 5 if wide else 1, 0, 12, b'mapc')
     pf += chunk(b'parm', 0, struct.pack('<4f', -32, -16, 32, 16))
-    # One padded native block. The valid grid is 33 by 33.
+    # One padded native block. The valid grid has side + 1 samples per axis.
     terrain = bytearray(12 + 3*arr + ptr + 4)
-    struct.pack_into('<II', terrain, 0, 32, 32)
-    struct.pack_into('<I', terrain, len(terrain)-4, 32)
-    heights = [-(x + 2*y) for y in range(-1, 34) for x in range(-1, 34)]
-    array(terrain, 12, len(heights), struct.pack('<1225f', *heights))
+    struct.pack_into('<II', terrain, 0, side, side)
+    struct.pack_into('<I', terrain, len(terrain)-4, side)
+    heights = [-(x + 2*y) for y in range(-1, side+2) for x in range(-1, side+2)]
+    array(terrain, 12, len(heights), struct.pack(f'<{len(heights)}f', *heights))
     pf += chunk(b'trn', 15 if wide else 14, terrain)
 
     first = 32 if wide else 24
@@ -87,21 +87,28 @@ with tempfile.TemporaryDirectory() as temp:
         assert len(meta['layers'][0]['files']) == 6
         assert (meta['width'], meta['height']) == (33, 33)
         assert meta['origin'] == [-32, -16] and meta['spacing'] == [2, 1]
-        assert (ground[0], ground[1], ground[33], ground[-1]) == (0, 1, 2, 96)
-        meta, (top, mid, bottom) = run(f'layers{wide}', '--layers', '4', '--types', 'raw,height,topo')
+        # World rows ascend from min Y, starting on the last stored TRN row.
+        assert (ground[0], ground[1], ground[33], ground[-1]) == (64, 65, 62, 32)
+        meta, (top, mid, bottom) = run(f'layers{wide}', '--layers', '4', '--gap', '50',
+                                       '--types', 'raw,height,topo')
         assert meta['collision'] == {'placements': 1, 'triangles': 3, 'sequenceFallbacks': 0}
         p = 12*33 + 12
-        assert (top[p], mid[p], bottom[p]) == (200, 104, 36)
-        assert top[0] == 0 and math.isnan(mid[0]) and math.isnan(bottom[0])
+        assert (top[p], mid[p], bottom[p]) == (200, 104, 52)
+        assert top[0] == 64 and math.isnan(mid[0]) and math.isnan(bottom[0])
         meta, (clipped,) = run(f'band{wide}', '--layers', '3', '--min', '100', '--max', '120',
                                '--resolution', '65', '--interval', '5', '--types', 'raw,contours')
         assert (meta['width'], meta['height'], meta['contourInterval']) == (65, 33, 5)
         assert clipped[12*65+24] == 104 and math.isnan(clipped[0])
         _, (top, lower) = run(f'gap{wide}', '--layers', '3', '--gap', '110', '--types', 'raw')
-        assert (top[p], lower[p]) == (200, 36)
+        assert (top[p], lower[p]) == (200, 52)
+    for side in (16, 48, 96, 128):
+        source.write_bytes(fixture(True, side=side))
+        meta, (ground,) = run(f'block{side}', '--types', 'raw')
+        assert meta['width'] == meta['height'] == side + 1
+        assert (ground[0], ground[side + 1], ground[-1]) == (2*side, 2*side-2, side)
     for arg in [('--types', 'unknown'), ('--resolution', '8193'), ('--resolution', '20x'),
                 ('--layers', '9'), ('--min', 'nan'), ('--gap', '0'), ('--interval', '-5'),
-                ('--min', '500'), ('--min', '2', '--max', '1')]:
+                ('--min', '500'), ('--min', '2', '--max', '1'), ('--models',)]:
         run('invalid', *arg, ok=False)
         assert not (root / 'invalid').exists()
     before = (root / 'groundTrue' / 'topography.json').read_bytes()

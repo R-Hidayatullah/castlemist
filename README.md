@@ -239,7 +239,12 @@ coordinate details.
 Maps open in **Fly** when available. Use WASD to move, Q/E to change
 altitude, drag to look around and scroll to change speed. Neutral terrain
 fills in as the visible PIMG control pages and material textures arrive.
-The **Terrain** switch controls ground and water together.
+The **Terrain** switch controls ground and water together. **Props** and
+**Zones** both start enabled. Zones include trees, rocks and ground cover.
+The info panel compares uploaded placements with the map's placement counts.
+The Fly counter shows what survives camera and size culling in the current view.
+Large maps can take longer to load because the static preview now attempts
+every referenced prop and zone model.
 
 | View | What to look for |
 | --- | --- |
@@ -258,7 +263,7 @@ between the map views.
 Choose **File > Export map topography**. Enter a map's **archive base ID**
 (try `355223`) or **file ID** from the open `Gw2.dat`, or browse to a
 decompressed `mapc` or `area` file. The exporter reads geometry directly.
-It needs no 3D preview, textures, index or data pack. Pick a parent folder
+Terrain and collision need no 3D preview, textures, index or data pack. Pick a parent folder
 and click **Export**. Each run creates a new subfolder.
 
 Start with **Native grid** and **Terrain only** for the original ground
@@ -268,6 +273,17 @@ At each pixel, surface 1 is the highest hit. Surface 2 is the next hit at
 least **Min. gap** below it (64 world units by default), and so on up to
 eight. Empty layers are omitted. Set **Min. elevation** or **Max. elevation**
 to isolate a vertical band before ranking the hits.
+
+For trees and decorative objects, enable **Include prop and foliage meshes**.
+This selects at least one surface. The exporter reads model geometry from
+the open `Gw2.dat` with the packfile template, without decoding textures.
+Try Queensdale (base ID `137059`). To measure bare ground or collision
+without canopies, leave the checkbox off. Visual meshes can include both
+sides of a roof and the full rectangles of leaves normally cut out by alpha.
+Zone objects use their collision transforms when a cell has a unique match.
+Others use approximate placement at ground level. The JSON lists model
+files without usable meshes in `models.missingFileIds`. These can include
+particle effects.
 
 **Surface numbers describe local height order.** A bridge deck can be
 surface 1 with the ground on surface 2 underneath, while the same ground
@@ -290,10 +306,15 @@ For a headless export, use the CLI from the ZIP or a source build.
 ```powershell
 build\release\bin\gw2dat_cli.exe topo --dat "D:\Guild Wars 2\Gw2.dat" --base-id 355223 `
     --out .\map-355223 --resolution 2048 --layers 3 --gap 64 --types all
+build\release\bin\gw2dat_cli.exe topo --dat "D:\Guild Wars 2\Gw2.dat" --base-id 137059 `
+    --out .\queensdale --resolution 2048 --models --types topo,height,raw
 ```
 
 Use a new output directory. Substitute `--file-id N` or `--index N` for
 `--base-id N`, or use `--data map.bin` in place of the archive and ID.
+With `--models`, always supply `--dat` for model lookup, even with `--data`.
+The CLI finds the data pack automatically or accepts `--template path.json`.
+Mesh export defaults to one surface. Set `--layers` to keep more.
 The defaults are `--resolution native --layers 0 --types height,topo,raw`.
 Choose any long edge from 2 to 8192 pixels. The short edge follows the
 world rectangle. Larger sizes interpolate the terrain and sample collision

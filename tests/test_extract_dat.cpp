@@ -278,6 +278,40 @@ CM_TEST(dat, terrain_pimg_material_bindings) {
     }
 }
 
+CM_TEST(dat, queensdale_props_and_zone_variants) {
+    using namespace castlemist;
+    auto& dat = shared_dat();
+    if (!ensure_template()) SKIP("no packfile template");
+    if (get_by_base_id(dat,192711) != 137059) SKIP("Queensdale fixture has changed");
+    const auto entry = extract_base(137059);
+    CHECK(entry.map);
+    const auto& scene = *entry.map;
+    CHECK(scene.terrain);
+    CHECK_EQ(scene.models.size(),scene.modelFileIds.size());
+    std::map<uint32_t,size_t> props, zones;
+    size_t placedZones = 0, scaledZones = 0, nearGround = 0;
+    for (const auto& in : scene.instances) {
+        const auto id = scene.modelFileIds.at(in.model);
+        if (in.layer == 0) ++props[id];
+        if (in.layer == 3) {
+            ++zones[id];
+            ++placedZones;
+            if (in.scale != 1.0f) {
+                ++scaledZones;
+                float ground = 0;
+                if (extract::sample_terrain_height(*scene.terrain,in.pos[0],in.pos[1],ground) &&
+                    std::abs(ground-in.pos[2]) < 10) ++nearGround;
+            }
+        }
+    }
+    CHECK(props.size() > 600);
+    CHECK(zones.size() > 54); // using only the first variant resolved 54 file IDs
+    CHECK(scene.totalProps > 10000);
+    CHECK(placedZones > 240000); // one object per run lost over 30,000 placements
+    CHECK(scaledZones > 4000); // unique havk matches retain their actual transform
+    CHECK(nearGround > scaledZones/2); // TRN row zero corresponds to max Y
+}
+
 CM_TEST(dat, terrain_scene_shares_prop_textures_and_loads_game_samplers) {
     if (!ensure_template()) SKIP("no packfile template");
     auto entry = extract_base(182587);
