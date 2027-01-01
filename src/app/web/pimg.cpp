@@ -9,20 +9,26 @@ namespace castlemist::web {
 namespace {
 using nlohmann::json;
 
-json overlay(extract::World world) {
+json overlay(const extract::WorldMap& world) {
     json styles = json::array(), marks = json::array();
     for (const auto& style : extract::map_styles) {
         styles.push_back({{"kind", style.kind}, {"label", style.label}, {"layer", style.layer},
                           {"symbol", style.symbol}, {"pixels", style.pixels}, {"color", style.color},
                           {"min", style.minimum}, {"max", style.maximum}});
     }
-    for (const auto& mark : extract::map_overlay(world)) {
+    for (const auto& mark : world.marks) {
         json bounds = json::array();
         for (auto p : mark.bounds) bounds.push_back({p.x, p.y});
-        marks.push_back({{"kind", mark.kind}, {"name", mark.name}, {"level", mark.level},
+        marks.push_back({{"kind", mark.kind}, {"map",mark.map_id}, {"name", mark.name}, {"level", mark.level},
                          {"icon", mark.icon_file()}, {"maxLevel", mark.max_level}, {"x", mark.coord.x}, {"y", mark.coord.y}, {"bounds", std::move(bounds)}});
     }
+    json areas = json::array(), floors = json::array();
+    for (const auto& area : world.areas)
+        areas.push_back({{"id",area.id},{"name",area.name},{"group",area.group}});
+    for (auto n : world.floors)
+        floors.push_back({{"number",n},{"name",extract::floor_label(world.world,n)}});
     return {{"layers", extract::map_layers}, {"defaults", extract::default_layers},
+            {"areas",std::move(areas)}, {"floors",std::move(floors)}, {"floor",world.floor},
             {"objectives", extract::MapLayer::Objectives}, {"hearts", extract::MapLayer::Hearts},
             {"coverage", extract::MapLayer::Coverage}, {"borders", extract::MapLayer::Borders},
             {"styles", std::move(styles)}, {"marks", std::move(marks)}};
@@ -49,6 +55,10 @@ Response Browser::pimg(uint32_t id, bool tiles, Query& query, extract::WorldMap*
             return Response::error(415, "Expected a PIMG packfile");
         extract::PimgImage image;
         if (!extract::parse_pimg(data, image)) return Response::error(422, "Invalid PIMG page table");
+        for (auto& view : image.views) {
+            view.source_base = id;
+            extract::prepare_map_preview(dat,view);
+        }
         atlas = std::move(image);
         atlas_id = id;
     }
@@ -72,6 +82,7 @@ Response Browser::pimg(uint32_t id, bool tiles, Query& query, extract::WorldMap*
                              {"tw", v.tileW}, {"th", v.tileH}, {"units", units},
                              {"ox", uint64_t(v.minX) * v.tileW}, {"oy", uint64_t(v.minY) * v.tileH},
                              {"pages", std::move(pages)}});
+            if (!v.clips.empty()) views.back()["clips"] = v.clips;
             if (world) {
                 const auto& layout = world->levels[views.size()-1];
                 auto& map = views.back();
@@ -83,7 +94,7 @@ Response Browser::pimg(uint32_t id, bool tiles, Query& query, extract::WorldMap*
             }
         }
         json info = {{"views", std::move(views)}};
-        if (world) info["overlay"] = overlay(world->world);
+        if (world) info["overlay"] = overlay(*world);
         return Response::text("application/json", info.dump());
     }
 
@@ -119,7 +130,7 @@ Response Browser::pimg(uint32_t id, bool tiles, Query& query, extract::WorldMap*
             }
         }
         if (world && i >= world->levels[layer].background_count)
-            extract::blend_map_edge(tile, page, world->levels[layer].units, extract::map_overlay(world->world));
+            extract::blend_map_edge(tile, page, world->levels[layer].units, world->marks);
         auto offset = pixels.size();
         pixels.resize(offset + 8);
         std::memcpy(pixels.data() + offset, &tile.width, 4);

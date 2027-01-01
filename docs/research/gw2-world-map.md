@@ -1,8 +1,8 @@
 # GW2 world map layers
 
-The interactive atlas has three inputs. PIMG contains tile references.
-Map records identify the places. The overlay uses continent positions,
-labels and polygon vertices from a local public API snapshot.
+The interactive atlas reads PIMG tile references, floor placements and
+mastery region icons from the local archive. A public API snapshot adds
+map names, point IDs, marker locations and polygon vertices.
 
 ## Client observations
 
@@ -36,8 +36,7 @@ Each resolves through the archive's file ID table. These are reference data
 addresses, separate from the widget code listed above. The public
 [GW2 file list](https://api.guildwars2.com/v2/files?ids=all) identifies the
 common map symbols. The viewer decodes their RGBA textures once per map.
-The mastery symbol uses a single neutral variant. Individual entrance and
-objective icons come from the file IDs in the respective API records. If a
+Entrance and objective icons use the file IDs in their API records. If a
 texture is missing, the viewer falls back to a text symbol.
 
 | Marker | File ID | Reference RVA |
@@ -49,7 +48,34 @@ texture is missing, the viewer falls back to a text symbol.
 | Hero challenge | 156626 | `0x1b5358c` |
 | Adventure | 961368 | `0x1b579f0` |
 | Dungeon | 102478 | `0x1b530e8` |
-| Mastery | 961390 | `0x1ade620` |
+
+### Mastery insights
+
+The client references file 961390 at RVA `0x1ade620` from `0x311e73`.
+That fixed symbol cannot distinguish mastery regions. The colored textures
+are referenced through the shared file table in `cntc`. Match the API
+mastery point ID to type 76 at +40, follow its +48 object fixup to type
+74, and use the file fixup at +64. In this build all 279 points in the
+two Tyria snapshots resolve to eight distinct files. New points need a
+refreshed API snapshot. The archive supplies the colors independently
+of region names and expansion order.
+
+### Floor records
+
+Type 281 points at a type 275 floor definition through +40. Follow the
+lists at +48 on types 281 and 282 to type 283. Each placement has four
+continent floats at +176 and a +40 link to a type 277 label. Its +72 link
+leads to type 45 with map ID at +40 and signed default floor at +392.
+The floor definition contains its signed number at +56, dimensions at
++60 and +64, and detail PIMG slots at +104, +144, +176, +160 and +184
+in order of increasing resolution. Only the placement list establishes
+which maps have artwork. An instance can reuse an open-world rectangle.
+The two selectors use the same list and group map IDs by the observed
+type and flag combinations at +44 and +152. These categories are
+heuristic. An instance without an API name retains its numeric ID.
+The viewer checks that at least one interactive resolution has pages.
+For example, map 1319 (Descent) has file IDs but empty page lists in
+the inspected archive.
 
 ## Registering the image
 
@@ -79,10 +105,15 @@ terrain. The texture decoder can also select a mip within a single page.
 
 | Minimum scale | Units per detail pixel | Tyria background / detail | Mists background / detail |
 | --- | --- | --- | --- |
-| 0 | 8 | 96178 / 93586 | 101892 / 101318 |
-| 0.13 | 4 | 96435 / 93767 | 101949 / 101367 |
-| 0.26 | 2 | 97460 / 94310 | 102158 / 101499 |
-| 0.50 | 1 | 97460 / 96106 | 102158 / 101870 |
+| 0 | 8 | 96178 / 100062 | 101892 / 101318 |
+| 0.13 | 4 | 96435 / 100071 | 101949 / 101367 |
+| 0.26 | 2 | 97460 / 100083 | 102158 / 101499 |
+| 0.50 | 1 | 97460 / 100139 | 102158 / 101870 |
+
+These are the ground defaults. Tyria floor 0 uses 93586, 93767, 94310
+and 96106. It shows the tunnels below Tarir. Labyrinthine Cliffs (922)
+only has a placement on floor 1. At full detail its rectangle intersects
+16 ground pages and only two pages in the underground atlas.
 
 Use the file ID aliases, since base IDs change. In the tested archive,
 `96106` has 5,433 stored cells in a cropped 68,608 by 105,984 image.
@@ -98,8 +129,10 @@ in page coordinates keeps the result aligned through rotation. This is a
 viewer reconstruction. The outer edges fade into the background over
 144 continent units. Adjacent areas share the same coverage calculation
 so that a common boundary stays opaque. Some transitions between different
-paintings can still be visible. The regular PIMG inspector preserves the original
-page layout without projected labels, including in partial archives.
+paintings can still be visible. For registered Tyria detail PIMGs the
+inspector applies the same per-page clipping to the floor's complete list
+of map rectangles, including the 32-unit overview. Other PIMGs and the
+terrain material decoder retain their stored layout.
 
 Divide each marker or polygon vertex by the layer's units per pixel and
 subtract the view's grid origin in pixels (zero for the composed map).
@@ -129,8 +162,10 @@ a separate 16,384 by 16,384 reference grid. It includes the PvP arenas,
 Heart of the Mists and WvW maps. Filter [WvW objectives](https://api.guildwars2.com/v2/wvw/objectives?ids=all)
 by the map IDs present on that floor, using the first two components of
 `coord` for the icon. The label position can differ. The sample snapshot
-has 21 Mists maps and 97 objectives with markers. Interior floors, live
-ownership and character progress are outside the static map view.
+has 21 Mists maps and 97 objectives with markers. Additional maps use
+the public map directory for names and local floor records for geometry.
+The static view omits live ownership and character progress. The marker
+snapshot provides open-world markers only and does not encode altitude.
 
 The sample export included 399 heart markers. Eight had only two distinct
 points in their published rings, including Farmer Eda's orchard. Both viewers

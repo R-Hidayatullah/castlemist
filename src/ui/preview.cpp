@@ -105,7 +105,7 @@ static void focus_area(const extract::MapMark& area) {
     GetClientRect(g_app->hwnd_preview, &r);
     const float w = std::max<LONG>(1, r.right), h = std::max<LONG>(1, r.bottom);
     // Fit and pan refer to the composed continent, including its margins.
-    const auto [width, height] = extract::world_size(gfx::current_world());
+    const auto [width, height] = gfx::current_atlas()->size;
     const float fit = std::min(w / width, h / height);
     g_app->preview_pan_x = (a.x + b.x - width) * .5f * fit / w;
     g_app->preview_pan_y = (a.y + b.y - height) * .5f * fit / h;
@@ -115,6 +115,38 @@ static void focus_area(const extract::MapMark& area) {
     zoom_by(.92f * std::min(w / (b.x-a.x), h / (b.y-a.y)) / fit);
 }
 
+static void select_map(HWND hwnd, extract::MapSelection selection, bool preserve_view) {
+    auto next = extract::load_world(g_app->data_gw2, gfx::current_world(), selection);
+    if (next.levels.empty()) {
+        MessageBoxW(hwnd, L"This map floor has no available pages in the archive.", L"World maps", MB_ICONWARNING);
+        return;
+    }
+    const auto layers = gfx::pimg_layers();
+    const auto label = core::from_ascii(extract::floor_label(next.world,next.floor)) + L" - Layers...";
+    gfx::set_world_map(g_app->data_gw2, std::move(next));
+    gfx::set_pimg_layers(layers);
+    SetWindowTextW(g_app->hwnd_pimg_layer,label.c_str());
+    if (preserve_view) {
+        gfx::set_rotation(g_app->preview_rotation_quarters);
+        zoom_by(1);
+    } else {
+        for (const auto& m : gfx::current_atlas()->marks) {
+            if (m.kind==extract::MapKind::Map && m.map_id==selection.map) {
+                focus_area(m);
+                return;
+            }
+        }
+        fit_view();
+    }
+}
+
+static std::wstring menu_name(const std::string& name) {
+    auto label = core::bytes_to_wide({name.begin(),name.end()});
+    for (size_t i=0; (i=label.find(L'&',i))!=std::wstring::npos; i+=2)
+        label.insert(i,1,L'&');
+    return label;
+}
+
 void choose_pimg_layer(HWND hwnd) {
     const auto& e=g_app->current_entry.kind==PreviewKind::Content ? g_app->content_sub : g_app->current_entry;
     const bool world = gfx::pimg_map_units() != 0;
@@ -122,32 +154,55 @@ void choose_pimg_layer(HWND hwnd) {
     auto atlas=e.pimg;
     HMENU menu=CreatePopupMenu();
     if(!menu) return;
-    constexpr UINT toggle = 200, jump = 300;
+    constexpr UINT toggle = 200, floor_id = 300, jump = 2000;
     if (!world) for(size_t i=0;i<atlas->views.size();++i) {
         const auto& v=atlas->views[i];
         std::wstring label(v.label.begin(),v.label.end());
         label+=L" - "+std::to_wstring(v.width())+L" x "+std::to_wstring(v.height());
         AppendMenuW(menu,MF_STRING,UINT_PTR(i+1),label.c_str());
     }
-    std::vector<std::pair<std::wstring, const extract::MapMark*>> areas;
+    const auto* current = gfx::current_atlas();
     if (world) {
         const auto continent = gfx::current_world();
         AppendMenuW(menu, continent == extract::World::Tyria ? MF_CHECKED : MF_STRING, ID_TOOLS_TYRIA, L"Tyria");
         AppendMenuW(menu, continent == extract::World::Mists ? MF_CHECKED : MF_STRING, ID_TOOLS_MISTS, L"The Mists");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        for (const auto& m : extract::map_overlay(continent)) {
-            if (m.kind == extract::MapKind::Map && m.bounds.size() == 2)
-                areas.emplace_back(core::bytes_to_wide({m.name.begin(), m.name.end()}), &m);
+        HMENU floors = CreatePopupMenu();
+        for (size_t i=0; i<current->floors.size(); ++i) {
+            const auto n = current->floors[i];
+            auto label = core::from_ascii(extract::floor_label(continent,n));
+            AppendMenuW(floors,n==current->floor ? MF_CHECKED : MF_STRING,floor_id+i,label.c_str());
         }
-        if (areas.empty()) {
+        if (!current->floors.empty())
+            AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(floors),L"Map floor");
+        else DestroyMenu(floors);
+        const auto& areas = current->areas;
+        for (size_t start=0; start<areas.size();) {
+            size_t end=start+1;
+            while (end<areas.size() && areas[end].group==areas[start].group) ++end;
+            auto title = areas[start].group.empty() ? L"Go to area" : menu_name(areas[start].group);
+            HMENU maps = CreatePopupMenu();
+            for (size_t i=start; i<end;) {
+                const size_t limit = std::min(i+24,end);
+                HMENU page = maps;
+                if (end-start>24) {
+                    page = CreatePopupMenu();
+                    const auto first = menu_name(areas[i].name).substr(0,15);
+                    const auto last = menu_name(areas[limit-1].name).substr(0,15);
+                    auto range = first==last ? menu_name(areas[i].name) : first+L" ... "+last;
+                    AppendMenuW(maps,MF_POPUP,reinterpret_cast<UINT_PTR>(page),range.c_str());
+                }
+                for (; i<limit; ++i)
+                    AppendMenuW(page,areas[i].id==current->selection.map ? MF_CHECKED : MF_STRING,
+                                jump+i,menu_name(areas[i].name).c_str());
+            }
+            AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(maps),title.c_str());
+            start=end;
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        if (current->marks.empty()) {
             AppendMenuW(menu, MF_GRAYED, 0, L"Generate map_overlays.json to enable overlays");
         } else {
-            std::sort(areas.begin(), areas.end(), [](auto& a, auto& b) { return a.first < b.first; });
-            HMENU maps = CreatePopupMenu();
-            for (size_t i=0; i<areas.size(); ++i)
-                AppendMenuW(maps, i && i%25 == 0 ? MF_MENUBARBREAK : MF_STRING,
-                            jump+i, areas[i].first.c_str());
-            AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(maps), L"Go to area");
             for (unsigned i=0; i<extract::map_layers.size(); ++i) {
                 const auto layer = extract::MapLayer(i);
                 if (continent == extract::World::Tyria && layer == extract::MapLayer::Objectives) continue;
@@ -175,8 +230,13 @@ void choose_pimg_layer(HWND hwnd) {
         open_world_map(hwnd, choice == ID_TOOLS_MISTS);
         return;
     }
-    if (choice >= jump && choice-jump < areas.size()) {
-        focus_area(*areas[choice-jump].second);
+    if (current!=gfx::current_atlas()) return;
+    if (choice >= floor_id && choice-floor_id < current->floors.size()) {
+        select_map(hwnd,{current->selection.map,current->floors[choice-floor_id]},true);
+        return;
+    }
+    if (choice >= jump && choice-jump < current->areas.size()) {
+        select_map(hwnd,{current->areas[choice-jump].id,{}},false);
         return;
     }
     if (choice >= toggle && choice-toggle < extract::map_layers.size()) {

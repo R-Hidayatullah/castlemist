@@ -15,12 +15,13 @@ function openWorldMap(id) {
     world.value = String(id);
     const panel = node('div');
     let controller;
-    world.onchange = () => {
+    function load(selection = {}) {
         controller?.abort();
         controller = new AbortController();
         panel.replaceChildren();
-        pimgPreview(panel, Number(world.value), controller.signal, true);
-    };
+        pimgPreview(panel, Number(world.value), controller.signal, true, selection, load);
+    }
+    world.onchange = () => load();
     header.append(node('strong', 'World maps'), world, close);
     dialog.append(header, panel);
     dialog.onclose = () => { controller.abort(); dialog.remove(); };
@@ -31,8 +32,10 @@ function openWorldMap(id) {
 }
 
 // Keep the canvas viewport-sized, even at full continent resolution.
-async function pimgPreview(panel, id, signal, world = false) {
+async function pimgPreview(panel, id, signal, world = false, selection = {}, load) {
     const route = world ? 'api/world' : 'api/pimg';
+    const query = '?id=' + id + (selection.map ? '&map=' + selection.map : '') +
+        (selection.floor == null ? '' : '&floor=' + selection.floor);
     const host = node('div');
     const section = node('section', 'Reading page table…', 'model-preview pimg-preview');
     host.append(section);
@@ -40,9 +43,16 @@ async function pimgPreview(panel, id, signal, world = false) {
     panel.append(host);
     let info;
     try {
-        info = await (await request(route + '?id=' + id, signal)).json();
+        info = await (await request(route + query, signal)).json();
     } catch (error) {
-        if (!signal.aborted) section.textContent = error.message;
+        if (!signal.aborted) {
+            section.textContent = error.message;
+            if (world) {
+                const back = node('button', 'Return to world map', 'btn');
+                back.onclick = () => load();
+                section.append(back);
+            }
+        }
         return;
     }
     if (signal.aborted) return;
@@ -63,7 +73,7 @@ async function pimgPreview(panel, id, signal, world = false) {
     const cache = new Map();
     const pointers = new Map();
     let view = views[0], zoom = 1, cx = view.w / 2, cy = view.h / 2;
-    let layers = overlay?.defaults, hover, frame, loading, bytes = 0, failed = false;
+    let layers = selection.layers ?? overlay?.defaults, hover, frame, loading, bytes = 0, failed = false;
     const budget = 64 * 1024 * 1024;
 
     function redraw() {
@@ -85,6 +95,7 @@ async function pimgPreview(panel, id, signal, world = false) {
         return b;
     }
     function reset() {
+        if (selection.map) return load({layers});
         zoom = 1;
         cx = view.w / 2;
         cy = view.h / 2;
@@ -104,21 +115,37 @@ async function pimgPreview(panel, id, signal, world = false) {
     const viewPicker = picker('PIMG layer', views.map(v => v.name + ' · ' + v.w + ' × ' + v.h));
     const channels = picker('Channels', ['RGB', 'Composite', 'Alpha', 'Red', 'Green', 'Blue']);
     channels.onchange = () => { discard(); redraw(); };
-    const maps = overlay?.marks.filter(m => overlay.styles[m.kind].kind === 'map' && m.bounds.length === 2)
-        .sort((a, b) => a.name.localeCompare(b.name)) || [];
     viewPicker.hidden = channels.hidden = world;
-    const jump = picker('Go to area', [id === 2 ? 'All Mists' : 'All Tyria', ...maps.map(m => m.name)]);
-    jump.onchange = () => {
-        const map = maps[Number(jump.value) - 1];
-        if (!map) return reset();
-        const [[x0, y0], [x1, y1]] = map.bounds;
-        cx = (x0 + x1) / (2 * view.units) - view.ox;
-        cy = (y0 + y1) / (2 * view.units) - view.oy;
-        zoom = Math.min(1024, .92 * view.units / fit() *
-            Math.min(canvas.clientWidth / (x1 - x0), canvas.clientHeight / (y1 - y0)));
-        hover = null;
-        redraw();
-    };
+    const jump = picker('Go to area', [id === 2 ? 'All Mists' : 'All Tyria']);
+    const floor = picker('Map floor', []);
+    if (world) {
+        const groups = new Map();
+        for (const area of overlay.areas) {
+            const label = area.group || 'Open world';
+            if (!groups.has(label)) {
+                const group = node('optgroup');
+                group.label = label;
+                jump.append(group);
+                groups.set(label, group);
+            }
+            groups.get(label).append(new Option(area.name, area.id));
+        }
+        jump.value = String(selection.map || 0);
+        jump.onchange = () => load({map: Number(jump.value), layers});
+        for (const f of overlay.floors) floor.add(new Option(f.name, f.number));
+        floor.value = String(overlay.floor);
+        floor.disabled = overlay.floors.length < 2;
+        floor.onchange = () => load({map: selection.map, floor: Number(floor.value), layers,
+            position: {x: cx * view.units, y: cy * view.units, zoom}});
+    }
+    let focus = selection.map && overlay.marks.find(m => m.map === selection.map &&
+        overlay.styles[m.kind].kind === 'map' && m.bounds.length === 2);
+    if (selection.position) {
+        cx = selection.position.x / view.units;
+        cy = selection.position.y / view.units;
+        zoom = selection.position.zoom;
+        focus = null;
+    }
     const filters = node('details');
     filters.append(node('summary', 'Map overlays'));
     for (const [i, label] of (overlay?.layers || []).entries()) {
@@ -137,7 +164,8 @@ async function pimgPreview(panel, id, signal, world = false) {
     }
     options.append(filters);
     function showOptions() {
-        jump.hidden = filters.hidden = !view.units || !maps.length;
+        jump.hidden = floor.hidden = !world || !overlay.areas.length;
+        filters.hidden = !world || !overlay.marks.length;
         note.hidden = !world;
     }
     showOptions();
@@ -190,7 +218,7 @@ async function pimgPreview(panel, id, signal, world = false) {
     }, {once: true});
 
     async function loadIcons() {
-        const data = await (await request(route + '/icons?id=' + id, signal)).arrayBuffer();
+        const data = await (await request(route + '/icons' + query, signal)).arrayBuffer();
         const reader = new DataView(data);
         for (let pos = 0; pos < data.byteLength;) {
             const file = reader.getUint32(pos, true);
@@ -271,7 +299,7 @@ async function pimgPreview(panel, id, signal, world = false) {
     // after each batch instead of queuing a whole continent on first paint.
     async function fetchTiles(indices, edge, mode) {
         const batch = loading = new AbortController();
-        const url = route + '/tiles?id=' + id + '&view=' + views.indexOf(view) +
+        const url = route + '/tiles' + query + '&view=' + views.indexOf(view) +
             '&size=' + edge + '&pages=' + indices.join(',');
         try {
             const data = await (await request(url, batch.signal)).arrayBuffer();
@@ -314,6 +342,13 @@ async function pimgPreview(panel, id, signal, world = false) {
         frame = 0;
         const w = canvas.clientWidth, h = canvas.clientHeight;
         if (!w || !h) return;
+        if (focus) {
+            const [[x0, y0], [x1, y1]] = focus.bounds;
+            cx = (x0 + x1) / (2 * view.units);
+            cy = (y0 + y1) / (2 * view.units);
+            zoom = Math.min(1024, .92 * view.units / fit() * Math.min(w / (x1 - x0), h / (y1 - y0)));
+            focus = null;
+        }
         const ratio = Math.min(2, devicePixelRatio);
         if (canvas.width !== Math.round(w * ratio)) canvas.width = Math.round(w * ratio);
         if (canvas.height !== Math.round(h * ratio)) canvas.height = Math.round(h * ratio);

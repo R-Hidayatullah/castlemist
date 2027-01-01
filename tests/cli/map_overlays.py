@@ -29,17 +29,21 @@ with tempfile.TemporaryDirectory() as folder:
     mists = floor({"38": dict(area, id=38, name="Eternal Battlegrounds", tasks={})})
     mists["texture_dims"] = [16384, 16384]
     castle = dict(name="Castle", map_id=38, coord=[125, 155, -1], label_coord=[100, 100], marker="https://example.org/102608.png")
-    replies = samples + [mists, [castle, dict(castle, map_id=1102)]]
+    area["mastery_points"] = [dict(id=99, coord=[117, 123])]
+    replies = samples + [mists, [castle, dict(castle, map_id=1102)], [10], [dict(id=10, name="Story")]]
     with patch.object(gw2_api, "fetch", side_effect=replies) as fetch:
         gw2_api.download_overlays(Path(folder), "de")
         assert [call.args for call in fetch.call_args_list] == [
             ("continents/1/floors/1", "de"), ("continents/1/floors/49", "de"),
-            ("continents/2/floors/1", "de"), ("wvw/objectives", "de", ["all"])]
+            ("continents/2/floors/1", "de"), ("wvw/objectives", "de", ["all"]),
+            ("maps", "de"), ("maps", "de", [10])]
     data = json.loads((Path(folder) / "map_overlays.json").read_text(encoding="utf-8"))
     assert data["size"] == [81920, 114688]
     assert data["mists"]["size"] == [16384, 16384]
     assert [m for m in data["mists"]["marks"] if m["kind"] == "objective"] == [
-        dict(kind="objective", name="Castle", coord=[125, 155], icon=102608)]
+        dict(kind="objective", name="Castle", coord=[125, 155], icon=102608, map=38)]
+    assert data["names"] == {"10": "Story"}
+    assert [m["point"] for m in data["marks"] if m["kind"] == "mastery"] == [99]
     marks = data["marks"]
     assert [m["coord"] for m in marks if m["kind"] == "region"] == [[20, 30]]
     assert [m["coord"] for m in marks if m["kind"] == "map"] == [[160, 160], [49.5, 49.5]]

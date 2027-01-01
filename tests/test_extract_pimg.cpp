@@ -134,6 +134,22 @@ CM_TEST(pimg, world_map_keeps_current_footprints_only) {
     auto b=tx.page(detail,detail.pages[1],layout.background_span);
     CHECK_EQ(a.y0,b.y1);
 }
+CM_TEST(pimg, raw_detail_clips_inside_coarse_pages_and_rebases_bounds) {
+    PimgView detail;
+    detail.tileW=detail.tileH=512;
+    detail.pages={{0,0,100},{2,1,101},{3,1,102}};
+    MapMark map;
+    map.kind=MapKind::Map;
+    map.bounds={{40960,24576},{53248,28672}};
+    clip_detail(detail,32,{&map,1});
+    CHECK_EQ(detail.pages.size(),size_t(2));
+    CHECK_EQ(detail.width(),1024u);
+    CHECK_EQ(detail.minX,2u);
+    CHECK_EQ(detail.minY,1u);
+    CHECK_EQ(detail.pages[0].fileId,101u);
+    CHECK((detail.clips[0][0]==MapClip{.5f,.5f,1,.75f}));
+    CHECK((detail.clips[1][0]==MapClip{0,.5f,.25f,.75f}));
+}
 CM_TEST(pimg, world_blending_preserves_shared_edges_and_rgb) {
     PimgPixels pixels{8,1,std::vector<uint8_t>(8*4,41)};
     MapMark a,b;
@@ -180,6 +196,12 @@ CM_TEST(pimg, mists_coordinates_and_zoom_bands) {
     CHECK(!(default_layers & layer_bit(MapLayer::Coverage)));
 }
 CM_TEST(pimg, overlay_geometry_and_invalid_inputs) {
+    auto points=parse_map_overlay(R"({"size":[81920,114688],"marks":[
+        {"kind":"mastery","map":1043,"point":231,"coord":[34500,34000]}]})");
+    CHECK_EQ(points.size(),size_t(1));
+    CHECK_EQ(points[0].map_id,1043u);
+    CHECK_EQ(points[0].point_id,231u);
+    CHECK_EQ(points[0].icon_file(),0u);
     auto marks=parse_map_overlay(R"({"size":[81920,114688],"marks":[
         {"kind":"heart","name":"Help out","level":4,"coord":[3,4],"bounds":[[0,0],[4,2],[2,8]]},
         {"kind":"waypoint","name":"Travel","coord":[3,7]},

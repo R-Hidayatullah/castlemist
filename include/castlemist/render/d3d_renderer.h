@@ -37,6 +37,7 @@ void clear_texture();
 void set_pimg(Gw2Dat& dat,const castlemist::extract::PimgView& view);
 void set_world_map(Gw2Dat& dat, extract::WorldMap&& world);
 extract::World current_world();
+const extract::WorldMap* current_atlas();
 bool pimg_active();
 std::wstring pimg_status();
 unsigned pimg_map_units();

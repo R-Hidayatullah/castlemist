@@ -21,6 +21,7 @@
 #include "castlemist/native/cmp_decompress_method0.hpp"
 
 #include "castlemist/extract/entry_extractor.h"
+#include "castlemist/extract/map_overlay.h"
 #include "castlemist/extract/homestead_preview.h"
 #include "castlemist/extract/composite.h"
 #include "castlemist/db/index_db.h"
@@ -109,6 +110,43 @@ ExtractedEntry extract_base(uint32_t base_id) {
 }
 
 } // namespace
+
+CM_TEST(dat, world_map_floors_and_instance_placements) {
+    using namespace castlemist::extract;
+    auto& dat=shared_dat();
+    if (!get_by_base_id(dat,100139) || !get_by_base_id(dat,100267)) SKIP("Tyria fixtures unavailable");
+    auto cliffs=load_world(dat,World::Tyria,{922,{}});
+    CHECK_EQ(cliffs.floor,1);
+    CHECK_EQ(cliffs.levels.size(),size_t(4));
+    CHECK_EQ(cliffs.levels.back().units,1u);
+    const auto& cells=cliffs.image.views.back().pages;
+    for (unsigned y=75; y<=78; ++y) for (unsigned x=107; x<=110; ++x) {
+        CHECK(std::any_of(cells.begin()+cliffs.levels.back().background_count,cells.end(),
+            [&](const auto& cell){ return cell.x==x && cell.y==y && cell.fileId; }));
+    }
+    CHECK(load_world(dat,World::Tyria,{922,0}).levels.empty());
+    auto basin=load_world(dat,World::Tyria,{1043,{}});
+    CHECK_EQ(basin.floor,1);
+    for (int n : {0,1,2}) CHECK(std::find(basin.floors.begin(),basin.floors.end(),n)!=basin.floors.end());
+    auto underground=load_world(dat,World::Tyria,{1043,0});
+    CHECK_EQ(underground.floor,0);
+    CHECK_EQ(underground.levels.size(),size_t(4));
+    for (unsigned id : {75,1062,496,872}) {
+        auto map=load_world(dat,id==872 ? World::Mists : World::Tyria,{id,{}});
+        CHECK(!map.levels.empty());
+        CHECK(!map.levels.back().clips.empty());
+        CHECK(std::any_of(map.marks.begin(),map.marks.end(),
+            [&](const auto& m){ return m.kind==MapKind::Map && m.map_id==id; }));
+    }
+    auto entry=extract_entry_tiled(dat,get_by_base_id(dat,100267)-1);
+    CHECK(entry.pimg && !entry.pimg->views.empty());
+    auto view=entry.pimg->views.front();
+    prepare_map_preview(dat,view);
+    CHECK_EQ(view.pages.size(),view.clips.size());
+    CHECK(!view.pages.empty());
+    CHECK(std::none_of(view.pages.begin(),view.pages.end(),
+                       [](auto p){return p.x==0 && p.y==0;}));
+}
 
 CM_TEST(dat, standalone_collision_and_shadow_previews) {
     const auto is = [](const ExtractedEntry& e, const char* tag) {

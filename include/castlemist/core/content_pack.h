@@ -60,6 +60,25 @@ struct ExplorerCatalog {
     unsigned missing_packs = 0;
 };
 
+// The floor number is signed and local to a continent. Several maps may
+// share the same rectangle and even the same paged artwork.
+struct MapPlacement {
+    uint32_t id, flags, type;
+    int default_floor;
+    std::array<float, 4> rect;
+};
+struct MapFloor {
+    uint32_t width, height;
+    int number;
+    std::array<uint32_t, 5> detail; // 32, 8, 4, 2, 1 continent units per pixel
+    std::vector<MapPlacement> maps;
+};
+struct MapCatalog {
+    std::vector<MapFloor> floors;
+    std::vector<std::pair<uint32_t, uint32_t>> insights; // public point ID, icon file
+};
+MapCatalog read_map_catalog(const std::function<std::vector<uint8_t>(uint32_t)>& load);
+
 // Reads one pack at a time. The callback takes a stable cntc file ID.
 ExplorerCatalog read_explorer_catalog(const std::function<std::vector<uint8_t>(uint32_t)>& load);
 

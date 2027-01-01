@@ -6,6 +6,7 @@
 /// anything, so every real format must get a chance before it.
 
 #include "internal.h"
+#include "castlemist/extract/map_overlay.h"
 
 #include <algorithm>
 #include <cstring>
@@ -35,7 +36,8 @@ namespace castlemist::extract {
 // `raw_bytes` was read off disk -- this is what makes it safe to run on a
 // background thread. `dat_path` is used to resolve model textures.
 ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t extra_bytes,
-                                    const std::string& dat_path, bool already_plain, uint32_t base_id, bool tiled_pimg, bool defer_map_models) {
+                                    const std::string& dat_path, bool already_plain, uint32_t base_id,
+                                    bool tiled_pimg, bool defer_map_models, const MftData* source_entry) {
     ExtractedEntry result;
     result.compressed = raw_bytes;
 
@@ -290,7 +292,10 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t ext
     if (castlemist::core::is_packfile(result.decompressed, "PIMG")) {
         auto atlas = std::make_shared<PimgImage>();
         if (parse_pimg(result.decompressed, *atlas) && !dat_path.empty()) {
-            const auto& view=atlas->views.front();
+            const auto source = source_entry && source_entry->original_index<UINT32_MAX
+                              ? uint32_t(source_entry->original_index)+1 : base_id;
+            for (auto& v : atlas->views) v.source_base = source;
+            auto& view=atlas->views.front();
             if (tiled_pimg) {
                 result.preview_width=view.width(); result.preview_height=view.height();
                 result.preview_format_label="PIMG tiled preview";
@@ -298,6 +303,7 @@ ExtractedEntry decompress_raw_entry(std::vector<uint8_t> raw_bytes, uint16_t ext
             } else {
                 Gw2Dat dat;
                 try { load_dat_file(dat, dat_path); } catch (const std::exception&) {}
+                prepare_map_preview(dat, view);
                 composite_pimg(view, dat, result);
             }
             result.kind=PreviewKind::Image;
@@ -375,12 +381,9 @@ ExtractedEntry extract_entry(Gw2Dat& data_gw2, uint32_t mft_index) {
 
 ExtractedEntry extract_entry(const std::string& file_path, const MftData& entry) {
     std::vector<uint8_t> raw = read_entry_bytes(file_path, entry);
-    // No mft_index is available on this overload's signature -- the caller
-    // (preview.cpp's background-extract thread) knows it but doesn't thread it
-    // through MftData itself, so this path can't offer the DB-first lookup and
-    // always uses the sniffer fallback. See the Gw2Dat& overload above, and
-    // extract_entry_indexed() below, for the DB-aware path.
-    return decompress_raw_entry(std::move(raw), entry.extra_bytes(), file_path);
+    // Retain the archive identity for PIMG registration, while keeping this
+    // overload independent of the UI's active index database.
+    return decompress_raw_entry(std::move(raw),entry.extra_bytes(),file_path,false,0,false,false,&entry);
 }
 
 ExtractedEntry extract_entry_indexed(const std::string& file_path, const MftData& entry, uint32_t mft_index) {

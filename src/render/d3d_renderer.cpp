@@ -70,7 +70,7 @@ cbuffer ViewParams : register(b0) {
     float2 offset;
     float rotation;
     float alphaMode;   // 0 RGB, 1 composite, 2 A, 3 R, 4 G, 5 B
-    float tileMode; // 0 image, 1 texture page, 2 background, 3 solid page, 4 sky chart, 5 clipped map
+    float tileMode; // 0 image, 1 texture page, 2 background, 3 solid page, 4 sky chart, 5 clipped map, 6 clipped RGB/channels
     float _pad;
     float4 background; // RGB plus a checkerboard flag
     float4 solidColor;
@@ -81,7 +81,7 @@ struct VSOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 VSOut VSMain(uint id : SV_VertexID) {
     float2 pos[4] = { float2(-1,-1), float2(-1,1), float2(1,-1), float2(1,1) };
     VSOut o;
-    o.pos = float4((tileMode == 1.0 || tileMode == 3.0 || tileMode == 5.0) ? pos[id]*imageScale+offset : pos[id], 0.0, 1.0);
+    o.pos = float4((tileMode == 1.0 || tileMode == 3.0 || tileMode >= 5.0) ? pos[id]*imageScale+offset : pos[id], 0.0, 1.0);
     float2 p = tileMode > 0.5 ? pos[id] * float2(0.5, -0.5)
                               : (pos[id] - offset) * float2(0.5, -0.5) / imageScale;
     float s = sin(rotation), c = cos(rotation);
@@ -101,7 +101,7 @@ float4 PSMain(VSOut input) : SV_TARGET {
     if (tileMode == 2.0) return float4(bg, 1.0);
     // Clip in unrotated page coordinates. Leave the painted atlas visible
     // outside the current map, even for a partially occupied edge tile.
-    if (tileMode == 5.0 && (any(input.uv < solidColor.xy) || any(input.uv >= solidColor.zw))) discard;
+    if (tileMode >= 5.0 && (any(input.uv < solidColor.xy) || any(input.uv >= solidColor.zw))) discard;
     if (any(input.uv < 0.0) || any(input.uv > 1.0))
         return float4(bg, 1.0);
     float4 texel = tileMode == 4.0 ? float4(5.0/255, 10.0/255, 24.0/255, 1.0)
@@ -276,7 +276,7 @@ void render_pimg() {
     const bool world = !atlas.levels.empty();
     size_t level = 0;
     if (world) {
-        const auto [w, h] = extract::world_size(atlas.world);
+        const auto [w, h] = atlas.size;
         auto tx = detail::PimgTransform(w,h,g_client_width,g_client_height,g_zoom,g_pan_x,g_pan_y,g_rotation_quarters);
         level = atlas.level(tx.scale);
         state.overlay.units = atlas.levels[level].units;
@@ -323,7 +323,7 @@ void render_pimg() {
             const auto l = r.id % atlas.levels.size(), i = r.id / atlas.levels.size();
             if (i >= atlas.levels[l].background_count)
                 extract::blend_map_edge(r.pixels, atlas.image.views[l].pages[i], atlas.levels[l].units,
-                                        extract::map_overlay(atlas.world));
+                                        atlas.marks);
         }
         auto srv=page_srv(r.pixels.width,r.pixels.height,r.pixels.rgba.data());
         if(!srv) { c.failed=true; continue; }
@@ -347,6 +347,8 @@ void render_pimg() {
             if (backgrounds && v.index>=backgrounds) {
                 for (const auto& clip : layout.clips[v.index-backgrounds])
                     draw_page(v.rect,srv,5,0,&clip);
+            } else if (!view.clips.empty()) {
+                for (const auto& clip : view.clips[v.index]) draw_page(v.rect,srv,6,0,&clip);
             } else draw_page(v.rect,srv,1);
         };
         if(pg.is_solid()) {
@@ -657,11 +659,16 @@ void pimg_hover(int x, int y) {
 void set_pimg(Gw2Dat& dat, const extract::PimgView& view) {
     extract::WorldMap raw;
     raw.image.views.push_back(view);
+    extract::prepare_map_preview(dat, raw.image.views.back());
     set_world_map(dat, std::move(raw));
 }
 
 extract::World current_world() {
     return g_pimg ? g_pimg->atlas.world : extract::World::Tyria;
+}
+
+const extract::WorldMap* current_atlas() {
+    return g_pimg && !g_pimg->atlas.levels.empty() ? &g_pimg->atlas : nullptr;
 }
 
 void set_world_map(Gw2Dat& dat, extract::WorldMap&& world) {

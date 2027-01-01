@@ -60,6 +60,43 @@ std::vector<uint8_t> make_packfile(const char* container, bool wide64,
 
 } // namespace
 
+CM_TEST(packfile, mastery_uses_point_id_and_cross_pack_region_icon) {
+    namespace f = npc_fixture;
+    constexpr unsigned data=224;
+    auto object = [](unsigned type) {
+        f::Blob b(data+160);
+        f::arr(b,4+3*12,1,160,8);
+        f::le(b,160,type);
+        f::le(b,data+16,type);
+        f::arr(b,4+10*12,160,data,8);
+        return b;
+    };
+    auto root=object(76), region=object(74);
+    f::arr(root,4+2*12,1,136,8);
+    f::ptr(root,136,144,8); f::ref(root,144,5678);
+    f::le(root,data+40,91234);
+    f::arr(root,4+5*12,1,180,8);
+    f::le(root,180,48); f::le(root,184,1); // region at offset zero, second pack
+    f::le(region,data+40,555); // previously unknown expansion
+    f::arr(region,4+6*12,1,180,8); f::le(region,180,64);
+    auto read = [&] {
+        return read_map_catalog([&](uint32_t file) {
+            if (file==content_root_file_id) return f::pack("cntc","Main",3,8,root);
+            if (file==content_root_file_id+1) return f::pack("cntc","Main",3,8,region);
+            return f::Blob{};
+        });
+    };
+    auto catalog=read();
+    CHECK_EQ(catalog.insights.size(),size_t(1));
+    CHECK_EQ(catalog.insights.front().first,91234u);
+    CHECK_EQ(catalog.insights.front().second,5678u);
+    f::le(region,180,72); // an integer at +64 is not sufficient
+    CHECK(read().insights.empty());
+    f::le(region,180,64);
+    f::le(root,180,56); // require the point's region fixup
+    CHECK(read().insights.empty());
+}
+
 CM_TEST(packfile, explorer_follows_typed_fixups_and_preserves_unresolved_collectibles) {
     namespace f = npc_fixture;
     constexpr uint32_t data = 440;

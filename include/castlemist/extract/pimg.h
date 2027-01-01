@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <map>
@@ -11,6 +12,8 @@
 #include "castlemist/native/gw2dat.h"
 
 namespace castlemist::extract {
+
+using MapClip = std::array<float, 4>; // left, top, right, bottom in local tile UV
 
 struct PimgPage {
     uint32_t x = 0, y = 0, fileId = 0, flags = 0;
@@ -25,6 +28,8 @@ struct PimgView {
     uint32_t rawFormat = 0, strippedFormat = 0, diskFormat = 0;
     std::string label;
     std::vector<PimgPage> pages;
+    uint32_t source_base = 0;
+    std::vector<std::vector<MapClip>> clips; // only for registered world detail previews
     uint32_t width() const { return (maxX - minX + 1) * tileW; }
     uint32_t height() const { return (maxY - minY + 1) * tileH; }
 };

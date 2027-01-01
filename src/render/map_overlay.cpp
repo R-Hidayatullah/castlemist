@@ -53,7 +53,7 @@ void MapOverlay::draw(IDXGISwapChain* swapchain, const PimgView& view, const Pim
                       const WorldMap& atlas) {
     hint.clear();
     if (!units || !layers) return;
-    const auto& marks = map_overlay(atlas.world);
+    const auto& marks = atlas.marks;
     if (marks.empty()) {
         hint = L"Run tools/gw2_api.py --map-overlays and restart to load map data.";
         return;

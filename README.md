@@ -201,21 +201,26 @@ Choose **Tyria** or **The Mists**. Both use the open archive for artwork.
 The map switches between four resolutions as you zoom. The region overview
 gives way to map names and levels, then markers and close-up sector names.
 
-On desktop, open the **Layers...** menu, then **Go to area**. On the web,
-use the area picker. Try **Queensdale**, **Seitung Province** or **Eternal
-Battlegrounds**. Pan by dragging and zoom with the wheel or a pinch.
+On desktop, open **Layers...** and choose **Go to area** or an instance
+category. On the web, use the grouped area picker. Choose **Map floor**
+to switch levels without changing the camera. Try **Auric Basin** for
+ground, underground and upper levels. Dungeons, raids and story missions
+are listed under Tyria. Look in The Mists for fractals. Map IDs distinguish
+instances with the same name. Reselect the continent to leave an instance.
+Pan by dragging and zoom with the wheel or a pinch.
 Point at a marker or tap it on the web to see its name. A heart shows its
 published task area when available. Turn on **All heart areas** to keep
 them visible. **Sector borders** and **WvW objectives** are separate
 controls. These maps show static geography without character progress or
 live WvW ownership.
 
-Selecting a PIMG file directly always shows the stored layers and channels.
-Repeated terrain and empty spaces in files such as `file:96106` are part of
-the stored image.
+Direct PIMG previews keep the channel controls. For known Tyria detail
+images they clip away obsolete placements using the archive's floor bounds.
+The extracted file still contains the original page table.
 
-For a build with no map data, or an older Tyria-only snapshot, refresh
-the local data from the project root. The public API needs no account key.
+After a game update adds new mastery insights or map names, refresh the
+local data from the project root. The public API needs no account key.
+The viewer reads each insight's region and colored icon from `Gw2.dat`.
 
 ```powershell
 python tools/gw2_api.py --map-overlays

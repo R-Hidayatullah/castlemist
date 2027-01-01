@@ -10,7 +10,8 @@ std::string composite_pimg(const PimgView& a,Gw2Dat& dat,ExtractedEntry& result)
     const uint32_t w=std::max(1u,uint32_t(fullW*scale)),h=std::max(1u,uint32_t(fullH*scale));
     result.preview_pixels.assign(size_t(w)*h*4,0);
     const uint32_t cols=a.maxX-a.minX+1,rows=a.maxY-a.minY+1;
-    for (const auto& pg:a.pages) {
+    for (size_t index=0; index<a.pages.size(); ++index) {
+        const auto& pg=a.pages[index];
         uint32_t x0=uint32_t(uint64_t(pg.x-a.minX)*w/cols),x1=uint32_t(uint64_t(pg.x-a.minX+1)*w/cols);
         uint32_t y0=uint32_t(uint64_t(pg.y-a.minY)*h/rows),y1=uint32_t(uint64_t(pg.y-a.minY+1)*h/rows);
         if (x0==x1 || y0==y1) continue;
@@ -27,9 +28,16 @@ std::string composite_pimg(const PimgView& a,Gw2Dat& dat,ExtractedEntry& result)
                 for(size_t p=0;p<tile.rgba.size();p+=4)
                     for(int k=0;k<4;++k) tile.rgba[p+k]=uint8_t(pg.rgba>>(8*k));
             }
-            for(uint32_t y=y0;y<y1;++y)
-                std::memcpy(result.preview_pixels.data()+(size_t(y)*w+x0)*4,
-                            tile.rgba.data()+size_t(y-y0)*tile.width*4,size_t(tile.width)*4);
+            auto copy = [&](const MapClip& r) {
+                auto x = [&](float u) { return uint32_t(u*tile.width+.5f); };
+                auto y = [&](float v) { return uint32_t(v*tile.height+.5f); };
+                for (auto row=y(r[1]); row<y(r[3]); ++row)
+                    std::memcpy(result.preview_pixels.data()+(size_t(y0+row)*w+x0+x(r[0]))*4,
+                                tile.rgba.data()+(size_t(row)*tile.width+x(r[0]))*4,
+                                (x(r[2])-x(r[0]))*4);
+            };
+            if (a.clips.empty()) copy({0,0,1,1});
+            else for (const auto& r : a.clips[index]) copy(r);
         } catch (const std::exception&) { continue; }
     }
     result.preview_dxgi_format=DXGI_FORMAT_R8G8B8A8_UNORM;

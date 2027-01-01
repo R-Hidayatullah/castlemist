@@ -2,6 +2,7 @@
 #include "castlemist/core/packfile.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <unordered_map>
 
@@ -46,7 +47,7 @@ ContentFields content_fields(uint32_t type) {
     case 67:  return {"Species",                    404,    0, 240};
     case 68:  return {"Story",                       44,    0,   0};
     case 73:  return {"Title",                       44,    0,   0};
-    case 74:  return {"Mastery Region",              44,    0,   0};
+    case 74:  return {"Mastery Region",              44,   64,   0};
     case 75:  return {"Mastery",                     80,    0,   0};
     case 77:  return {"Trait",                      100,   80,   0};
     case 81:  return {"WvW Ability",                 56,   48,   0};
@@ -215,26 +216,17 @@ ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strin
     return pack;
 }
 
+namespace {
+using Key = uint64_t;
 // In PF64 cntc, a reference is an offset into the target pack's data array.
 // External fixups carry the target pack ordinal, local fixups stay in this
 // pack. File slots, public IDs and offsets can all have the same value.
-ExplorerCatalog read_explorer_catalog(const std::function<std::vector<uint8_t>(uint32_t)>& load) {
+template<class Filter, class Visit>
+unsigned visit_content(const std::function<std::vector<uint8_t>(uint32_t)>& load,
+                       Filter wanted, Visit visit) {
     constexpr unsigned packCount = 32;
-    using Key = uint64_t;
     auto key = [](uint32_t pack, uint32_t offset) { return (Key(pack) << 32) | offset; };
-    struct Node {
-        uint32_t type, id, name = 0, model = 0;
-        Key target = UINT64_MAX;
-    };
-    struct Pending {
-        ExplorerItem item;
-        Key owner, itemName;
-        std::vector<Key> previews;
-    };
-    ExplorerCatalog result;
-    std::unordered_map<Key,Node> nodes;
-    std::unordered_map<Key,std::vector<Key>> groups;
-    std::vector<Pending> pending;
+    unsigned missing = 0;
     std::vector<uint32_t> files;
     for (unsigned pack = 0; pack < packCount; ++pack) {
         auto bytes = load(content_root_file_id + pack);
@@ -243,7 +235,7 @@ ExplorerCatalog read_explorer_catalog(const std::function<std::vector<uint8_t>(u
         if (!m.root || (!pack && !m.files(files)) || !m.array(3,16,index) ||
             !m.array(4,4,local) || !m.array(5,8,external) ||
             !m.array(6,4,slots) || !m.array(10,1,data)) {
-            ++result.missing_packs;
+            ++missing;
             continue;
         }
         const auto& r = m.r;
@@ -266,8 +258,7 @@ ExplorerCatalog read_explorer_catalog(const std::function<std::vector<uint8_t>(u
         std::sort(fixes.begin(),fixes.end());
         for (size_t i=0; i<objects.size(); ++i) {
             auto [start,type] = objects[i];
-            if (type!=35 && type!=48 && type!=67 && type!=183 && type!=298 && type!=302 && type!=410)
-                continue;
+            if (!wanted(type)) continue;
             const auto end = i+1 < objects.size() ? objects[i+1].first : data.count;
             if (end > data.count || end <= start || end-start < 44) continue;
             const auto size = end-start;
@@ -284,7 +275,7 @@ ExplorerCatalog read_explorer_catalog(const std::function<std::vector<uint8_t>(u
             auto list = [&](uint32_t off) {
                 std::vector<Key> links;
                 const auto pos = field(off), count = field(off+8);
-                if (!count || count>256 || pos<start || pos>end || count>(end-pos)/8 ||
+                if (!count || count>4096 || pos<start || pos>end || count>(end-pos)/8 ||
                     ref(off)!=key(pack,pos)) return links;
                 for (uint32_t j=0; j<count; ++j) links.push_back(ref(pos-start+8*j));
                 return links;
@@ -295,30 +286,121 @@ ExplorerCatalog read_explorer_catalog(const std::function<std::vector<uint8_t>(u
                        std::binary_search(fixes.begin(),fixes.end(),start+off) ? files[slot] : 0u;
             };
             const auto owner = key(pack,start);
-            const auto fields = content_fields(type);
-            auto& node = nodes[owner] = Node{type,field(40)};
-            if (fields.name) node.name = field(fields.name);
-            node.model = file(fields.model);
-            if (type==183 && field(40)==1) groups[owner] = list(96);
-            if (type==298) node.target = ref(160);
-            if (type!=48 && type!=302 && type!=410) continue;
-            if (!node.id) continue;
-            auto& row = pending.emplace_back();
-            row.owner = owner;
-            auto& item = row.item;
-            item.type = type;
-            item.id = node.id;
-            item.name_text_id = node.name;
-            item.icon = file(fields.icon);
-            if (type==410) {
-                item.family = field(72);
-                row.previews = list(112);
-            } else {
-                node.target = ref(48);
-                if (type==48) row.itemName = ref(72);
-            }
+            visit(type, owner, field, ref, list, file);
         }
     }
+    return missing;
+}
+} // namespace
+
+MapCatalog read_map_catalog(const std::function<std::vector<uint8_t>(uint32_t)>& load) {
+    MapCatalog catalog;
+    std::unordered_map<Key,uint32_t> icons;
+    std::vector<std::pair<uint32_t,Key>> points;
+    std::unordered_map<Key,MapPlacement> maps;
+    std::unordered_map<Key,MapFloor> floors;
+    std::unordered_map<Key,Key> labels;
+    struct Group { Key target; std::vector<Key> members; };
+    struct Bounds { Key label; std::array<float,4> rect; };
+    std::vector<Group> layers;
+    std::unordered_map<Key,std::vector<Key>> regions;
+    std::unordered_map<Key,Bounds> bounds;
+    visit_content(load, [](unsigned t) {
+        return t==45 || t==74 || t==76 || t==275 || t==277 || (t>=281 && t<=283);
+    }, [&](unsigned type, Key owner, auto field, auto ref, auto list, auto file) {
+        switch (type) {
+        case 45:
+            maps[owner] = {field(40), field(152), field(44), std::bit_cast<int>(field(392)), {}};
+            break;
+        case 74: icons[owner] = file(64); break;
+        case 76: points.emplace_back(field(40), ref(48)); break;
+        case 275:
+            floors[owner] = {field(60), field(64), std::bit_cast<int>(field(56)),
+                             {file(104), file(144), file(176), file(160), file(184)}, {}};
+            break;
+        case 277: labels[owner] = ref(72); break;
+        case 281: layers.push_back({ref(40),list(48)}); break;
+        case 282: regions[owner] = list(48); break;
+        case 283: {
+            auto& b = bounds[owner];
+            b.label = ref(40);
+            for (unsigned i=0; i<4; ++i) b.rect[i] = std::bit_cast<float>(field(176+4*i));
+            break;
+        }
+        }
+    });
+    for (auto [id,region] : points) {
+        auto it = icons.find(region);
+        if (id && it!=icons.end() && it->second) catalog.insights.emplace_back(id,it->second);
+    }
+    // Walk the floor's actual placement list. The label list by itself
+    // includes maps with no artwork on that floor.
+    for (auto& layer : layers) {
+        auto it = floors.find(layer.target);
+        if (it==floors.end()) continue;
+        auto& floor = it->second;
+        if (!floor.width || !floor.height || floor.width>262144 || floor.height>262144) continue;
+        for (auto group : layer.members) {
+            auto region = regions.find(group);
+            if (region==regions.end()) continue;
+            for (auto key : region->second) {
+                auto b = bounds.find(key);
+                if (b==bounds.end()) continue;
+                auto label = labels.find(b->second.label);
+                if (label==labels.end()) continue;
+                auto map = maps.find(label->second);
+                if (map==maps.end() || !map->second.id) continue;
+                const auto [x,y,r,bottom] = b->second.rect;
+                if (!(0<=x && x<r && r<=floor.width && 0<=y && y<bottom && bottom<=floor.height)) continue;
+                floor.maps.push_back(map->second);
+                floor.maps.back().rect = b->second.rect;
+            }
+        }
+        if (!floor.maps.empty()) catalog.floors.push_back(std::move(floor));
+    }
+    return catalog;
+}
+
+ExplorerCatalog read_explorer_catalog(const std::function<std::vector<uint8_t>(uint32_t)>& load) {
+    struct Node {
+        uint32_t type, id, name = 0, model = 0;
+        Key target = UINT64_MAX;
+    };
+    struct Pending {
+        ExplorerItem item;
+        Key owner, itemName;
+        std::vector<Key> previews;
+    };
+    ExplorerCatalog result;
+    std::unordered_map<Key,Node> nodes;
+    std::unordered_map<Key,std::vector<Key>> groups;
+    std::vector<Pending> pending;
+    result.missing_packs = visit_content(load, [](unsigned t) {
+        return t==35 || t==48 || t==67 || t==183 || t==298 || t==302 || t==410;
+    }, [&](unsigned type, Key owner, auto field, auto ref, auto list, auto file) {
+        const auto fields = content_fields(type);
+        auto& node = nodes[owner] = Node{type,field(40)};
+        if (fields.name) node.name = field(fields.name);
+        node.model = file(fields.model);
+        if (type==183 && field(40)==1) groups[owner] = list(96);
+        if (type==298) node.target = ref(160);
+        if (type!=48 && type!=302 && type!=410) return;
+        if (!node.id) return;
+        auto& row = pending.emplace_back();
+        row.owner = owner;
+        auto& item = row.item;
+        item.type = type;
+        item.id = node.id;
+        item.name_text_id = node.name;
+        item.icon = file(fields.icon);
+        if (type==410) {
+            item.family = field(72);
+            row.previews = list(112);
+        } else {
+            node.target = ref(48);
+            if (type==48) row.itemName = ref(72);
+        }
+    });
     auto find = [&](Key k, uint32_t type) -> const Node* {
         auto it = nodes.find(k);
         return it!=nodes.end() && it->second.type==type ? &it->second : nullptr;

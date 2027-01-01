@@ -73,11 +73,17 @@ def map_overlays(floors, *, mists=False, objectives=()):
 
     marks = []
 
+    current_map = None
+
     def add(kind, item, name="", bounds=None):
         coord = item.get("label_coord") or item.get("coord")
         if not coord or coord == [0, 0] or any(not 0 <= x <= limit for x, limit in zip(coord, size)):
             return
         mark = dict(kind=kind, coord=coord, name=name or item.get("name", ""))
+        if current_map:
+            mark["map"] = current_map
+        if kind == "mastery" and item.get("id"):
+            mark["point"] = item["id"]
         if bounds or item.get("bounds"):
             mark["bounds"] = bounds or item["bounds"]
         if item.get("level"):
@@ -109,6 +115,7 @@ def map_overlays(floors, *, mists=False, objectives=()):
             coord = center(min(rectangles, key=distance))
         add("region", dict(region, label_coord=coord))
     for _, area in maps.values():
+        current_map = area.get("id")
         rect = area["continent_rect"]
         if not contains(rect, area.get("label_coord")):
             area = dict(area, label_coord=center(rect))
@@ -132,6 +139,7 @@ def map_overlays(floors, *, mists=False, objectives=()):
         active = {area["id"] for _, area in maps.values()}
         for obj in objectives:
             if obj.get("map_id") in active and obj.get("coord") and obj.get("marker"):
+                current_map = obj["map_id"]
                 add("objective", dict(obj, coord=obj["coord"][:2], label_coord=None))
     if not maps:
         raise ValueError("No world maps returned")
@@ -143,6 +151,12 @@ def download_overlays(folder, lang):
     data = map_overlays(fetch(f"continents/1/floors/{n}", lang, expected=dict) for n in (1, 49))
     floor = fetch("continents/2/floors/1", lang, expected=dict)
     data["mists"] = map_overlays([floor], mists=True, objectives=fetch("wvw/objectives", lang, ["all"]))
+    # Map names include instances with no waypoints or tasks. Placements,
+    # available floors and artwork come from the user's archive.
+    ids = fetch("maps", lang)
+    data["names"] = {str(m["id"]): m["name"].strip()
+                     for start in range(0, len(ids), 200)
+                     for m in fetch("maps", lang, ids[start:start + 200]) if m.get("name")}
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "map_overlays.json"
     temp = path.with_suffix(".json.tmp")

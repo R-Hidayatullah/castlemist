@@ -329,7 +329,21 @@ Response Browser::handle(const std::string& path, Query query) {
         const auto id = number(query["id"]);
         if (id != 1 && id != 2) return Response::error(400, "Expected world 1 or 2");
         auto& world = maps[id-1];
-        if (world.levels.empty()) world = extract::load_world(dat, extract::World(id));
+        extract::MapSelection selection;
+        if (query.contains("map")) {
+            selection.map = number(query["map"]);
+            if (!selection.map) return Response::error(400,"Invalid map ID");
+        }
+        if (query.contains("floor")) {
+            auto& value = query["floor"];
+            auto end = value.data()+value.size();
+            int n=0;
+            auto parsed = std::from_chars(value.data(),end,n);
+            if (parsed.ec!=std::errc{} || parsed.ptr!=end) return Response::error(400,"Invalid floor");
+            selection.floor = n;
+        }
+        if (world.levels.empty() || world.selection!=selection)
+            world = extract::load_world(dat, extract::World(id), selection);
         if (world.levels.empty()) return Response::error(404, "Map tiles unavailable in this archive");
         if (path == "/api/world/icons") {
             std::vector<uint8_t> pixels;

@@ -409,6 +409,7 @@ dialog:has(aside) { margin-left: auto; }
     min-width: 0;
 }
 .world-toolbar .pimg-options select { max-width: 280px; min-width: 0; }
+.world-toolbar .pimg-options select[aria-label="Map floor"] { max-width: 146px; }
 .world-toolbar details { flex: none; position: relative; }
 .world-toolbar summary { white-space: nowrap; }
 .world-toolbar details[open] {
@@ -437,7 +438,9 @@ dialog:has(aside) { margin-left: auto; }
 @media (max-width: 740px) {
     .world-toolbar { flex-wrap: wrap; gap: 6px; }
     .world-toolbar strong { display: none; }
-    .pimg-dialog .world-toolbar .pimg-options { order: 3; flex-basis: 100%; }
+    .pimg-dialog .world-toolbar .pimg-options { order: 3; flex-basis: 100%; flex-wrap: wrap; }
+    .world-toolbar .pimg-options select { flex: 1 1 120px; }
+    .world-toolbar .pimg-options summary { font-size: 12px; }
     .world-toolbar details[open] { top: 50px; right: 8px; }
     .world-dialog .preview-tools .pimg-note { display: none; }
     .world-dialog .pimg-preview canvas { height: max(160px, calc(94dvh - 154px)); }
