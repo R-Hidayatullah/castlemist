@@ -253,6 +253,61 @@ The bgfx button reads **Game 1:1** on models and characters. See
 [terrain layouts](docs/research/gw2-terrain-heightmap.md) for the differences
 between the map views.
 
+### Export map topography
+
+Choose **File > Export map topography**. Enter a map's **archive base ID**
+(try `355223`) or **file ID** from the open `Gw2.dat`, or browse to a
+decompressed `mapc` or `area` file. The exporter reads geometry directly.
+It needs no 3D preview, textures, index or data pack. Pick a parent folder
+and click **Export**. Each run creates a new subfolder.
+
+Start with **Native grid** and **Terrain only** for the original ground
+samples. For a bridge, cave or layered city, try **2048 px** and **Up to 3,
+highest first**. The exporter includes upward-facing collision triangles.
+At each pixel, surface 1 is the highest hit. Surface 2 is the next hit at
+least **Min. gap** below it (64 world units by default), and so on up to
+eight. Empty layers are omitted. Set **Min. elevation** or **Max. elevation**
+to isolate a vertical band before ranking the hits.
+
+**Surface numbers describe local height order.** A bridge deck can be
+surface 1 with the ground on surface 2 underneath, while the same ground
+appears on surface 1 beside the bridge. These numbers are independent of
+the floors in **World maps**. Roofs, rocks and buried geometry may appear.
+Missing collision, terrain cutouts controlled by textures and changing game
+states limit how closely the results match walkable areas.
+
+| Output | Contents |
+| --- | --- |
+| `height` | 16-bit grayscale PNG. Zero means missing. Values 1–65535 share an elevation scale across the export. |
+| `topo` | Color relief with hillshade and contours |
+| `contours` | Contour lines with a darker line every fifth interval |
+| `hillshade` | Shading with light from the upper left |
+| `slope` | Black for flat ground through white for a 90° slope |
+| `raw` | Row-major little-endian float32 elevations in a headerless `.f32` file. NaN means missing. |
+
+For a headless export, use the CLI from the ZIP or a source build.
+
+```powershell
+build\release\bin\gw2dat_cli.exe topo --dat "D:\Guild Wars 2\Gw2.dat" --base-id 355223 `
+    --out .\map-355223 --resolution 2048 --layers 3 --gap 64 --types all
+```
+
+Use a new output directory. Substitute `--file-id N` or `--index N` for
+`--base-id N`, or use `--data map.bin` in place of the archive and ID.
+The defaults are `--resolution native --layers 0 --types height,topo,raw`.
+Choose any long edge from 2 to 8192 pixels. The short edge follows the
+world rectangle. Larger sizes interpolate the terrain and sample collision
+more densely. The export limit is 134,217,728 pixels across requested
+layers. Use `--min` and `--max` for the inclusive elevation window and
+`--interval` for contour spacing in world units (0 selects automatically).
+
+Each folder includes `topography.json` with filenames, dimensions, valid
+sample counts, scale and placement statistics. Columns follow +X and rows
+follow +Y from the first corner of the world rectangle. Both end samples
+are included. Elevation is **−Z** in game world units. For the height PNG,
+decode any nonzero value `v` as
+`minElevation + (v - 1) * (maxElevation - minElevation) / 65534`.
+
 ### Homestead templates
 
 Choose **File > Load Homestead template...** and select a full-map GW2 XML

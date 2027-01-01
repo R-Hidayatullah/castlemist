@@ -115,3 +115,35 @@ The `terrain` tests cover grid boundaries, malformed references, both pointer
 widths, LOD edges, PIMG bindings and a minified color check on D3D11 WARP.
 Run `cm_test_dat.exe terrain` with the archive and packfile template available
 to check the terrain layouts and the **Map shaders** switch on 182587.
+
+## Texture-free topography
+
+The [exporter](../../README.md#export-map-topography) reads the fixed
+`parm` v0 rectangle and `trn` v10–15 height array. It shares the preview's
+block stitching and requires a grid matching the declared dimensions.
+Native mode retains the samples at both edges. Custom sizes interpolate
+between them in XY. Slope and hillshade use the actual distance between
+samples on each axis, with one-sided differences beside missing data.
+
+For stacked heights, [topography_collision.cpp](../../src/extract/topography_collision.cpp)
+walks `havk` v14–16 separately from the preview's local collision mesh.
+Each obstacle, prop or zone placement selects a geometry. Its animation
+indices select states, and each state's collision indices select local hulls.
+The exporter uses the prop sequence token where it matches and otherwise
+takes the first state. The manifest reports unmatched prop sequences as
+`sequenceFallbacks`. Obstacles and zones have no sequence token.
+
+The working conversion from a local hull to local model coordinates is
+`(32*x, 32*y, -32*z)`. On base ID 179283 the resulting XY extents agree
+with the bounds of models including file IDs 2257422, 2257423 and 2257424.
+Placement scale, rotation and translation then use the preview's world
+transform. For each upward-facing triangle the exporter interpolates
+elevation at grid points inside its projected footprint. It repeats the
+search below the last hit minus the chosen gap, so triangle order has no
+effect. A sample without an upper hit cannot have a lower one.
+
+The ranks can switch between objects at neighbouring pixels. A large
+slope or a contour may mark that change. A band restricted to the relevant
+elevations can help distinguish it from a cliff. Geometry that uses a
+material to cut a hole, invisible barriers, animation states and small
+features between sample points can all disagree with in-game traversal.

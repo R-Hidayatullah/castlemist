@@ -13,6 +13,9 @@
 //   extract  --dat <path> (--index N | --base-id N | --file-id N) --out <file>
 //            [--stream N] [--codec native|legacy|raw|stored|method0]
 //   texture  --dat <path> (--index N | --file-id N) --out <png> [--mip L]
+//   topo     (--dat <path> --base-id N | --data <mapc>) --out <new folder>
+//            [--resolution native|N] [--types all|height,topo,contours,hillshade,slope,raw]
+//            [--layers N] [--gap H] [--min H] [--max H] [--interval H]
 //   parse    (--dat <path> (--index N | --file-id N) | --data <bin>) --template <json>
 //                                            [--max-depth D] [--max-nodes N] [--out <json>]
 //   sniff    (--dat <path> (--index N | --file-id N) | --data <bin>)
@@ -25,6 +28,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -42,6 +46,7 @@
 #include "castlemist/native/gw2dat.h"
 #include "castlemist/core/asset_type.h"
 #include "castlemist/extract/texture_source.h"
+#include "castlemist/extract/topography.h"
 #include "castlemist/native/cmp_decompress_method0.hpp"
 #include "castlemist/native/cmp_compress_method0.hpp"
 #include "castlemist/native/gw2_atex.hpp"
@@ -1196,6 +1201,57 @@ std::vector<std::array<float,3>> composePose(const castlemist::model::Skeleton& 
     return wPos;
 }
 
+void cmd_topo(const Args& a) {
+    using namespace castlemist::extract::topography;
+    if (has(a, "dat") == has(a, "data")) fail("topo needs either --dat or --data");
+    const auto dir = need(a, "out");
+    if (dir.empty() || dir == "true") fail("--out needs a new folder name");
+    Options options;
+    auto number = [&](const char* key, auto& dest) {
+        const auto& s = a.at(key);
+        const auto end = s.data() + s.size();
+        const auto result = std::from_chars(s.data(), end, dest);
+        if (result.ec != std::errc{} || result.ptr != end)
+            fail(std::string("Invalid number for --") + key);
+    };
+    if (has(a,"resolution") && a.at("resolution") != "native") {
+        number("resolution",options.resolution);
+        if (!options.resolution) fail("Use --resolution native or 2 to 8192 pixels");
+    }
+    if (has(a,"layers")) number("layers",options.layers);
+    if (has(a,"gap")) number("gap",options.gap);
+    if (has(a,"interval")) number("interval",options.interval);
+    if (has(a,"min")) number("min",options.lower.emplace());
+    if (has(a,"max")) number("max",options.upper.emplace());
+    if (has(a,"types")) {
+        const auto& types = a.at("types");
+        options.types.clear();
+        if (types == "all") options.types.assign(std::begin(products),std::end(products));
+        else {
+            size_t start = 0;
+            for (;;) {
+                const auto comma = types.find(',', start);
+                options.types.push_back(types.substr(start, comma-start));
+                if (comma == std::string::npos) break;
+                start = comma+1;
+            }
+        }
+    }
+    std::vector<uint8_t> bytes;
+    if (has(a,"data")) bytes = read_file(need(a,"data"));
+    else {
+        Gw2Dat dat;
+        load_dat_file(dat, need(a,"dat"));
+        uint32_t idx = 0;
+        bytes = extract_bytes(dat, a, idx);
+        options.baseId = idx+1;
+    }
+    auto result = export_map(bytes, options, dir);
+    result["ok"] = true;
+    result["out"] = dir;
+    emit(result);
+}
+
 // Parse an `area` (map) packfile's prop placement -> the list of placed models
 // with their world transforms. Foundation for rendering a whole map scene.
 void cmd_map(const Args& a) {
@@ -1659,7 +1715,7 @@ void cmd_encode_texture(const Args& a) {
 int main(int argc, char** argv) {
     if (argc < 2) {
         fail("usage: gw2dat_cli <info|list|lookup|resolve|streams|scanstreams|extract|texture|parse|gen-template|sniff|"
-             "compress|decompress|encode-texture|scananim> [--flags] "
+             "compress|decompress|encode-texture|scananim|map|topo> [--flags] "
              "[--decoder fast|stream|reference|compare] [--crc verify|skip]");
     }
     std::string cmd = argv[1];
@@ -1680,6 +1736,7 @@ int main(int argc, char** argv) {
         else if (cmd == "model") cmd_model(a);
         else if (cmd == "skel") cmd_skel(a);
         else if (cmd == "map") cmd_map(a);
+        else if (cmd == "topo") cmd_topo(a);
         else if (cmd == "scanpf") cmd_scanpf(a);
         else if (cmd == "scancloth") cmd_scancloth(a);
         else if (cmd == "scananim") cmd_scananim(a);

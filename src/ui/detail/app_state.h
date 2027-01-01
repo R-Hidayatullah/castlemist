@@ -72,6 +72,7 @@ constexpr UINT_PTR ID_FILE_OPEN_LOOSE = 1009;  // 1008 is taken; WM_COMMAND ids 
 constexpr UINT_PTR ID_FILE_IMPORT_API = 1017;
 constexpr UINT_PTR ID_FILE_HOMESTEAD = 1023;
 constexpr UINT_PTR ID_FILE_WEB = 1024;
+constexpr UINT_PTR ID_FILE_TOPOGRAPHY = 1025;
 constexpr UINT_PTR ID_FILE_BUILD_INDEX = 1014;  // build an index DB from a .dat
 constexpr UINT_PTR ID_VIEW_THEME_DARK   = 1010;
 constexpr UINT_PTR ID_VIEW_THEME_LIGHT  = 1011;
@@ -707,6 +708,7 @@ void load_keys_from(const std::wstring& csv_path);
 void do_load_keys(HWND hwnd);
 void try_autoload_keys();
 void do_export(HWND hwnd, bool export_compressed);
+void open_topography(HWND owner);
 std::string combo_sel(HWND combo);
 void apply_filters();
 void do_open_loose_file(HWND hwnd);

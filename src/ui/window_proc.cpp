@@ -83,6 +83,7 @@ HMENU build_menu() {
     AppendMenuW(g_file_menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_EXPORT_COMPRESSED, L"Export &Compressed (Before)...");
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_EXPORT_DECOMPRESSED, L"Export &Decompressed (After)...");
+    AppendMenuW(g_file_menu, MF_STRING, ID_FILE_TOPOGRAPHY, L"Export map &topography...");
     AppendMenuW(g_file_menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(g_file_menu, MF_STRING, ID_FILE_EXIT, L"E&xit");
     EnableMenuItem(g_file_menu, ID_FILE_EXPORT_COMPRESSED, MF_GRAYED | MF_DISABLED);
@@ -1524,6 +1525,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             return 0;
         case ID_FILE_EXPORT_DECOMPRESSED:
             do_export(hwnd, false);
+            return 0;
+        case ID_FILE_TOPOGRAPHY:
+            open_topography(hwnd);
             return 0;
         case ID_FILE_EXIT:
             DestroyWindow(hwnd);

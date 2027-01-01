@@ -20,30 +20,31 @@ void ensure_com_initialized() {
     thread_local Apartment apartment;
 }
 
-bool valid_frame(int width, int height, const std::vector<uint32_t>& pixels) {
+template<class T>
+bool valid_frame(int width, int height, const std::vector<T>& pixels) {
     return width > 0 && height > 0 && pixels.size() == size_t(width) * height &&
-           pixels.size() <= UINT32_MAX / 4;
+           pixels.size() <= UINT32_MAX / sizeof(T);
 }
 
+template<class T>
 bool write_png(IWICImagingFactory* factory, IStream* stream, int width, int height,
-               std::vector<uint32_t>& pixels) {
-    for (auto& p : pixels) p |= 0xff000000;
+               std::vector<T>& pixels) {
     ComPtr<IWICBitmapEncoder> encoder;
     ComPtr<IWICBitmapFrameEncode> frame;
-    WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+    const auto required = sizeof(T) == 2 ? GUID_WICPixelFormat16bppGray : GUID_WICPixelFormat32bppBGRA;
+    WICPixelFormatGUID format = required;
     return SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) &&
            SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache)) &&
            SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) &&
            SUCCEEDED(frame->Initialize(nullptr)) && SUCCEEDED(frame->SetSize(width, height)) &&
-           SUCCEEDED(frame->SetPixelFormat(&format)) && format == GUID_WICPixelFormat32bppBGRA &&
-           SUCCEEDED(frame->WritePixels(height, width * 4, UINT(pixels.size() * 4),
+           SUCCEEDED(frame->SetPixelFormat(&format)) && format == required &&
+           SUCCEEDED(frame->WritePixels(height, UINT(width * sizeof(T)), UINT(pixels.size() * sizeof(T)),
                                         reinterpret_cast<BYTE*>(pixels.data()))) &&
            SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
 }
 
-} // namespace
-
-bool save_opaque_png(const wchar_t* path, int width, int height, std::vector<uint32_t> pixels) {
+template<class T>
+bool save_png(const wchar_t* path, int width, int height, std::vector<T>& pixels) {
     if (!path || !valid_frame(width, height, pixels)) return false;
     ensure_com_initialized();
     ComPtr<IWICImagingFactory> factory;
@@ -55,8 +56,24 @@ bool save_opaque_png(const wchar_t* path, int width, int height, std::vector<uin
            write_png(factory.Get(), stream.Get(), width, height, pixels);
 }
 
+} // namespace
+
+bool save_opaque_png(const wchar_t* path, int width, int height, std::vector<uint32_t> pixels) {
+    for (auto& p : pixels) p |= 0xff000000;
+    return save_png(path, width, height, pixels);
+}
+
+bool save_bgra_png(const wchar_t* path, int width, int height, std::vector<uint32_t> pixels) {
+    return save_png(path, width, height, pixels);
+}
+
+bool save_gray16_png(const wchar_t* path, int width, int height, std::vector<uint16_t> pixels) {
+    return save_png(path, width, height, pixels);
+}
+
 std::vector<uint8_t> encode_opaque_png(int width, int height, std::vector<uint32_t> pixels) {
     if (!valid_frame(width, height, pixels)) return {};
+    for (auto& p : pixels) p |= 0xff000000;
     ensure_com_initialized();
     ComPtr<IWICImagingFactory> factory;
     ComPtr<IStream> stream;

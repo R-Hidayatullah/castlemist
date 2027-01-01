@@ -85,6 +85,10 @@ if (CASTLEMIST_BUILD_TOOLS)
                  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/api_character.py")
         add_test(NAME cli_map_overlays
                  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/map_overlays.py")
+        add_test(NAME cli_topography
+                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/topography.py"
+                         $<TARGET_FILE:gw2dat_cli>)
+        set_tests_properties(cli_topography PROPERTIES TIMEOUT 60)
         add_test(NAME cli_decoder_options
                  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/decoder_options.py"
                          $<TARGET_FILE:gw2dat_cli>)

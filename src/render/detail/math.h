@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include "castlemist/core/map_transform.h"
 #include <cmath>
 
 namespace castlemist::render {
@@ -202,8 +203,12 @@ inline Mat4 scaleMat(float s) {
 // wrong -- still a yaw about Z, but negated -- so only rotationally symmetric
 // props (barrels, columns) happened to look right.
 inline Mat4 sceneWorld(const float pos[3], const float rot[3], float scale) {
-    Mat4 R = mul(mul(rotZ(-rot[2]), rotX(-rot[0])), rotY(-rot[1]));
-    return mul(mul(scaleMat(scale), R), translate({pos[0], pos[1], pos[2]}));
+    const core::MapTransform transform(pos, rot, scale);
+    Mat4 result = identity();
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 4; ++j)
+            result.m[4*j+i] = transform.m[i][j];
+    return result;
 }
 
 
