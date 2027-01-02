@@ -48,7 +48,7 @@ struct Decoded {
 /// Standard base64 decode (ignores whitespace, tolerates missing '=' padding).
 std::vector<uint8_t> base64_decode(const std::string& in);
 
-/// Encode a plain item (quantity 1), wardrobe skin, or outfit link.
+/// Encode a plain item (quantity 1), point of interest, wardrobe skin, or outfit link.
 /// Returns empty for unsupported headers, zero IDs, or IDs outside 24 bits.
 std::string encode_basic(uint8_t header, uint32_t id);
 

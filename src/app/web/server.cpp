@@ -11,7 +11,8 @@
 namespace castlemist::web {
 namespace {
 constexpr char usage[] = "Usage: castlemist.exe --web [Gw2.dat] [--index index.db] [--template gw2_packfile.json] "
-                         "[--port 8080] [--open] [--bind private-ipv4]";
+                         "[--port 8080] [--open] [--bind private-ipv4] [--wiki] "
+                         "[--local-dat Local.dat | --no-local-dat] [--wiki-api]";
 
 std::string_view resource(LPCWSTR name, LPCWSTR type = RT_RCDATA) {
     const auto info = FindResourceW(nullptr, name, type);
@@ -22,6 +23,11 @@ std::string_view resource(LPCWSTR name, LPCWSTR type = RT_RCDATA) {
 
 Response route(Browser& browser, const std::string& path, Query query) {
     if (path == "/") return Response::text("text/html; charset=utf-8", resource(L"WEB_HTML"));
+    if (path == "/wiki") return Response::text("text/html; charset=utf-8", resource(L"WIKI_HTML"));
+    if (path == "/wiki.css") return Response::text("text/css", resource(L"WIKI_CSS"));
+    if (path == "/wiki.js") return Response::text("text/javascript", resource(L"WIKI_JS"));
+    if (path == "/media.js") return Response::text("text/javascript", resource(L"WEB_MEDIA_JS"));
+    if (path == "/peaks.svg") return Response::text("image/svg+xml", resource(L"WIKI_PEAKS"));
     if (path == "/browser.css") return Response::text("text/css", resource(L"WEB_CSS"));
     if (path == "/browser.js") return Response::text("text/javascript", resource(L"WEB_JS"));
     if (path == "/model.js") return Response::text("text/javascript", resource(L"WEB_MODEL_JS"));
@@ -52,10 +58,16 @@ int run(int argc, wchar_t** argv) {
     bool launch = false;
     try {
         std::wstring archive, index, bind_ip, schema;
+        WikiOptions wiki;
+        bool open_wiki = false;
         uint16_t port = 8080;
         for (int i = 2; i < argc; ++i) {
             std::wstring arg = argv[i];
             if (arg == L"--open") launch = true;
+            else if (arg == L"--wiki") open_wiki = true;
+            else if (arg == L"--wiki-api") wiki.supplement = true;
+            else if (arg == L"--local-dat" && i + 1 < argc && wiki.use_local) wiki.local = argv[++i];
+            else if (arg == L"--no-local-dat" && wiki.local.empty()) wiki.use_local = false;
             else if (arg == L"--bind" && i + 1 < argc) bind_ip = argv[++i];
             else if (arg == L"--index" && i + 1 < argc) index = argv[++i];
             else if (arg == L"--template" && i + 1 < argc) schema = argv[++i];
@@ -77,16 +89,17 @@ int run(int argc, wchar_t** argv) {
             if (!tpl::load_from_file(core::to_ansi(schema), error)) throw std::runtime_error(error);
         }
         std::fprintf(stderr, "Loading the archive and available index...\n");
-        Browser browser(archive, index);
+        Browser browser(archive, index, std::move(wiki));
         serve(bind_ip, port, [&](const auto& path, Query query) {
             return route(browser, path, std::move(query));
         }, [&](const std::string& url) {
-            std::printf("%s\n", url.c_str());
+            const auto start = open_wiki ? url + "wiki" : url;
+            std::printf("%s\n", start.c_str());
             std::fflush(stdout);
             if (!bind_ip.empty())
                 std::fprintf(stderr, "Keep this link private. Use HTTP only on a trusted network.\n");
             std::fprintf(stderr, "Read-only. Close this window or press Ctrl+C to stop.\n");
-            if (launch) ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            if (launch) ShellExecuteA(nullptr, "open", start.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         });
         return 0;
     } catch (const std::exception& ex) {

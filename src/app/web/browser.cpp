@@ -1,5 +1,6 @@
 /// Read-only routes over the same file directory and optional index as the list view.
 #include "browser.h"
+#include "common.h"
 
 #include "castlemist/core/asset_type.h"
 #include "castlemist/core/text.h"
@@ -25,6 +26,7 @@ constexpr size_t max_bytes = 256u << 20;
 std::string serialize(const json& value) {
     return value.dump(-1, ' ', false, json::error_handler_t::replace);
 }
+} // namespace
 
 std::string utf8(const std::wstring& value) {
     const auto size = WideCharToMultiByte(CP_UTF8, 0, value.data(), int(value.size()),
@@ -47,6 +49,7 @@ std::string_view label(const std::vector<std::string>& values, uint16_t id) {
     return {};
 }
 
+namespace {
 bool contains_text(const std::wstring& text, const std::wstring& needle) {
     return needle.empty() || (!text.empty() &&
         FindNLSStringEx(LOCALE_NAME_INVARIANT, FIND_FROMSTART | NORM_IGNORECASE,
@@ -62,11 +65,14 @@ audio::Codec raw_codec(std::string_view type) {
     return audio::CODEC_UNKNOWN;
 }
 
+} // namespace
+
 bool is_sound(std::string_view type, std::string_view container) {
     return type == "asnd" || raw_codec(type) != audio::CODEC_UNKNOWN ||
            container == "ASND" || container == "ABNK" || container == "AMSP";
 }
 
+namespace {
 Response play_clip(audio::Codec codec, std::vector<uint8_t> data) {
     switch (codec) {
     case audio::CODEC_MP3: return {"audio/mpeg", std::move(data)};
@@ -102,7 +108,8 @@ Response strings(const std::vector<uint8_t>& data, Query& query) {
 }
 } // namespace
 
-Browser::Browser(std::wstring archive, const std::wstring& index) {
+Browser::Browser(std::wstring archive, const std::wstring& index, WikiOptions options) {
+    wiki.options = std::move(options);
     if (!index.empty()) {
         std::string error;
         if (!db::open(index, error)) throw std::runtime_error("Cannot open index: " + error);
@@ -116,6 +123,10 @@ Browser::Browser(std::wstring archive, const std::wstring& index) {
         auto data = db::read_browser_data(db::index_path());
         metadata = std::move(data.index);
         names = std::move(data.api.labels);
+        if (wiki.options.supplement) {
+            wiki.supplement.names = std::move(data.api.names);
+            wiki.supplement.icons = std::move(data.api.icons);
+        }
     } else {
         db::close();
         if (!index.empty()) throw std::runtime_error("This index does not match the archive.");
@@ -324,6 +335,7 @@ Response Browser::handle(const std::string& path, Query query) {
     // downloads. The listener releases this lock before writing the response.
     std::lock_guard guard(lock);
     if (path == "/api/archive") return Response::text("application/json", summary);
+    if (path == "/api/wiki") return wiki.handle(dat, metadata, std::move(query));
     if (path == "/api/files") return files(std::move(query));
     if (path == "/api/world" || path == "/api/world/tiles" || path == "/api/world/icons") {
         const auto id = number(query["id"]);

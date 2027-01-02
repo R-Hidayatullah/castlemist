@@ -162,6 +162,43 @@ CM_TEST(packfile, explorer_follows_typed_fixups_and_preserves_unresolved_collect
     CHECK_EQ(result.items.size(),size_t(3));
     for (const auto& item : result.items) CHECK(item.models.empty());
 }
+CM_TEST(packfile, wiki_resolves_cross_pack_links_and_ignores_internal_arrays) {
+    namespace f = npc_fixture;
+    constexpr unsigned data = 224;
+    auto make = [](uint32_t type) {
+        f::Blob b(data + 160);
+        f::arr(b,4+3*12,1,160,8);
+        f::le(b,160,type);
+        f::le(b,data+16,type);
+        f::arr(b,4+10*12,160,data,8);
+        return b;
+    };
+    auto root = make(35), second = make(66);
+    f::arr(root,4+2*12,1,136,8);
+    f::ptr(root,136,144,8); f::ref(root,144,5678);
+    f::arr(root,4+6*12,1,176,8); f::le(root,176,64); // shared icon slot zero
+    f::arr(root,4+4*12,1,180,8); f::le(root,180,48); f::le(root,data+48,144);
+    f::arr(root,4+5*12,2,184,8);
+    f::le(root,184,72); f::le(root,188,1); // skin at offset zero
+    f::le(root,192,80); f::le(root,196,1); f::le(root,data+80,4); // inside skin, not a link
+    f::le(root,data+128,1234); f::le(root,data+132,567);
+    f::arr(second,4+6*12,1,176,8); f::le(second,176,112);
+    f::le(second,data+112,9999); // invalid file slot is not a text ID
+    auto rows = read_wiki_content([&](uint32_t file) {
+        if (file == content_root_file_id) return f::pack("cntc","Main",3,8,root);
+        if (file == content_root_file_id+1) return f::pack("cntc","Main",3,8,second);
+        return f::Blob{};
+    });
+    CHECK_EQ(rows.size(),size_t(2));
+    CHECK_EQ(rows[0].name,1234u);
+    CHECK_EQ(rows[0].description,567u);
+    CHECK_EQ(rows[0].icon,5678u);
+    CHECK_EQ(rows[0].files.at(0),5678u);
+    CHECK_EQ(rows[0].links.size(),size_t(1));
+    CHECK_EQ(rows[0].links.at(0),rows[1].key);
+    CHECK_EQ(rows[1].description,0u);
+}
+
 CM_TEST(packfile, content_name_ids_are_type_specific_and_bounded_by_each_record) {
     // Four records, each containing one file fixup. Index zero is valid.
     constexpr uint32_t data = 216;

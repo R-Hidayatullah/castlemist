@@ -9,9 +9,12 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import urlsplit
 
 from asset_types import archive
+from asset_names import archive as content_archive, pack
+from manifest_index import local
 
 
 @contextmanager
@@ -25,10 +28,14 @@ def server(exe, *args):
             if url.hostname != '127.0.0.1' or not url.port:
                 log.seek(0)
                 raise AssertionError(log.read())
+            root = url.path
+            if '--wiki' in args:
+                assert root.endswith('/wiki')
+                root = root[:-4]
 
             def get(path, status=200, method='GET', **headers):
                 with closing(HTTPConnection(url.hostname, url.port, timeout=15)) as client:
-                    target = path if path.startswith('/') else url.path + path
+                    target = path if path.startswith('/') else root + path
                     client.request(method, target, headers=headers)
                     response = client.getresponse()
                     data = response.read()
@@ -69,6 +76,93 @@ def pimg():
     return bytes(data)
 
 
+def wiki(get):
+    for _ in range(100):
+        data = get('api/wiki')
+        if 'loading' not in data:
+            return data['summary']
+        time.sleep(.05)
+    raise AssertionError('Wiki build did not finish')
+
+
+def check_wiki(exe, indexer, folder):
+    dat, db, manifest = folder / 'content.dat', folder / 'wiki.db', folder / 'Local.dat'
+    content_archive(dat)
+    local(manifest, file_id=102)
+    with server(exe, dat, '--wiki', '--local-dat', manifest, '--bind', '127.0.0.1') as get:
+        get('/wiki', 404)
+        get('/api/wiki', 404)
+        assert b'wiki.js' in get('wiki')
+        for name in ['wiki.js', 'wiki.css', 'peaks.svg', 'media.js']:
+            assert get(name)
+        summary = wiki(get)
+        assert summary['named'] == summary['records'] == 3
+        assert summary['build'] == 77 and summary['local'] == 'Local.dat'
+        assert not summary['indexed'] and not summary['supplement']
+        results = get('api/wiki?q=%C3%A9TOILE&category=c30')['items']
+        assert len(results) == 1 and results[0]['title'] == 'Étoile'
+        article = get('api/wiki?entry=' + str(results[0]['entry']))['article']
+        assert article['nameId'] == 3 and article['dataId'] == 959
+        assert article['assets'][0]['asset'] == 5
+        assert get('api/wiki?q=Explorer&category=c73')['items'][0]['id'] == 25
+        assert get('api/wiki?q=maptest')['items'][0]['group'] == 5001
+        files = get('api/wiki?group=5001')['items']
+        assert files[0]['asset'] == 5 and 'asset' not in files[1]
+        assert get('api/wiki?group=5001&q=102')['total'] == 1
+        assert get('api/wiki?q=asset%3A333')['items'][0]['asset'] == 5
+        asset = get('api/wiki?asset=5')['article']
+        assert len(asset['incoming']) == 2 and asset['groups'][0]['logical'] == 333
+        get('api/wiki?group=999', 404)
+        get('api/wiki?entry=bad', 400)
+        get('api/wiki?entry=999', 404)
+        get('api/wiki?asset=6', 404)
+        get('api/wiki?page=0', 400)
+        get('api/wiki?q=' + 'a'*513, 400)
+        get('api/wiki?group=../Local.dat', 400)
+        get('Local.dat', 404)
+    subprocess.run([indexer, '--dat', dat, '--out', db, '--threads', '2'], check=True)
+    subprocess.run([indexer, '--out', db, '--local-dat', manifest], check=True)
+    manifest.unlink()
+    with closing(sqlite3.connect(db)) as conn:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS api_objects(type, data_id, name);
+            CREATE TABLE IF NOT EXISTS api_assets(type, data_id, file_id);
+            INSERT INTO api_objects(type,data_id,name) VALUES(30,959,'API label');
+            INSERT INTO api_assets(type,data_id,file_id) VALUES(30,959,101);
+        """)
+    with server(exe, '--index', db, '--wiki-api') as get:
+        assert wiki(get)['local'] == 'Imported Local.dat'
+        assert get('api/wiki?category=c30')['items'][0]['title'] == 'Étoile'
+    with server(exe, '--index', db, '--no-local-dat') as get:
+        assert 'local' not in wiki(get)
+        get('api/wiki?group=5001', 404)
+
+    # An unnamed point is still browsable by chat link. Only --wiki-api
+    # may fill the name from an imported object with the same type and ID.
+    data = bytearray(152 + 72)
+    struct.pack_into('<IQ', data, 40, 1, 136 - 44)
+    struct.pack_into('<IQ', data, 124, 72, 152 - 128)
+    struct.pack_into('<I', data, 136, 52)
+    struct.pack_into('<II', data, 152 + 16, 52, 158)
+    struct.pack_into('<I', data, 152 + 40, 3516)
+    dat, db = folder / 'partial-wiki.dat', folder / 'partial-wiki.db'
+    archive(dat, [pack(b'cntc', b'Main', data), struct.pack('<II', 1282830, 1)])
+    subprocess.run([indexer, '--dat', dat, '--out', db, '--threads', '2'], check=True)
+    with closing(sqlite3.connect(db)) as conn:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS api_objects(type, data_id, name);
+            CREATE TABLE IF NOT EXISTS api_assets(type, data_id, file_id);
+            INSERT INTO api_objects(type,data_id,name) VALUES(52,3516,'Test Gallery');
+        """)
+    for opts in [[], ['--wiki-api']]:
+        with server(exe, '--index', db, *opts) as get:
+            assert wiki(get)['supplemented'] == len(opts)
+            assert get('api/wiki?q=Test+Gallery')['total'] == len(opts)
+            result = get('api/wiki?q=%5B%26BLwNAAA%3D%5D')['items']
+            assert len(result) == 1 and result[0]['entry'] == 0
+            assert get('api/wiki?entry=0')['article']['chat'] == '[&BLwNAAA=]'
+
+
 def check(exe, indexer, folder):
     dat, db = folder / 'test archive.dat', folder / 'test.db'
     html = b'<!DOCTYPE html><script>untrusted()</script>'
@@ -100,6 +194,11 @@ def check(exe, indexer, folder):
             assert get(asset)
         meta = get('api/archive')
         assert meta['total'] == 53 and not meta['indexed'] and meta['archive'] == dat.name
+        assert wiki(get)['records'] == 0
+        assert get('api/wiki?category=text&q=last+LINE')['items'][0]['slot'] == 29
+        assert get('api/wiki?category=text')['total'] == 28
+        assert get('api/wiki?category=images')['items'][0]['asset'] == 5
+        assert get('api/wiki?category=audio')['total'] == 5
         assert len(get('api/files')['items']) == 50
         assert [row['id'] for row in get('api/files?page=2')['items']] == [53, 54, 55]
         assert get('api/files?sort=base&order=desc')['items'][0]['id'] == 55
@@ -182,6 +281,9 @@ def check(exe, indexer, folder):
     with server(exe, '--index', db, '--bind', '127.0.0.1') as get:
         get('/api/archive', 404)  # need the per-run link
         assert get('api/archive')['indexed']
+        assert wiki(get)['indexed']
+        assert get('api/wiki?category=models')['total'] == 2
+        assert get('api/wiki?category=atlases')['total'] == 2
         assert get('api/archive')['models'] == 2
         assert [row['id'] for row in get('api/files?type=pimg')['items']] == [15, 16]
         assert get('api/files?container=MODL')['total'] == 2
@@ -268,5 +370,6 @@ def check_model(exe, dat):
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as tmp:
         check(sys.argv[1], sys.argv[2], Path(tmp))
+        check_wiki(sys.argv[1], sys.argv[2], Path(tmp))
     if dat := os.getenv('GW2_TEST_BGFX_DAT'):
         check_model(sys.argv[1], dat)

@@ -286,12 +286,81 @@ unsigned visit_content(const std::function<std::vector<uint8_t>(uint32_t)>& load
                        std::binary_search(fixes.begin(),fixes.end(),start+off) ? files[slot] : 0u;
             };
             const auto owner = key(pack,start);
-            visit(type, owner, field, ref, list, file);
+            auto dependencies = [&](auto& links, auto& assets) {
+                // A local fixup can also point inside the current object
+                // (e.g. to an array). Do not turn it into a page link.
+                for (auto it = std::lower_bound(refs.begin(), refs.end(), std::pair{start, 0u});
+                     it != refs.end() && it->first <= end - 8; ++it) {
+                    auto target = ref(it->first - start);
+                    if (target != UINT64_MAX && (target < owner || target >= key(pack, end)))
+                        links.push_back(target);
+                }
+                for (auto it = std::lower_bound(fixes.begin(), fixes.end(), start);
+                     it != fixes.end() && *it <= end - 4; ++it) {
+                    if (auto id = file(*it - start)) assets.push_back(id);
+                }
+            };
+            auto scalar = [&](uint32_t off) {
+                if (!off || off > size-4 || std::binary_search(fixes.begin(), fixes.end(), start+off))
+                    return 0u;
+                auto it = std::lower_bound(refs.begin(), refs.end(), std::pair{start+off, 0u});
+                return it != refs.end() && it->first == start+off ? 0u : field(off);
+            };
+            visit(type, owner, field, ref, list, file, dependencies, scalar);
         }
     }
     return missing;
 }
 } // namespace
+
+std::vector<WikiRecord> read_wiki_content(const std::function<std::vector<uint8_t>(uint32_t)>& load) {
+    std::vector<WikiRecord> records;
+    visit_content(load, [](unsigned type) { return content_fields(type).label != nullptr; },
+        [&](unsigned type, Key key, auto field, auto, auto, auto file, auto dependencies, auto scalar) {
+            auto& row = records.emplace_back();
+            row.key = key;
+            row.type = type;
+            row.uid = field(20);
+            row.data_id = scalar(40);
+            const auto fields = content_fields(type);
+            row.icon = file(fields.icon);
+            row.model = file(fields.model);
+            if (type == 66) row.sound = file(72);
+            // PF64, build 211934. These are global text IDs, distinct from
+            // local string fixups and from file or object references.
+            const auto& text = scalar;
+            row.name = text(fields.name);
+            switch (type) {
+            case 0:   row.description = text(116); row.note = text(108); break;
+            case 14:  row.description = text(68); break;
+            case 23: case 62: case 68: case 386: case 410: row.description = text(48); break;
+            case 24:  row.description = text(44); break;
+            case 30:  row.description = text(148); break;
+            case 35:  row.description = text(132); break;
+            case 66:  row.description = text(112); row.note = text(108); break;
+            case 67:  row.description = text(400); break;
+            case 77:  row.description = text(104); break;
+            case 302: row.description = text(72); break;
+            }
+            dependencies(row.links, row.files);
+        });
+    // The visitor walks packs and object offsets in order. Keep this order
+    // for resolving both forward and backward cross-pack links.
+    auto unique = [](auto& ids) {
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    };
+    for (auto& row : records) {
+        unique(row.files);
+        unique(row.links);
+        std::erase_if(row.links, [&](Key k) {
+            auto it = std::lower_bound(records.begin(), records.end(), k,
+                [](const WikiRecord& r, Key key) { return r.key < key; });
+            return it == records.end() || it->key != k;
+        });
+    }
+    return records;
+}
 
 MapCatalog read_map_catalog(const std::function<std::vector<uint8_t>(uint32_t)>& load) {
     MapCatalog catalog;
@@ -307,7 +376,7 @@ MapCatalog read_map_catalog(const std::function<std::vector<uint8_t>(uint32_t)>&
     std::unordered_map<Key,Bounds> bounds;
     visit_content(load, [](unsigned t) {
         return t==45 || t==74 || t==76 || t==275 || t==277 || (t>=281 && t<=283);
-    }, [&](unsigned type, Key owner, auto field, auto ref, auto list, auto file) {
+    }, [&](unsigned type, Key owner, auto field, auto ref, auto list, auto file, auto...) {
         switch (type) {
         case 45:
             maps[owner] = {field(40), field(152), field(44), std::bit_cast<int>(field(392)), {}};
@@ -377,7 +446,7 @@ ExplorerCatalog read_explorer_catalog(const std::function<std::vector<uint8_t>(u
     std::vector<Pending> pending;
     result.missing_packs = visit_content(load, [](unsigned t) {
         return t==35 || t==48 || t==67 || t==183 || t==298 || t==302 || t==410;
-    }, [&](unsigned type, Key owner, auto field, auto ref, auto list, auto file) {
+    }, [&](unsigned type, Key owner, auto field, auto ref, auto list, auto file, auto...) {
         const auto fields = content_fields(type);
         auto& node = nodes[owner] = Node{type,field(40)};
         if (fields.name) node.name = field(fields.name);

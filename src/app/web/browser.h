@@ -2,6 +2,7 @@
 
 #include "http.h"
 #include "model.h"
+#include "wiki.h"
 #include "castlemist/extract/map_overlay.h"
 #include "castlemist/db/browser_index.h"
 #include "castlemist/native/gw2dat.h"
@@ -12,7 +13,7 @@ namespace castlemist::web {
 
 class Browser {
 public:
-    Browser(std::wstring archive, const std::wstring& index);
+    Browser(std::wstring archive, const std::wstring& index, WikiOptions options);
     Response handle(const std::string& path, Query query);
 
 private:
@@ -24,6 +25,7 @@ private:
     uint32_t atlas_id = 0;
     extract::PimgImage atlas;
     extract::WorldMap maps[2];
+    Wiki wiki;
     Response pimg(uint32_t id, bool tiles, Query& query, extract::WorldMap* world = nullptr);
 
     // Cache the most recent result order independently of the active GPU model.

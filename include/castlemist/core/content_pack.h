@@ -49,6 +49,17 @@ ContentPack read_content_pack(const std::vector<uint8_t>& bytes, bool read_strin
                               bool snapshot_records = false, uint32_t only_type = UINT32_MAX);
 std::vector<uint32_t> content_files(const std::vector<uint8_t>& bytes);
 
+// A cross-pack reference addresses a pack ordinal and a byte offset, never a
+// public ID. Only links to the starts of other recognized objects survive.
+struct WikiRecord {
+    uint64_t key = 0;
+    uint32_t type = 0, uid = 0, data_id = 0, name = 0, description = 0, note = 0;
+    uint32_t icon = 0, model = 0, sound = 0;
+    std::vector<uint32_t> files;
+    std::vector<uint64_t> links;
+};
+std::vector<WikiRecord> read_wiki_content(const std::function<std::vector<uint8_t>(uint32_t)>& load);
+
 struct ExplorerItem {
     uint32_t type = 0, id = 0, name_text_id = 0, icon = 0;
     uint32_t family = 0; // default skin ID for mounts, slot for novelties

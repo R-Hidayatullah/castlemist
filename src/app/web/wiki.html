@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Offline wiki · Castlemist</title>
+    <link rel="icon" href="logo.png">
+    <link rel="stylesheet" href="wiki.css">
+    <script defer src="media.js"></script>
+    <script defer src="pimg.js"></script>
+    <script defer src="wiki.js"></script>
+</head>
+<body>
+    <header>
+        <div class="bar">
+            <a class="brand" href="wiki"><img src="logo.png" width="42" height="42" alt="">Castlemist</a>
+            <form role="search" id="search">
+                <label for="query" data-icon="search" aria-label="Search"></label>
+                <input type="search" id="query" aria-label="Search the wiki" maxlength="120"
+                       placeholder="Search names, game text or IDs" autocomplete="off" spellcheck="false">
+                <select id="scope" aria-label="Search category"><option value="">All categories</option></select>
+                <button>Search</button>
+            </form>
+            <a class="browser" href="./"><span data-icon="files"></span>File browser</a>
+        </div>
+    </header>
+    <div class="layout">
+        <aside>
+            <nav aria-label="Wiki navigation">
+                <a href="wiki" id="home">Main page</a>
+                <a href="wiki#categories">Categories</a>
+                <a href="./?world=1">World map</a>
+                <a href="./?world=2">The Mists</a>
+                <div id="quick"></div>
+            </nav>
+            <div id="sources"></div>
+        </aside>
+        <main id="page">
+            <div id="loading" role="status"><progress></progress><p>Opening the offline wiki…</p></div>
+        </main>
+    </div>
+    <footer>Castlemist · Unofficial Guild Wars 2 reference · Game content © ArenaNet</footer>
+</body>
+</html>

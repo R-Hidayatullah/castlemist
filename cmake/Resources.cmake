@@ -62,6 +62,11 @@ add_custom_command(
             "${_app}/web/index.html"
             "${_app}/web/browser.css"
             "${_app}/web/browser.js"
+            "${_app}/web/media.js"
+            "${_app}/web/wiki.html"
+            "${_app}/web/wiki.js"
+            "${_app}/web/wiki.css"
+            "${_app}/web/peaks.svg"
             "${_app}/web/model.js"
             "${_app}/web/pimg.js"
             ${_overlay}

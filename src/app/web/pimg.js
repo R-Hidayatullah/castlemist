@@ -1,6 +1,6 @@
 'use strict';
 
-function openWorldMap(id) {
+function openWorldMap(id, map = 0) {
     const dialog = node('dialog', null, 'pimg-dialog world-dialog');
     dialog.setAttribute('aria-label', 'World maps');
     const header = node('div', null, 'world-toolbar');
@@ -28,7 +28,7 @@ function openWorldMap(id) {
     dialog.onclick = e => { if (e.target === dialog) dialog.close(); };
     document.body.append(dialog);
     dialog.showModal();
-    world.onchange();
+    load({map});
 }
 
 // Keep the canvas viewport-sized, even at full continent resolution.
@@ -47,6 +47,10 @@ async function pimgPreview(panel, id, signal, world = false, selection = {}, loa
     } catch (error) {
         if (!signal.aborted) {
             section.textContent = error.message;
+            if (world && selection.inline) {
+                host.remove();
+                return false;
+            }
             if (world) {
                 const back = node('button', 'Return to world map', 'btn');
                 back.onclick = () => load();
@@ -95,6 +99,13 @@ async function pimgPreview(panel, id, signal, world = false, selection = {}, loa
         return b;
     }
     function reset() {
+        if (selection.inline) {
+            focus = initial;
+            hover = null;
+            if (failed) discard();
+            redraw();
+            return;
+        }
         if (selection.map) return load({layers});
         zoom = 1;
         cx = view.w / 2;
@@ -138,8 +149,15 @@ async function pimgPreview(panel, id, signal, world = false, selection = {}, loa
         floor.onchange = () => load({map: selection.map, floor: Number(floor.value), layers,
             position: {x: cx * view.units, y: cy * view.units, zoom}});
     }
-    let focus = selection.map && overlay.marks.find(m => m.map === selection.map &&
+    const area = selection.map && overlay.marks.find(m => m.map === selection.map &&
         overlay.styles[m.kind].kind === 'map' && m.bounds.length === 2);
+    // A name can have several placements. Only highlight an unambiguous
+    // match on this map. The map rectangle itself comes from the archive.
+    const places = selection.place ? overlay.marks.filter(m => m.map === selection.map &&
+        m.name === selection.place && ['landmark','waypoint','vista','sector'].includes(overlay.styles[m.kind].kind)) : [];
+    const place = places.length === 1 && places[0];
+    const initial = place ? {bounds: [[place.x-340,place.y-200],[place.x+340,place.y+200]]} : area;
+    let focus = initial;
     if (selection.position) {
         cx = selection.position.x / view.units;
         cy = selection.position.y / view.units;
@@ -200,8 +218,10 @@ async function pimgPreview(panel, id, signal, world = false, selection = {}, loa
     stage.append(canvas, tooltip);
     expand.hidden = world;
     if (world) {
-        const header = panel.parentElement.querySelector('.world-toolbar');
-        header.insertBefore(options, header.lastChild);
+        if (!selection.inline) {
+            const header = panel.parentElement.querySelector('.world-toolbar');
+            header.insertBefore(options, header.lastChild);
+        }
         tools.insertBefore(note, summary.nextSibling);
         section.replaceChildren(stage, tools);
         signal.addEventListener('abort', () => options.remove(), {once: true});
@@ -524,6 +544,16 @@ async function pimgPreview(panel, id, signal, world = false, selection = {}, loa
             ctx.font = size + 'px "Segoe UI Symbol", sans-serif';
             textAt(String.fromCodePoint(style.symbol), x, y, style.color);
         }
+        if (place) {
+            ctx.beginPath();
+            ctx.arc(x0 + place.x * scale, y0 + place.y * scale, 23, 0, 2*Math.PI);
+            ctx.strokeStyle = '#31261e';
+            ctx.lineWidth = 6;
+            ctx.stroke();
+            ctx.strokeStyle = '#ffdf63';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+        }
         hit ??= coverage;
         tooltip.hidden = !hit;
         if (hit) {
@@ -534,4 +564,5 @@ async function pimgPreview(panel, id, signal, world = false, selection = {}, loa
         note.textContent = hit ? [hit.m.name || hit.style.label, hit.m.level ? 'Level ' + hit.m.level : '']
             .filter(Boolean).join(' · ') : 'Drag to pan. Scroll or pinch to zoom. Point or tap for details.';
     }
+    return {place, overlay};
 }

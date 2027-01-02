@@ -83,6 +83,10 @@ header {
     margin: 0 8px 2px 0;
 }
 #status.online::before { background: var(--green); }
+.wiki-link { color: var(--accent); white-space: nowrap; font-weight: 600; text-decoration: none; }
+.wiki-link:hover { text-decoration: underline; }
+@media (max-width: 485px) { header #status { font-size: 0; } }
+@media (max-width: 355px) { header .brand img { display: none; } }
 #workspace { display: flex; flex: 1; min-height: 0; }
 main, aside, nav { display: flex; flex-direction: column; min-width: 0; }
 aside, nav { background: var(--panel); }

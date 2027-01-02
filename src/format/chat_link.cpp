@@ -213,7 +213,7 @@ std::vector<uint8_t> base64_decode(const std::string& in) {
 }
 
 std::string encode_basic(uint8_t header, uint32_t id) {
-    if ((header != 0x02 && header != 0x0A && header != 0x0B) || !id || id > 0xFFFFFF)
+    if ((header != 0x02 && header != 0x04 && header != 0x0A && header != 0x0B) || !id || id > 0xFFFFFF)
         return {};
     std::vector<uint8_t> raw{header};
     if (header == 0x02) raw.push_back(1);

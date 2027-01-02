@@ -93,7 +93,7 @@ void do_open_file(HWND hwnd) {
     load_dat_path(hwnd, path);
 }
 
-void open_web_browser(HWND hwnd) {
+void open_web_browser(HWND hwnd, bool wiki) {
     if (!g_app->dat_loaded) do_open_file(hwnd);
     if (!g_app->dat_loaded) return;
 
@@ -104,6 +104,7 @@ void open_web_browser(HWND hwnd) {
     wchar_t exe[32768]{};
     const auto length = GetModuleFileNameW(nullptr, exe, DWORD(std::size(exe)));
     auto command = L"\"" + std::wstring(exe) + L"\" --web \"" + path + L"\" --port 0 --open";
+    if (wiki) command += L" --wiki";
     if (db::matches_archive(path, dat.file_info.file_size, dat.mft_data_list.size()))
         command += L" --index \"" + db::index_path() + L"\"";
     const auto schema = std::filesystem::path(tpl::source_path());

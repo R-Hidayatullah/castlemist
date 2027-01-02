@@ -37,6 +37,47 @@ assume a source checkout. In the extracted ZIP use `.\` in its place.
 If you downloaded the standalone app, use its full filename in place of
 `castlemist.exe`.
 
+## Offline wiki
+
+Open **Gw2.dat** and choose **File > Open Offline Wiki**. If the web file
+browser is already running, choose **Offline wiki** in its header. Both
+views share the same read-only server. You can also launch it directly.
+
+```powershell
+.\build\release\bin\castlemist.exe --web "D:\Guild Wars 2\Gw2.dat" --wiki --open
+```
+
+The default wiki address is **http://127.0.0.1:8080/wiki**. Press **/**
+to focus search. Try **Museum of Curiosities**, **Acrobatics**, a chat link
+such as `[&BLwNAAA=]`, or an ID. Use `base:402651`, `file:2892432` or
+`asset:81639` to distinguish a physical row, a file and a manifest asset.
+Select a category to narrow a search. Open a record to see its game text,
+references and available previews. Follow a file back to the entries and
+manifest groups that use it.
+
+- **Gw2.dat** supplies the game records, readable English strings, images,
+  audio and map tiles. The first wiki visit builds an in-memory catalog.
+  No index, network connection or API key is required. Restart the server
+  after a patch. Record links refer to offsets in that build.
+- **Local.dat** adds searchable asset groups. The wiki checks beside the
+  archive and then, for Gw2.dat, in `%APPDATA%\Guild Wars 2`. It can also use
+  [previously imported manifests](#browse-asset-manifests). Use
+  `--local-dat "D:\GW2\Local.dat"` to choose a file or `--no-local-dat` to
+  skip both sources. Only manifest data is used from this second archive.
+- A matching **index** expands the media categories beyond direct icon,
+  model and sound references. Build it once with **File > Build Index DB
+  from .dat**. The [world map](#world-maps) uses any available local
+  overlay snapshot for labels and markers. A point is highlighted only
+  when its name has a unique match on the map.
+- **Optional API supplement**. After [importing public data](#find-models-by-name),
+  add `--wiki-api` to use the matching index for missing names and icons.
+  Game names take priority. The server makes no requests to the API or wiki.
+
+The catalog covers recognized game records and their links. Community
+guides, walkthroughs and player screenshots aren't stored in the DATs.
+Locked or missing strings leave some entries with just an ID. Map and
+media coverage varies with installed files and browser codec support.
+
 ## Web file browser
 
 Open your archive and choose **File > Open in Web Browser**.
